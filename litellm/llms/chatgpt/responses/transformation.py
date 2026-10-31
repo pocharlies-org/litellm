@@ -1,11 +1,6 @@
 from collections.abc import Mapping
 from copy import deepcopy
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    Final,
-    cast,  # noqa: TID251  # SDK input union omits Codex extensions that must survive replay
-)
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import httpx
 
@@ -51,13 +46,13 @@ _CHATGPT_SERVICE_TIERS: Final = {"default": "default", "priority": "priority", "
 def _chatgpt_replay_item(item: object) -> object | None:
     if not isinstance(item, Mapping):
         return item
-    fields: Final = cast(Mapping[str, object], item)  # cast-ok: Responses input items have string JSON keys
+    fields: Final = cast(Mapping[str, object], item)
     if fields.get("type") != "reasoning" or not fields.get("content"):
         return fields
-    encrypted: Final = fields.get("encrypted_content")
+    encrypted = fields.get("encrypted_content")
     if not isinstance(encrypted, str) or not encrypted:
         return None
-    return {key: value for key, value in fields.items() if key != "content"}  # mutable-ok: outbound JSON item
+    return {key: value for key, value in fields.items() if key != "content"}
 
 
 class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
@@ -71,18 +66,16 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
 
     def _resolve_authenticator(self, litellm_params: GenericLiteLLMParams | None) -> Authenticator:
         auth_file: Final = get_chatgpt_auth_file(litellm_params)
-        if auth_file:
-            return get_cached_authenticator(auth_file)
-        return self.authenticator or Authenticator(litellm_params)
+        return get_cached_authenticator(auth_file) if auth_file else self.authenticator or Authenticator(litellm_params)
 
     def validate_environment(
         self,
-        headers: dict,
+        headers: dict[str, str],
         model: str,
         litellm_params: GenericLiteLLMParams | None,
-    ) -> dict:
-        client_credential: Final = get_chatgpt_client_credential(headers)
+    ) -> dict[str, str]:
         session_id: Final = ensure_chatgpt_session_id(litellm_params)
+        client_credential: Final = get_chatgpt_client_credential(headers)
         if client_credential is not None:
             return {
                 **get_chatgpt_default_headers(client_credential.access_token, client_credential.account_id, session_id),
@@ -101,15 +94,11 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
         try:
             access_token: Final = authenticator.get_access_token()
         except GetAccessTokenError as e:
-            auth_error = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                AuthenticationError(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                    model=model,
-                    llm_provider="chatgpt",
-                    message=str(e),
-                )
+            raise AuthenticationError(
+                model=model,
+                llm_provider="chatgpt",
+                message=str(e),
             )
-            auth_error.is_non_retryable_interactive_auth = True  # pyright: ignore[reportAttributeAccessIssue]  # router reads this runtime marker
-            raise auth_error
 
         account_id: Final = authenticator.get_account_id(access_token)
         default_headers: Final = get_chatgpt_default_headers(access_token, account_id, session_id)
@@ -123,24 +112,23 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
         litellm_params: GenericLiteLLMParams,
         headers: dict,
     ) -> dict:
-        # The hosted endpoint rejects plaintext reasoning from compatible providers.
-        # Work on a copy: the same stored history can later be replayed to its origin.
         replay_input: Final = (
-            cast(  # cast-ok: preserve Responses input variants, removing incompatible reasoning fields/items only
-                ResponseInputParam,
-                [safe for item in deepcopy(input) if (safe := _chatgpt_replay_item(item)) is not None],
-            )
+            cast(ResponseInputParam, [safe for item in deepcopy(input) if (safe := _chatgpt_replay_item(item)) is not None])
             if isinstance(input, list)
             else input
         )
         request: Final = super().transform_responses_api_request(
             model,
-            replay_input,
+            [{"role": "user", "content": replay_input}]
+            if isinstance(replay_input, str)
+            else replay_input,
             response_api_optional_request_params,
             litellm_params,
             headers,
         )
         input_text: Final = request.get("input")
+        if isinstance(input, str):
+            request["input"] = [{"role": "user", "content": [{"type": "input_text", "text": input}]}]
         if isinstance(input_text, str):
             request["input"] = [{"role": "user", "content": [{"type": "input_text", "text": input_text}]}]
         base_instructions: Final = get_chatgpt_default_instructions()
@@ -171,19 +159,11 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
             "truncation",
             "text",
         }
-        is_codex_responses_lite: Final = any(key.lower() == "x-openai-internal-codex-responses-lite" for key in headers)
-        request_items: Final = (
-            (*request.items(), ("parallel_tool_calls", False)) if is_codex_responses_lite else request.items()
-        )
-        filtered: Final = {
-            key: value
-            for key, value in request_items
-            if key in allowed_keys or (is_codex_responses_lite and key == "parallel_tool_calls")
-        }
-        requested_service_tier: Final[object] = request.get("service_tier")
-        service_tier: Final = (
-            _CHATGPT_SERVICE_TIERS.get(requested_service_tier) if isinstance(requested_service_tier, str) else None
-        )
+        is_codex_responses_lite = any(key.lower() == "x-openai-internal-codex-responses-lite" for key in headers)
+        request_items = (*request.items(), ("parallel_tool_calls", False)) if is_codex_responses_lite else request.items()
+        filtered: Final = {key: value for key, value in request_items if key in allowed_keys or (is_codex_responses_lite and key == "parallel_tool_calls")}
+        requested_service_tier = request.get("service_tier")
+        service_tier = _CHATGPT_SERVICE_TIERS.get(requested_service_tier) if isinstance(requested_service_tier, str) else None
         return {**filtered, **({"service_tier": service_tier} if service_tier is not None else {})}
 
     def transform_response_api_response(
@@ -289,7 +269,7 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
             response_payload["created_at"] = safe_convert_created_field(response_payload["created_at"])
         try:
             return ResponsesAPIResponse(**response_payload)
-        except (TypeError, ValueError):
+        except Exception:
             return ResponsesAPIResponse.model_construct(**response_payload)
 
     def _extract_error_message(self, parsed_chunk: dict[str, Any]) -> str | None:
@@ -316,41 +296,13 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
         hidden_params["additional_headers"] = processed_headers
         hidden_params["headers"] = raw_headers
 
-    @staticmethod
-    def _build_completed_response(
-        response_payload: dict,  # mutable-ok: framework contract requires mutable request or response containers
-        accumulated_output_items: list,  # mutable-ok: framework contract requires mutable request or response containers
-    ) -> ResponsesAPIResponse:  # mutable-ok: framework contract requires mutable request or response containers
-        response_payload = dict(  # mutable-ok: framework contract requires mutable request or response containers; rebind-ok: framework flow intentionally updates request or lifecycle state
-            response_payload
-        )  # mutable-ok: framework contract requires mutable request or response containers; rebind-ok: framework flow intentionally updates request or lifecycle state
-        if "created_at" in response_payload:
-            response_payload[
-                "created_at"
-            ] = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                safe_convert_created_field(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                    response_payload["created_at"]
-                )
-            )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        if not response_payload.get("output") and accumulated_output_items:
-            response_payload["output"] = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                accumulated_output_items  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            )
-        try:
-            return ResponsesAPIResponse(**response_payload)
-        except Exception:
-            return ResponsesAPIResponse.model_construct(**response_payload)
-
     def get_complete_url(
         self,
         api_base: str | None,
-        litellm_params: object,
+        litellm_params: dict,
     ) -> str:
-        default_api_base: Final = (
-            self.authenticator.get_api_base() if self.authenticator is not None else Authenticator.get_api_base()
-        )
-        resolved_api_base: Final = api_base or default_api_base or CHATGPT_API_BASE
-        return join_api_base(resolved_api_base, "responses")
+        api_base = api_base or self.authenticator.get_api_base() or CHATGPT_API_BASE
+        return join_api_base(api_base, "responses")
 
     def supports_native_websocket(self) -> bool:
         """ChatGPT does not support native WebSocket for Responses API"""

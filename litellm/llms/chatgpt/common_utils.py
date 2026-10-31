@@ -3,22 +3,28 @@ Constants and helpers for ChatGPT subscription OAuth.
 """
 
 import base64
+import hashlib
 import json
 import os
 import platform
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Final, TypeAlias
+from typing import TYPE_CHECKING, Final, TypeAlias
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
+from litellm.constants import SESSION_ID_GENERATED_METADATA_KEY
 from litellm.litellm_core_utils.get_provider_specific_headers import ProviderSpecificHeaderUtils
+from litellm.litellm_core_utils.provider_affinity import get_stable_session_id
 from litellm.llms.base_llm.chat.transformation import BaseLLMException
 from litellm.types.utils import ProviderSpecificHeader
+
+if TYPE_CHECKING:
+    from litellm.types.router import GenericLiteLLMParams
 
 _SCOPED_HEADERS: Final[TypeAdapter[ProviderSpecificHeader | Sequence[ProviderSpecificHeader] | None]] = TypeAdapter(
     ProviderSpecificHeader | Sequence[ProviderSpecificHeader] | None
@@ -26,15 +32,8 @@ _SCOPED_HEADERS: Final[TypeAdapter[ProviderSpecificHeader | Sequence[ProviderSpe
 _STRING_HEADERS: Final = TypeAdapter(Mapping[str, str])
 _PARAMS: Final = TypeAdapter(Mapping[str, object])
 _LITELLM_PARAM_FIELDS: Final = (
-    "litellm_session_id",
-    "session_id",
-    "metadata",
-    "litellm_trace_id",
-    "litellm_call_id",
-    "provider_specific_header",
-    "extra_headers",
-    "chatgpt_auth_file",
-    "api_key",
+    "litellm_session_id", "session_id", "metadata", "litellm_trace_id", "litellm_call_id",
+    "provider_specific_header", "extra_headers", "chatgpt_auth_file", "api_key", "prompt_cache_key",
 )
 
 # OAuth + API constants (derived from openai/codex)
@@ -290,7 +289,7 @@ def decode_jwt_claims(token: str) -> JsonObject:
         payload_b64: Final = parts[1] + "=" * (-len(parts[1]) % 4)
         payload_bytes: Final = base64.urlsafe_b64decode(payload_b64)
         return _JSON_OBJECT_ADAPTER.validate_python(json.loads(payload_bytes.decode("utf-8")))
-    except Exception:  # noqa: BLE001  # malformed credentials are treated as non-ChatGPT tokens
+    except Exception:
         return _EMPTY_CLAIMS
 
 
@@ -362,7 +361,7 @@ def strip_chatgpt_client_credential_headers(headers: Mapping[str, str]) -> Mappi
 
 
 def get_chatgpt_request_credential(
-    params: object | None,
+    params: "Mapping[str, object] | GenericLiteLLMParams | None",
 ) -> ChatGPTClientCredential | None:
     normalized: Final = _normalize_litellm_params(params)
     scoped: Final = normalized.get("provider_specific_header")
@@ -395,7 +394,7 @@ def get_chatgpt_default_instructions() -> str:
     return os.getenv("CHATGPT_DEFAULT_INSTRUCTIONS") or CHATGPT_DEFAULT_INSTRUCTIONS
 
 
-def _normalize_litellm_params(litellm_params: object | None) -> Mapping[str, object]:
+def _normalize_litellm_params(litellm_params: object) -> Mapping[str, object]:
     if litellm_params is None:
         return MappingProxyType({})
     if isinstance(litellm_params, Mapping):
@@ -409,7 +408,7 @@ def _normalize_litellm_params(litellm_params: object | None) -> Mapping[str, obj
         return MappingProxyType({})
     try:
         return _PARAMS.validate_python(serializer())
-    except Exception:  # noqa: BLE001  # malformed request metadata is ignored as before
+    except Exception:
         return MappingProxyType({})
 
 
@@ -419,22 +418,52 @@ def without_oauth_identity_headers(headers: Mapping[str, object]) -> Mapping[str
     )
 
 
+def _caller_session_id(params: Mapping[str, object]) -> str | None:
+    metadata = params.get("metadata")
+    if isinstance(metadata, Mapping) and metadata.get(SESSION_ID_GENERATED_METADATA_KEY):
+        return None
+    value = params.get("litellm_session_id")
+    return str(value) if value else None
+
+
+def _requested_session_id(params: Mapping[str, object]) -> str | None:
+    value = params.get("session_id")
+    if value:
+        return str(value)
+    for metadata_key in ("metadata", "litellm_metadata"):
+        metadata = params.get(metadata_key)
+        if isinstance(metadata, Mapping) and not metadata.get(SESSION_ID_GENERATED_METADATA_KEY):
+            value = metadata.get("session_id")
+            if value:
+                return str(value)
+    return None
+
+
+def _prompt_cache_session_id(prompt_cache_key: object) -> str | None:
+    if not isinstance(prompt_cache_key, str) or not prompt_cache_key:
+        return None
+    return (
+        prompt_cache_key
+        if _safe_header_value(prompt_cache_key.strip()) == prompt_cache_key
+        else hashlib.sha256(prompt_cache_key.encode("utf-8", "surrogatepass")).hexdigest()
+    )
+
+
 def get_chatgpt_session_id(litellm_params: object) -> str | None:
     params: Final = _normalize_litellm_params(litellm_params)
-    for key in ("litellm_session_id", "session_id"):
-        value = params.get(key)
-        if value:
-            return str(value)
-    metadata: Final = _normalize_litellm_params(params.get("metadata"))
-    if metadata:
-        value = metadata.get("session_id")
-        if value:
-            return str(value)
-    for key in ("litellm_trace_id", "litellm_call_id"):
-        value = params.get(key)
-        if value:
-            return str(value)
-    return None
+    return (
+        _caller_session_id(params)
+        or _requested_session_id(params)
+        or _prompt_cache_session_id(params.get("prompt_cache_key"))
+        or next(
+            (
+                str(value)
+                for key in ("litellm_session_id", "litellm_trace_id", "litellm_call_id")
+                if (value := params.get(key))
+            ),
+            None,
+        )
+    )
 
 
 def ensure_chatgpt_session_id(litellm_params: object) -> str:
