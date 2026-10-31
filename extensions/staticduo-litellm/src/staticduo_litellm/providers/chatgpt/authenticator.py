@@ -312,6 +312,27 @@ class Authenticator(ChatGPTOAuthEngine):
                 )
             return derived
 
+    def read_account_id(self, access_token: str | None = None) -> str | None:
+        explicit_auth_data: Final = self._read_auth_file()
+        if access_token and (not explicit_auth_data or explicit_auth_data.get("access_token") != access_token):
+            return self._extract_account_id(access_token)
+        if self._read_only:
+            snapshot: Final = self._read_access_snapshot()
+            snapshot_token: Final = snapshot[0]
+            snapshot_auth_data: Final = snapshot[1]
+            return _optional_str(snapshot_auth_data.get("account_id")) or self._extract_account_id(
+                _optional_str(snapshot_auth_data.get("id_token")) or snapshot_token
+            )
+        if not explicit_auth_data:
+            return None
+        account_id: Final = _optional_str(explicit_auth_data.get("account_id"))
+        if account_id:
+            return account_id
+        return self._extract_account_id(
+            _optional_str(explicit_auth_data.get("id_token"))
+            or _optional_str(explicit_auth_data.get("access_token"))
+        )
+
     def _ensure_token_dir(self) -> None:
         self._require_writable()
         auth_file_dir = os.path.dirname(  # rebind-ok: framework flow intentionally updates request or lifecycle state

@@ -286,6 +286,15 @@ class TestChatGPTMultiAccountAuthenticator:
             assert authenticator.get_account_id() == "acct-stored"
             mock_write.assert_not_called()
 
+    def test_read_account_id_derives_without_rewriting_file(self, authenticator):
+        id_token = _make_jwt({"https://api.openai.com/auth": {"chatgpt_account_id": "acct-read-only"}})
+        auth_data = {"id_token": id_token}
+        with patch.object(authenticator, "_read_auth_file", return_value=auth_data), patch.object(
+            authenticator, "_write_auth_file"
+        ) as mock_write:
+            assert authenticator.read_account_id() == "acct-read-only"
+            mock_write.assert_not_called()
+
     def test_get_account_id_without_login_returns_none(self, authenticator):
         with (
             patch.object(authenticator, "_read_auth_file", return_value={}),

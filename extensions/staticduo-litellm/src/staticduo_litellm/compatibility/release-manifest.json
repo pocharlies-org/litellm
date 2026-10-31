@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "extension_version": "0.1.0",
-  "core_version_range": ">=1.106.0,<1.109.0",
-  "upstream_baseline_commit": "2e27a02a9fce9bdc6ece13ba3cb8222dc5b6ecfa",
+  "core_version_range": ">=1.106.0,<1.110.0",
+  "upstream_baseline_commit": "b8283d8b61f9d15bdc734d58a7f8a0a38cff5bd4",
   "provider_upstream": {
     "path": "litellm/llms/chatgpt/authenticator.py",
-    "sha256": "aff9d43414793e2690e7b77b9396051c1b797e09a0b458bc989f398539548d97"
+    "sha256": "ebc095a793dd8f4518fde2f01bb1fc772be9d7ab8171c0863864dce9051a2c8a"
   },
   "interfaces": [
     {
