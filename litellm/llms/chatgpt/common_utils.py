@@ -19,7 +19,7 @@ from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from litellm.constants import SESSION_ID_GENERATED_METADATA_KEY
 from litellm.litellm_core_utils.get_provider_specific_headers import ProviderSpecificHeaderUtils
-from litellm.litellm_core_utils.provider_affinity import get_stable_session_id
+from litellm.litellm_core_utils.provider_affinity import get_caller_litellm_session_id, get_requested_session_id
 from litellm.llms.base_llm.chat.transformation import BaseLLMException
 from litellm.types.utils import ProviderSpecificHeader
 
@@ -32,8 +32,16 @@ _SCOPED_HEADERS: Final[TypeAdapter[ProviderSpecificHeader | Sequence[ProviderSpe
 _STRING_HEADERS: Final = TypeAdapter(Mapping[str, str])
 _PARAMS: Final = TypeAdapter(Mapping[str, object])
 _LITELLM_PARAM_FIELDS: Final = (
-    "litellm_session_id", "session_id", "metadata", "litellm_trace_id", "litellm_call_id",
-    "provider_specific_header", "extra_headers", "chatgpt_auth_file", "api_key", "prompt_cache_key",
+    "litellm_session_id",
+    "session_id",
+    "metadata",
+    "litellm_trace_id",
+    "litellm_call_id",
+    "provider_specific_header",
+    "extra_headers",
+    "chatgpt_auth_file",
+    "api_key",
+    "prompt_cache_key",
 )
 
 # OAuth + API constants (derived from openai/codex)
@@ -236,7 +244,7 @@ def _get_litellm_version() -> str:
         from importlib.metadata import version
 
         return version("litellm")
-    except Exception:
+    except Exception:  # noqa: BLE001  # package metadata is optional in source checkouts
         return "0.0.0"
 
 
@@ -289,7 +297,7 @@ def decode_jwt_claims(token: str) -> JsonObject:
         payload_b64: Final = parts[1] + "=" * (-len(parts[1]) % 4)
         payload_bytes: Final = base64.urlsafe_b64decode(payload_b64)
         return _JSON_OBJECT_ADAPTER.validate_python(json.loads(payload_bytes.decode("utf-8")))
-    except Exception:
+    except Exception:  # noqa: BLE001  # malformed JWTs are treated as non-ChatGPT credentials
         return _EMPTY_CLAIMS
 
 
@@ -408,7 +416,7 @@ def _normalize_litellm_params(litellm_params: object) -> Mapping[str, object]:
         return MappingProxyType({})
     try:
         return _PARAMS.validate_python(serializer())
-    except Exception:
+    except Exception:  # noqa: BLE001  # malformed request metadata is ignored at this boundary
         return MappingProxyType({})
 
 
@@ -426,19 +434,6 @@ def _caller_session_id(params: Mapping[str, object]) -> str | None:
     return str(value) if value else None
 
 
-def _requested_session_id(params: Mapping[str, object]) -> str | None:
-    value = params.get("session_id")
-    if value:
-        return str(value)
-    for metadata_key in ("metadata", "litellm_metadata"):
-        metadata = params.get(metadata_key)
-        if isinstance(metadata, Mapping) and not metadata.get(SESSION_ID_GENERATED_METADATA_KEY):
-            value = metadata.get("session_id")
-            if value:
-                return str(value)
-    return None
-
-
 def _prompt_cache_session_id(prompt_cache_key: object) -> str | None:
     if not isinstance(prompt_cache_key, str) or not prompt_cache_key:
         return None
@@ -451,10 +446,13 @@ def _prompt_cache_session_id(prompt_cache_key: object) -> str | None:
 
 def get_chatgpt_session_id(litellm_params: object) -> str | None:
     params: Final = _normalize_litellm_params(litellm_params)
+    caller: Final = get_caller_litellm_session_id(params)
+    if caller:
+        return caller
     return (
-        _caller_session_id(params)
-        or _requested_session_id(params)
+        get_requested_session_id(params)
         or _prompt_cache_session_id(params.get("prompt_cache_key"))
+        or _caller_session_id(params)
         or next(
             (
                 str(value)

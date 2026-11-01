@@ -11,7 +11,7 @@ _METHODS: Final = ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"]  
 
 async def _forward_lazymcp(request: Request, internal_path: str) -> Response:
     from litellm.proxy import proxy_server
-    from litellm.proxy._experimental.mcp_server.server import handle_streamable_http_lazymcp
+    from litellm.proxy.mcp_server.server import handle_streamable_http_lazymcp
 
     scope: Final = {  # mutable-ok: ASGI handlers require a mutable scope mapping
         **request.scope,
@@ -36,7 +36,7 @@ async def root_lazymcp_route(request: Request) -> Response:
 @router.api_route("/lazymcp/{scope_name}/", methods=_METHODS)
 @router.api_route("/lazymcp/{scope_name}", methods=_METHODS)
 async def scoped_lazymcp_route(scope_name: str, request: Request) -> Response:
-    from litellm.proxy._experimental.mcp_server.server import _mcp_active_lazymcp_scope_name
+    from litellm.proxy.mcp_server.server import _mcp_active_lazymcp_scope_name
 
     token: Final = _mcp_active_lazymcp_scope_name.set(scope_name)
     try:
@@ -53,7 +53,7 @@ async def scoped_lazymcp_route(scope_name: str, request: Request) -> Response:
 @router.api_route("/toolset/{toolset_name}/lazymcp/", methods=_METHODS)
 @router.api_route("/toolset/{toolset_name}/lazymcp", methods=_METHODS)
 async def toolset_lazymcp_route(toolset_name: str, request: Request) -> Response:
-    from litellm.proxy._experimental.mcp_server.server import _mcp_active_toolset_name
+    from litellm.proxy.mcp_server.server import _mcp_active_toolset_name
 
     token: Final = _mcp_active_toolset_name.set(toolset_name)
     try:

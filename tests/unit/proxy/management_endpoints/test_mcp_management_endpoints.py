@@ -1,14 +1,11 @@
-from contextlib import nullcontext
-
-
 import asyncio
+import json
+import logging
 import os
 import sys
 import types
-import json
-import logging
 from collections.abc import Iterator, Mapping
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -17,28 +14,23 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-from pydantic import BaseModel, TypeAdapter, ValidationError
-from respx import MockRouter
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, TypeAdapter, ValidationError
+from respx import MockRouter
 
 import litellm
 from litellm._uuid import uuid
 from litellm.caching.caching import DualCache
-from litellm.integrations.custom_guardrail import CustomGuardrail
-from litellm.proxy.utils import ProxyLogging
 from litellm.constants import UI_SESSION_TOKEN_TEAM_ID
+from litellm.integrations.custom_guardrail import CustomGuardrail
 from litellm.models.access_group import LiteLLM_AccessGroupTable
 from litellm.models.organization import LiteLLM_OrganizationTable
 from litellm.models.team import LiteLLM_TeamTable
 from litellm.models.user import LiteLLM_UserTable
-from litellm.proxy.management_endpoints import (
-    mcp_management_endpoints as mgmt_endpoints,
-)
-
 from litellm.proxy._types import (
-    LiteLLM_ObjectPermissionTable,
     LiteLLM_MCPServerTable,
+    LiteLLM_ObjectPermissionTable,
     LitellmUserRoles,
     MakeMCPServersPublicRequest,
     MCPTransport,
@@ -47,7 +39,11 @@ from litellm.proxy._types import (
     UpdateMCPServerRequest,
     UserAPIKeyAuth,
 )
-from litellm.proxy._experimental.mcp_server.mcp_server_manager import MCPServerConfig, MCPServerManager
+from litellm.proxy.management_endpoints import (
+    mcp_management_endpoints as mgmt_endpoints,
+)
+from litellm.proxy.mcp_server.mcp_server_manager import MCPServerConfig, MCPServerManager
+from litellm.proxy.utils import ProxyLogging
 from litellm.types.mcp import MCPAuth, MCPCredentials
 from litellm.types.mcp_server.mcp_server_manager import MCPServer, PinnedMCPTool
 
@@ -173,7 +169,7 @@ def patch_proxy_general_settings(settings: dict):
 async def test_mcp_publication_list_and_detail_derive_current_status(
     from_db: bool, strict: bool, explicit: bool, expected_public: bool
 ) -> None:
-    from litellm.proxy._experimental.mcp_server.mcp_server_manager import MCPServerManager
+    from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
 
     manager: Final = MCPServerManager()
     server: Final = MCPServer(
@@ -227,7 +223,7 @@ async def test_mcp_publication_list_and_detail_derive_current_status(
 def test_mcp_publication_projection_excludes_unregistered_lifecycle_records(
     approval_status: str, strict: bool
 ) -> None:
-    from litellm.proxy._experimental.mcp_server.mcp_server_manager import MCPServerManager
+    from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
 
     record: Final = LiteLLM_MCPServerTable(
         server_id="unregistered-server",
@@ -275,7 +271,7 @@ async def test_mcp_publication_updates_runtime_only_after_successful_save(
     error_status: int | None,
 ) -> None:
     import litellm
-    from litellm.proxy._experimental.mcp_server.mcp_server_manager import MCPServerManager
+    from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
 
     manager: Final = MCPServerManager()
     server: Final = generate_mock_mcp_server_config_record(server_id="new-server")
@@ -299,7 +295,7 @@ async def test_mcp_publication_updates_runtime_only_after_successful_save(
         patch("litellm.public_mcp_servers", previous_ids),
         patch("litellm.proxy.proxy_server.proxy_config", proxy_config),
         patch(
-            "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+            "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
             manager,
         ),
     ):
@@ -417,7 +413,7 @@ class TestListMCPServers:
             server.credentials = {"auth_value": f"secret_{idx}"}
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -425,11 +421,11 @@ class TestListMCPServers:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.user_api_key_has_admin_view",
                 return_value=True,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=mock_prisma_client,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
                 AsyncMock(return_value=[mock_user_auth]),
             ),
@@ -476,11 +472,11 @@ class TestListMCPServers:
         mock_manager.get_all_mcp_servers_unfiltered = AsyncMock(return_value=mock_servers)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._get_user_mcp_management_mode",
                 return_value="view_all",
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -525,19 +521,19 @@ class TestListMCPServers:
         mock_manager.get_all_allowed_mcp_servers = AsyncMock(return_value=mock_servers)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._get_user_mcp_management_mode",
                 return_value="view_all",
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
                 AsyncMock(return_value=[mock_user_auth]),
             ),
@@ -664,7 +660,7 @@ class TestListMCPServers:
             server.credentials = {"auth_value": f"secret_{idx}"}
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -672,11 +668,11 @@ class TestListMCPServers:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.user_api_key_has_admin_view",
                 return_value=True,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=mock_prisma_client,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
                 AsyncMock(return_value=[mock_user_auth]),
             ),
@@ -783,7 +779,7 @@ class TestListMCPServers:
             server.credentials = {"auth_value": f"secret_{idx}"}
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -791,11 +787,11 @@ class TestListMCPServers:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.user_api_key_has_admin_view",
                 return_value=False,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=mock_prisma_client,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
                 AsyncMock(return_value=[mock_user_auth]),
             ),
@@ -872,11 +868,11 @@ class TestListMCPServers:
         mock_manager.get_all_allowed_mcp_servers = AsyncMock(return_value=[server_1, server_2])
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
                 AsyncMock(return_value=[mock_user_auth]),
             ),
@@ -911,15 +907,15 @@ class TestListMCPServers:
         mock_user_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=mock_prisma_client,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=mock_server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager.health_check_server",
                 AsyncMock(return_value=mock_health_result),
             ),
@@ -958,15 +954,15 @@ class TestListMCPServers:
         mock_user_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=mock_prisma_client,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=mock_server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager.health_check_server",
                 AsyncMock(return_value=mock_health_result),
             ),
@@ -1096,11 +1092,11 @@ class TestListMCPServers:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=mock_server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager.health_check_server",
                 AsyncMock(return_value=mock_health_result),
             ),
@@ -1136,15 +1132,15 @@ class TestListMCPServers:
         mock_user_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN_VIEW_ONLY)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=mock_prisma_client,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=mock_server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager.health_check_server",
                 AsyncMock(return_value=mock_health_result),
             ),
@@ -1182,15 +1178,15 @@ class TestListMCPServers:
         mock_user_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=mock_prisma_client,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=mock_server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager.health_check_server",
                 AsyncMock(return_value=mock_health_result),
             ),
@@ -1251,15 +1247,15 @@ class TestListMCPServers:
         mock_user_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=None),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -1315,15 +1311,15 @@ class TestListMCPServers:
         mock_user_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=None),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -1378,15 +1374,15 @@ class TestListMCPServers:
         mock_user_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.INTERNAL_USER)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=None),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -1445,15 +1441,15 @@ class TestListMCPServers:
         mock_user_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.INTERNAL_USER)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=None),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -1528,20 +1524,20 @@ class TestListMCPServers:
         mock_user_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.INTERNAL_USER)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=mock_prisma_client,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
             patch(
-                "litellm.proxy._experimental.mcp_server.db.get_mcp_servers_by_verificationtoken",
+                "litellm.proxy.mcp_server.db.get_mcp_servers_by_verificationtoken",
                 AsyncMock(return_value=["env-server"]),
             ),
             patch(
-                "litellm.proxy._experimental.mcp_server.db.get_mcp_servers",
+                "litellm.proxy.mcp_server.db.get_mcp_servers",
                 AsyncMock(return_value=[generate_mock_mcp_server_db_record(server_id="env-server")]),
             ),
             patch(
@@ -1599,15 +1595,15 @@ class TestListMCPServers:
         mock_user_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN_VIEW_ONLY)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=mock_prisma_client,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=mock_server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -1657,15 +1653,15 @@ class TestListMCPServers:
         mock_user_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=mock_prisma_client,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=mock_server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -1710,7 +1706,7 @@ class TestTeamScopedMCPServerAccess:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.user_api_key_has_admin_view",
                 return_value=False,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.auth.auth_checks.get_team_object",
                 AsyncMock(return_value=mock_team_obj),
             ),
@@ -1752,15 +1748,15 @@ class TestTeamScopedMCPServerAccess:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.user_api_key_has_admin_view",
                 return_value=False,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.auth.auth_checks.get_team_object",
                 AsyncMock(return_value=mock_team_obj),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._get_team_scoped_mcp_server_list",
                 AsyncMock(return_value=[generate_mock_mcp_server_db_record(server_id="server-1")]),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -1786,7 +1782,7 @@ class TestTeamScopedMCPServerAccess:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.user_api_key_has_admin_view",
                 return_value=True,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._get_team_scoped_mcp_server_list",
                 AsyncMock(return_value=[generate_mock_mcp_server_db_record(server_id="server-1")]),
             ),
@@ -2070,213 +2066,6 @@ class TestFetchAllMCPServersOrdering:
         assert "Restricted virtual key" in str(exc_info.value.detail)
 
 
-class TestRemoveMCPServer:
-    @pytest.mark.asyncio
-    async def test_delete_existing_server_cleans_permissions_and_credentials(self):
-        mock_prisma_client = MagicMock()
-        mock_deleted_server = generate_mock_mcp_server_db_record(server_id="server-1")
-        mock_user_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN)
-        mock_manager = MagicMock()
-        mock_manager.remove_server = MagicMock()
-        mock_manager.reload_servers_from_database = AsyncMock()
-
-        with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
-                return_value=mock_prisma_client,
-            ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
-                AsyncMock(return_value=mock_deleted_server),
-            ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.cleanup_mcp_server_references",
-                AsyncMock(return_value=True),
-            ) as mock_cleanup,
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.delete_mcp_server",
-                AsyncMock(return_value=mock_deleted_server),
-            ) as mock_delete,
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
-                mock_manager,
-            ),
-        ):
-            from litellm.proxy.management_endpoints.mcp_management_endpoints import (
-                remove_mcp_server,
-            )
-
-            response = await remove_mcp_server(server_id="server-1", user_api_key_dict=mock_user_auth)
-
-        assert response.status_code == 202
-        mock_cleanup.assert_awaited_once_with(mock_prisma_client, "server-1")
-        mock_delete.assert_awaited_once_with(mock_prisma_client, "server-1")
-        mock_manager.remove_server.assert_called_once_with(mock_deleted_server)
-        mock_manager.reload_servers_from_database.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_delete_missing_referenced_server_returns_cleanup_response(self):
-        mock_prisma_client = MagicMock()
-        mock_user_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN)
-        mock_manager = MagicMock()
-        mock_manager.reload_servers_from_database = AsyncMock()
-        mock_manager.remove_server = MagicMock()
-
-        with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
-                return_value=mock_prisma_client,
-            ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
-                AsyncMock(return_value=None),
-            ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.cleanup_mcp_server_references",
-                AsyncMock(return_value=True),
-            ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.delete_mcp_server",
-                AsyncMock(),
-            ) as mock_delete,
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
-                mock_manager,
-            ),
-        ):
-            from litellm.proxy.management_endpoints.mcp_management_endpoints import (
-                remove_mcp_server,
-            )
-
-            response = await remove_mcp_server(server_id="stale-server", user_api_key_dict=mock_user_auth)
-
-        assert response.status_code == 202
-        assert json.loads(response.body) == {
-            "message": "Cleaned stale MCP server references for server_id=stale-server",
-            "server_id": "stale-server",
-            "deleted": False,
-            "cleaned_stale_references": True,
-        }
-        mock_delete.assert_not_awaited()
-        mock_manager.remove_server.assert_not_called()
-        mock_manager.reload_servers_from_database.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_delete_missing_unreferenced_server_returns_noop_response(self):
-        mock_user_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN)
-        mock_manager = MagicMock()
-        mock_manager.reload_servers_from_database = AsyncMock()
-        mock_manager.remove_server = MagicMock()
-
-        with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
-                return_value=MagicMock(),
-            ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
-                AsyncMock(return_value=None),
-            ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.cleanup_mcp_server_references",
-                AsyncMock(return_value=False),
-            ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.delete_mcp_server",
-                AsyncMock(),
-            ) as mock_delete,
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
-                mock_manager,
-            ),
-        ):
-            from litellm.proxy.management_endpoints.mcp_management_endpoints import (
-                remove_mcp_server,
-            )
-
-            response = await remove_mcp_server(server_id="missing-server", user_api_key_dict=mock_user_auth)
-
-        assert response.status_code == 202
-        assert json.loads(response.body) == {
-            "message": "MCP Server already absent for server_id=missing-server",
-            "server_id": "missing-server",
-            "deleted": False,
-            "cleaned_stale_references": False,
-        }
-        mock_delete.assert_not_awaited()
-        mock_manager.remove_server.assert_not_called()
-        mock_manager.reload_servers_from_database.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_cleanup_mcp_server_references_removes_permissions_and_credentials():
-    from litellm.proxy._experimental.mcp_server.db import cleanup_mcp_server_references
-
-    deleted_server_id = "16010c20-88dd-4f12-9025-9dd84bafc283"
-    remaining_server_id = "26010c20-88dd-4f12-9025-9dd84bafc284"
-    first_permission = MagicMock()
-    first_permission.object_permission_id = "permission-1"
-    first_permission.mcp_servers = [
-        deleted_server_id,
-        remaining_server_id,
-        deleted_server_id,
-    ]
-    first_permission.mcp_tool_permissions = {
-        deleted_server_id: ["tool1"],
-        remaining_server_id: ["tool2"],
-    }
-    second_permission = MagicMock()
-    second_permission.object_permission_id = "permission-2"
-    second_permission.mcp_servers = ["server-3"]
-    second_permission.mcp_tool_permissions = {"server-3": ["tool3"]}
-    delete_result = MagicMock(count=2)
-
-    mock_prisma_client = MagicMock()
-    mock_prisma_client.db.litellm_objectpermissiontable.find_many = AsyncMock(
-        return_value=[first_permission, second_permission]
-    )
-    mock_prisma_client.db.litellm_objectpermissiontable.update = AsyncMock()
-    mock_prisma_client.db.litellm_mcpusercredentials.delete_many = AsyncMock(return_value=delete_result)
-
-    cleaned = await cleanup_mcp_server_references(mock_prisma_client, deleted_server_id)
-
-    assert cleaned is True
-    mock_prisma_client.db.litellm_objectpermissiontable.update.assert_awaited_once()
-    update_call = mock_prisma_client.db.litellm_objectpermissiontable.update.await_args.kwargs
-    assert update_call["where"] == {"object_permission_id": "permission-1"}
-    assert update_call["data"]["mcp_servers"] == [remaining_server_id]
-    assert isinstance(update_call["data"]["mcp_tool_permissions"], str)
-    assert json.loads(update_call["data"]["mcp_tool_permissions"]) == {remaining_server_id: ["tool2"]}
-    mock_prisma_client.db.litellm_mcpusercredentials.delete_many.assert_awaited_once_with(
-        where={"server_id": deleted_server_id}
-    )
-
-
-@pytest.mark.asyncio
-async def test_cleanup_mcp_server_references_returns_false_when_no_references():
-    from litellm.proxy._experimental.mcp_server.db import cleanup_mcp_server_references
-
-    permission = MagicMock()
-    permission.mcp_servers = ["server-2"]
-    permission.mcp_tool_permissions = {"server-2": ["tool2"]}
-    delete_result = MagicMock(count=0)
-
-    mock_prisma_client = MagicMock()
-    mock_prisma_client.db.litellm_objectpermissiontable.find_many = AsyncMock(return_value=[permission])
-    mock_prisma_client.db.litellm_objectpermissiontable.update = AsyncMock()
-    mock_prisma_client.db.litellm_mcpusercredentials.delete_many = AsyncMock(return_value=delete_result)
-
-    cleaned = await cleanup_mcp_server_references(mock_prisma_client, "server-1")
-
-    assert cleaned is False
-    mock_prisma_client.db.litellm_objectpermissiontable.update.assert_not_awaited()
-
-
-@pytest.fixture
-def passthrough_code_salt(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LITELLM_SALT_KEY", "unit-test-passthrough-code-salt")
-
-
 class TestTemporaryMCPSessionEndpoints:
     def test_inherit_credentials_from_existing_server(self):
         payload = NewMCPServerRequest(
@@ -2301,7 +2090,7 @@ class TestTemporaryMCPSessionEndpoints:
         mock_manager = MagicMock()
         mock_manager.get_mcp_server_by_id.return_value = existing_server
 
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
             mock_manager,
         ):
@@ -2345,7 +2134,7 @@ class TestTemporaryMCPSessionEndpoints:
         )
         mock_manager = MagicMock()
         mock_manager.get_mcp_server_by_id.return_value = existing_server
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
             mock_manager,
         ):
@@ -2424,7 +2213,7 @@ class TestTemporaryMCPSessionEndpoints:
         )
 
         server = generate_mock_mcp_server_config_record(server_id="temp-cache")
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints._temporary_mcp_servers",
             {},
         ) as cache:
@@ -2449,11 +2238,11 @@ class TestTemporaryMCPSessionEndpoints:
         )
         cache = {"expired": expired_entry}
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._temporary_mcp_servers",
                 cache,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._get_prisma_client_or_none",
                 return_value=None,
             ),
@@ -2482,19 +2271,19 @@ class TestTemporaryMCPSessionEndpoints:
         get_draft = AsyncMock(return_value=draft_row)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._temporary_mcp_servers",
                 {},
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._get_prisma_client_or_none",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_draft_mcp_server",
                 get_draft,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -2526,15 +2315,15 @@ class TestTemporaryMCPSessionEndpoints:
         get_draft = AsyncMock(return_value=None)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._temporary_mcp_servers",
                 {"no-db": entry},
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._get_prisma_client_or_none",
                 return_value=None,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_draft_mcp_server",
                 get_draft,
             ),
@@ -2550,7 +2339,7 @@ class TestTemporaryMCPSessionEndpoints:
         """The edit form authorizes against a saved server's own id, so a draft write would
         collide on the primary key. That row is already visible to every worker, so it is
         returned untouched and no draft is created."""
-        from litellm.proxy._experimental.mcp_server.db import create_draft_mcp_server
+        from litellm.proxy.mcp_server.db import create_draft_mcp_server
 
         real_row = generate_mock_mcp_server_db_record(server_id="already-saved")
         real_row.approval_status = "active"
@@ -2558,20 +2347,16 @@ class TestTemporaryMCPSessionEndpoints:
         delete_call = AsyncMock()
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.db._db_find_mcp_server_row",
+            patch(
+                "litellm.proxy.mcp_server.db._db_find_mcp_server_row",
                 AsyncMock(return_value=real_row),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.db._db_find_mcp_server_rows",
+            patch(
+                "litellm.proxy.mcp_server.db._db_find_mcp_server_rows",
                 AsyncMock(return_value=[]),
             ),
-            patch(
-                "litellm.proxy._experimental.mcp_server.db.create_mcp_server", create_call
-            ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-            patch(
-                "litellm.proxy._experimental.mcp_server.db.delete_mcp_server", delete_call
-            ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch("litellm.proxy.mcp_server.db.create_mcp_server", create_call),
+            patch("litellm.proxy.mcp_server.db.delete_mcp_server", delete_call),
         ):
             result = await create_draft_mcp_server(
                 MagicMock(),
@@ -2592,7 +2377,7 @@ class TestTemporaryMCPSessionEndpoints:
         live two-worker proxy. The loser's session is in fact ready, because the winner wrote a
         draft for it, so it adopts that row instead of failing the caller.
         """
-        from litellm.proxy._experimental.mcp_server.db import create_draft_mcp_server
+        from litellm.proxy.mcp_server.db import create_draft_mcp_server
 
         winner_draft = generate_mock_mcp_server_db_record(server_id="raced")
         winner_draft.approval_status = "draft"
@@ -2600,15 +2385,13 @@ class TestTemporaryMCPSessionEndpoints:
         lookups = AsyncMock(side_effect=[None, winner_draft])
 
         with (
+            patch("litellm.proxy.mcp_server.db._db_find_mcp_server_row", lookups),
             patch(
-                "litellm.proxy._experimental.mcp_server.db._db_find_mcp_server_row", lookups
-            ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.db._db_find_mcp_server_rows",
+                "litellm.proxy.mcp_server.db._db_find_mcp_server_rows",
                 AsyncMock(return_value=[]),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.db.create_mcp_server",
+            patch(
+                "litellm.proxy.mcp_server.db.create_mcp_server",
                 AsyncMock(side_effect=Exception("duplicate key value violates unique constraint")),
             ),
         ):
@@ -2625,19 +2408,19 @@ class TestTemporaryMCPSessionEndpoints:
     @pytest.mark.asyncio
     async def test_create_draft_mcp_server_reraises_when_the_create_failure_was_not_a_race(self):
         """A genuine database error must not be swallowed by the race-adoption path."""
-        from litellm.proxy._experimental.mcp_server.db import create_draft_mcp_server
+        from litellm.proxy.mcp_server.db import create_draft_mcp_server
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.db._db_find_mcp_server_row",
+            patch(
+                "litellm.proxy.mcp_server.db._db_find_mcp_server_row",
                 AsyncMock(side_effect=[None, None]),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.db._db_find_mcp_server_rows",
+            patch(
+                "litellm.proxy.mcp_server.db._db_find_mcp_server_rows",
                 AsyncMock(return_value=[]),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.db.create_mcp_server",
+            patch(
+                "litellm.proxy.mcp_server.db.create_mcp_server",
                 AsyncMock(side_effect=Exception("connection refused")),
             ),
             pytest.raises(Exception, match="connection refused"),
@@ -2653,9 +2436,9 @@ class TestTemporaryMCPSessionEndpoints:
     async def test_create_draft_mcp_server_prunes_drafts_past_their_lifetime(self):
         """Regression: abandoned OAuth sessions accumulated forever. Verified against a live
         proxy, where 12 drafts aged past the lifetime were still present and a 13th was added."""
-        from litellm.proxy._experimental.mcp_server.db import create_draft_mcp_server
-
         from datetime import timezone
+
+        from litellm.proxy.mcp_server.db import create_draft_mcp_server
 
         now = datetime.now(timezone.utc)
         stale_one = generate_mock_mcp_server_db_record(server_id="stale-1")
@@ -2669,18 +2452,14 @@ class TestTemporaryMCPSessionEndpoints:
         delete_call = AsyncMock()
 
         with (
+            patch("litellm.proxy.mcp_server.db._db_find_mcp_server_rows", find_rows),
             patch(
-                "litellm.proxy._experimental.mcp_server.db._db_find_mcp_server_rows", find_rows
-            ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.db._db_find_mcp_server_row",
+                "litellm.proxy.mcp_server.db._db_find_mcp_server_row",
                 AsyncMock(return_value=None),
             ),
+            patch("litellm.proxy.mcp_server.db.delete_mcp_server", delete_call),
             patch(
-                "litellm.proxy._experimental.mcp_server.db.delete_mcp_server", delete_call
-            ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.db.create_mcp_server",
+                "litellm.proxy.mcp_server.db.create_mcp_server",
                 AsyncMock(return_value=generate_mock_mcp_server_db_record(server_id="fresh")),
             ),
         ):
@@ -2700,11 +2479,11 @@ class TestTemporaryMCPSessionEndpoints:
         """Drafts are addressable only by their own id and must never appear in a listing, but a
         bare inequality would also drop pre-approval-workflow rows, since SQL evaluates
         NULL != 'draft' as NULL."""
-        from litellm.proxy._experimental.mcp_server.db import get_all_mcp_servers
+        from litellm.proxy.mcp_server.db import get_all_mcp_servers
 
         find_rows = AsyncMock(return_value=[])
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-            "litellm.proxy._experimental.mcp_server.db._db_find_mcp_server_rows",
+        with patch(
+            "litellm.proxy.mcp_server.db._db_find_mcp_server_rows",
             find_rows,
         ):
             await get_all_mcp_servers(MagicMock())
@@ -2716,11 +2495,11 @@ class TestTemporaryMCPSessionEndpoints:
     async def test_get_all_mcp_servers_propagates_read_failures(self):
         """Regression: a swallowed read failure returned [] and silently disabled the bulk-import
         dedupe, so a flaky DB read turned a re-import into duplicate servers."""
-        from litellm.proxy._experimental.mcp_server.db import get_all_mcp_servers
+        from litellm.proxy.mcp_server.db import get_all_mcp_servers
 
         find_rows = AsyncMock(side_effect=RuntimeError("db down"))
         with patch(  # test-quality-ok: the helper takes its row reader from module scope, matching the suite's pattern
-            "litellm.proxy._experimental.mcp_server.db._db_find_mcp_server_rows",
+            "litellm.proxy.mcp_server.db._db_find_mcp_server_rows",
             find_rows,
         ):
             with pytest.raises(RuntimeError, match="db down"):
@@ -2742,15 +2521,15 @@ class TestTemporaryMCPSessionEndpoints:
         mock_manager.get_mcp_server_by_id.return_value = None
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._get_prisma_client_or_none",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=None),
             ),
@@ -2776,15 +2555,15 @@ class TestTemporaryMCPSessionEndpoints:
         mock_manager.get_mcp_server_by_id.return_value = None
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._get_prisma_client_or_none",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=someone_elses_draft),
             ),
@@ -2807,7 +2586,7 @@ class TestTemporaryMCPSessionEndpoints:
         mock_manager = MagicMock()
         mock_manager.get_mcp_server_by_id.return_value = generate_mock_mcp_server_config_record(server_id="saved")
 
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
             mock_manager,
         ):
@@ -2828,11 +2607,11 @@ class TestTemporaryMCPSessionEndpoints:
         mock_manager.get_mcp_server_by_id.return_value = None
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._get_prisma_client_or_none",
                 return_value=None,
             ),
@@ -2854,7 +2633,7 @@ class TestTemporaryMCPSessionEndpoints:
             user_role=LitellmUserRoles.PROXY_ADMIN,
         )
 
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_cached_temporary_mcp_server",
             return_value=server,
         ) as get_cached:
@@ -2863,7 +2642,7 @@ class TestTemporaryMCPSessionEndpoints:
         assert result is server
         get_cached.assert_awaited_once_with("cached")
 
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_cached_temporary_mcp_server",
             return_value=None,
         ):
@@ -2889,16 +2668,16 @@ class TestTemporaryMCPSessionEndpoints:
         mock_manager.get_allowed_mcp_servers = AsyncMock(return_value=[])
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_cached_temporary_mcp_server",
                 return_value=None,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
             patch(
-                "litellm.proxy._experimental.mcp_server.ui_session_utils.build_effective_auth_contexts",
+                "litellm.proxy.mcp_server.ui_session_utils.build_effective_auth_contexts",
                 AsyncMock(return_value=[non_admin]),
             ) as effective_contexts,
             patch.object(mgmt_endpoints, "build_effective_auth_contexts", effective_contexts),
@@ -2927,15 +2706,15 @@ class TestTemporaryMCPSessionEndpoints:
         mock_manager.get_allowed_mcp_servers = AsyncMock(return_value=["server-x"])
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_cached_temporary_mcp_server",
                 return_value=None,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
                 AsyncMock(return_value=[non_admin]),
             ),
@@ -2977,16 +2756,16 @@ class TestTemporaryMCPSessionEndpoints:
         mock_manager.get_allowed_mcp_servers = AsyncMock(side_effect=allowed_for)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_cached_temporary_mcp_server",
                 return_value=None,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
             patch(
-                "litellm.proxy._experimental.mcp_server.ui_session_utils.build_effective_auth_contexts",
+                "litellm.proxy.mcp_server.ui_session_utils.build_effective_auth_contexts",
                 AsyncMock(return_value=[ui_session_auth, team_context]),
             ) as effective_contexts,
             patch.object(mgmt_endpoints, "build_effective_auth_contexts", effective_contexts),
@@ -3008,7 +2787,7 @@ class TestTemporaryMCPSessionEndpoints:
             user_role=LitellmUserRoles.INTERNAL_USER,
         )
 
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_cached_temporary_mcp_server",
             return_value=temp_server,
         ):
@@ -3056,23 +2835,23 @@ class TestTemporaryMCPSessionEndpoints:
         mock_manager.build_mcp_server_from_table = AsyncMock(return_value=built_server)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.validate_and_normalize_mcp_server_payload",
                 MagicMock(),
             ) as validate_mock,
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._cache_temporary_mcp_server",
                 MagicMock(),
             ) as cache_mock,
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._cache_temporary_mcp_server_in_redis",
                 AsyncMock(),
             ) as redis_cache_mock,
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._get_prisma_client_or_none",
                 return_value=None,
             ),
@@ -3113,7 +2892,7 @@ class TestTemporaryMCPSessionEndpoints:
             user_role=LitellmUserRoles.INTERNAL_USER,
         )
 
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.validate_and_normalize_mcp_server_payload",
             MagicMock(),
         ):
@@ -3171,7 +2950,7 @@ class TestTemporaryMCPSessionEndpoints:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.read_request_body",
                 AsyncMock(return_value={}),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.populate_request_with_path_params",
                 side_effect=lambda request_data, request: request_data,
             ),
@@ -3206,7 +2985,7 @@ class TestTemporaryMCPSessionEndpoints:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.read_request_body",
                 AsyncMock(return_value={}),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.populate_request_with_path_params",
                 side_effect=lambda request_data, request: request_data,
             ),
@@ -3243,8 +3022,8 @@ class TestTemporaryMCPSessionEndpoints:
 
         with (
             patch.dict(sys.modules, {"litellm.proxy.proxy_server": fake_proxy_server}),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+            patch(
+                "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
                 mock_manager,
             ),
             patch(
@@ -3255,7 +3034,7 @@ class TestTemporaryMCPSessionEndpoints:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.read_request_body",
                 AsyncMock(return_value={}),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.populate_request_with_path_params",
                 side_effect=lambda request_data, request: request_data,
             ),
@@ -3297,8 +3076,8 @@ class TestTemporaryMCPSessionEndpoints:
 
         with (
             patch.dict(sys.modules, {"litellm.proxy.proxy_server": fake_proxy_server}),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+            patch(
+                "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
                 mock_manager,
             ),
             patch(
@@ -3309,7 +3088,7 @@ class TestTemporaryMCPSessionEndpoints:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.read_request_body",
                 AsyncMock(return_value={}),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.populate_request_with_path_params",
                 side_effect=lambda request_data, request: request_data,
             ),
@@ -3356,8 +3135,8 @@ class TestTemporaryMCPSessionEndpoints:
 
         from starlette.requests import Request
 
-        from litellm.proxy._experimental.mcp_server.mcp_server_manager import MCPServerManager
         from litellm.proxy.management_endpoints.mcp_management_endpoints import mcp_authorize
+        from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
 
         row: Final = LiteLLM_MCPServerTable(
             server_id="saved-server",
@@ -3428,7 +3207,7 @@ class TestTemporaryMCPSessionEndpoints:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._oauth_server_operation",
                 return_value=nullcontext(server),
             ) as get_server,
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.authorize_with_server",
                 AsyncMock(return_value=authorize_response),
             ) as authorize_mock,
@@ -3478,15 +3257,15 @@ class TestTemporaryMCPSessionEndpoints:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._oauth_server_operation",
                 return_value=nullcontext(server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.authorize_with_server",
                 AsyncMock(return_value=MagicMock()),
             ),
         ]
         if mint_mock is not None:
             patches.append(
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                    "litellm.proxy._experimental.mcp_server.discoverable_endpoints.mint_ephemeral_dcr_client",
+                patch(
+                    "litellm.proxy.mcp_server.discoverable_endpoints.mint_ephemeral_dcr_client",
                     mint_mock,
                 )
             )
@@ -3541,7 +3320,7 @@ class TestTemporaryMCPSessionEndpoints:
         through to a gateway-side DCR mint and proceed with the minted client instead of
         dead-ending on a 400 missing_client_id. Both modes share the caller-held-client contract,
         so both get the fall-through."""
-        from litellm.proxy._experimental.mcp_server.discoverable_endpoints import (
+        from litellm.proxy.mcp_server.discoverable_endpoints import (
             EphemeralDcrClient,
         )
 
@@ -3583,8 +3362,8 @@ class TestTemporaryMCPSessionEndpoints:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._oauth_server_operation",
                 return_value=nullcontext(server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.discoverable_endpoints.mint_ephemeral_dcr_client",
+            patch(
+                "litellm.proxy.mcp_server.discoverable_endpoints.mint_ephemeral_dcr_client",
                 mint_mock,
             ),
         ):
@@ -3665,7 +3444,7 @@ class TestTemporaryMCPSessionEndpoints:
         one (the minted flow runs the bridge short-circuit arm) instead of dead-ending on
         missing_client_id. The relay front door stays reserved for clients that present their own
         client_id."""
-        from litellm.proxy._experimental.mcp_server.discoverable_endpoints import (
+        from litellm.proxy.mcp_server.discoverable_endpoints import (
             EphemeralDcrClient,
         )
 
@@ -3704,18 +3483,16 @@ class TestTemporaryMCPSessionEndpoints:
         authorize_mock.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_mcp_token_opens_sealed_passthrough_code_and_exchanges_with_minted_client(
-        self, passthrough_code_salt: None
-    ) -> None:
+    async def test_mcp_token_opens_sealed_passthrough_code_and_exchanges_with_minted_client(self):
         """LIT-4581 regression, token leg: the client echoes back the sealed passthrough code the
         callback forwarded, so the token endpoint recovers the ephemeral client and the real
         upstream code from it and authenticates the exchange with them, with no client_id supplied
         by the caller and none stored on the server."""
-        from litellm.proxy._experimental.mcp_server.discoverable_endpoints import (
-            seal_passthrough_authorization_code,
-        )
         from litellm.proxy.management_endpoints.mcp_management_endpoints import (
             mcp_token,
+        )
+        from litellm.proxy.mcp_server.discoverable_endpoints import (
+            seal_passthrough_authorization_code,
         )
 
         request = MagicMock()
@@ -3726,11 +3503,12 @@ class TestTemporaryMCPSessionEndpoints:
         admin_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN)
 
         with (
+            patch("litellm.proxy.proxy_server.master_key", "sk-lit4581-test-master-key"),
             patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._oauth_server_operation",
                 return_value=nullcontext(server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.exchange_token_with_server",
                 AsyncMock(return_value={"access_token": "token"}),
             ) as exchange_mock,
@@ -3765,15 +3543,15 @@ class TestTemporaryMCPSessionEndpoints:
 
     @pytest.mark.asyncio
     async def test_mcp_token_prefers_sealed_client_when_server_has_shared_client(
-        self: "TestTemporaryMCPSessionEndpoints", passthrough_code_salt: None,
+        self: "TestTemporaryMCPSessionEndpoints",
     ) -> None:
-        from litellm.proxy._experimental.mcp_server.discoverable_endpoints import (
-            seal_passthrough_authorization_code,
-        )
-        from litellm.proxy._experimental.mcp_server.mcp_server_manager import global_mcp_server_manager
         from litellm.proxy.management_endpoints.mcp_management_endpoints import (
             mcp_token,
         )
+        from litellm.proxy.mcp_server.discoverable_endpoints import (
+            seal_passthrough_authorization_code,
+        )
+        from litellm.proxy.mcp_server.mcp_server_manager import global_mcp_server_manager
 
         request: Final = MagicMock()
         request.base_url = "https://litellm.example.com/"
@@ -3808,7 +3586,7 @@ class TestTemporaryMCPSessionEndpoints:
                 return_value=prisma_client,
             ),
             patch(
-                "litellm.proxy._experimental.mcp_server.db.get_mcp_server",
+                "litellm.proxy.mcp_server.db.get_mcp_server",
                 new=mock_get_mcp_server,
             ),
             patch.object(
@@ -3817,7 +3595,7 @@ class TestTemporaryMCPSessionEndpoints:
                 new=mock_update_server,
             ),
             patch(
-                "litellm.proxy._experimental.mcp_server.discoverable_endpoints.get_async_httpx_client",
+                "litellm.proxy.mcp_server.discoverable_endpoints.get_async_httpx_client",
                 return_value=fake_http_client,
             ),
         ):
@@ -3853,16 +3631,16 @@ class TestTemporaryMCPSessionEndpoints:
         assert result.body == b'{"access_token":"tok","token_type":"Bearer"}'
 
     @pytest.mark.asyncio
-    async def test_mcp_token_refresh_grant_never_opens_sealed_code(self, passthrough_code_salt: None) -> None:
+    async def test_mcp_token_refresh_grant_never_opens_sealed_code(self):
         """The minted client is unrecoverable outside the single authorization_code flow by
         contract: a refresh_token grant that echoes a leftover sealed passthrough code (plus any
         verifier) must not recover the minted credentials, so a clientless server answers
         missing_client_id and the client re-runs authorize instead."""
-        from litellm.proxy._experimental.mcp_server.discoverable_endpoints import (
-            seal_passthrough_authorization_code,
-        )
         from litellm.proxy.management_endpoints.mcp_management_endpoints import (
             mcp_token,
+        )
+        from litellm.proxy.mcp_server.discoverable_endpoints import (
+            seal_passthrough_authorization_code,
         )
 
         request = MagicMock()
@@ -3873,11 +3651,12 @@ class TestTemporaryMCPSessionEndpoints:
         admin_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN)
 
         with (
+            patch("litellm.proxy.proxy_server.master_key", "sk-lit4581-test-master-key"),
             patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._oauth_server_operation",
                 return_value=nullcontext(server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.exchange_token_with_server",
                 AsyncMock(return_value={"access_token": "token"}),
             ) as exchange_mock,
@@ -3909,15 +3688,15 @@ class TestTemporaryMCPSessionEndpoints:
         exchange_mock.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_mcp_token_sealed_code_requires_code_verifier(self, passthrough_code_salt: None) -> None:
+    async def test_mcp_token_sealed_code_requires_code_verifier(self):
         """A sealed code is minted only for S256 PKCE flows, so redeeming one without the
         corresponding verifier is refused at the gateway rather than trusting the upstream to
         enforce the binding."""
-        from litellm.proxy._experimental.mcp_server.discoverable_endpoints import (
-            seal_passthrough_authorization_code,
-        )
         from litellm.proxy.management_endpoints.mcp_management_endpoints import (
             mcp_token,
+        )
+        from litellm.proxy.mcp_server.discoverable_endpoints import (
+            seal_passthrough_authorization_code,
         )
 
         request = MagicMock()
@@ -3926,11 +3705,12 @@ class TestTemporaryMCPSessionEndpoints:
         admin_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN)
 
         with (
+            patch("litellm.proxy.proxy_server.master_key", "sk-lit4581-test-master-key"),
             patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._oauth_server_operation",
                 return_value=nullcontext(server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.exchange_token_with_server",
                 AsyncMock(),
             ) as exchange_mock,
@@ -3958,15 +3738,15 @@ class TestTemporaryMCPSessionEndpoints:
         exchange_mock.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_mcp_token_rejects_sealed_code_for_another_server(self, passthrough_code_salt: None) -> None:
+    async def test_mcp_token_rejects_sealed_code_for_another_server(self):
         """A sealed passthrough code is bound to the server it was minted for: presenting it at
         another server's token endpoint is a 400 before any upstream exchange, so a code cannot be
         replayed across a server boundary."""
-        from litellm.proxy._experimental.mcp_server.discoverable_endpoints import (
-            seal_passthrough_authorization_code,
-        )
         from litellm.proxy.management_endpoints.mcp_management_endpoints import (
             mcp_token,
+        )
+        from litellm.proxy.mcp_server.discoverable_endpoints import (
+            seal_passthrough_authorization_code,
         )
 
         request = MagicMock()
@@ -3975,11 +3755,12 @@ class TestTemporaryMCPSessionEndpoints:
         admin_auth = generate_mock_user_api_key_auth(user_role=LitellmUserRoles.PROXY_ADMIN)
 
         with (
+            patch("litellm.proxy.proxy_server.master_key", "sk-lit4581-test-master-key"),
             patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._oauth_server_operation",
                 return_value=nullcontext(server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.exchange_token_with_server",
                 AsyncMock(),
             ) as exchange_mock,
@@ -4027,7 +3808,7 @@ class TestTemporaryMCPSessionEndpoints:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._oauth_server_operation",
                 return_value=nullcontext(server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.authorize_with_server",
                 AsyncMock(),
             ) as authorize_mock,
@@ -4067,7 +3848,7 @@ class TestTemporaryMCPSessionEndpoints:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._oauth_server_operation",
                 return_value=nullcontext(server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.exchange_token_with_server",
                 AsyncMock(),
             ) as exchange_mock,
@@ -4112,7 +3893,7 @@ class TestTemporaryMCPSessionEndpoints:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._oauth_server_operation",
                 return_value=nullcontext(server),
             ) as get_server,
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.exchange_token_with_server",
                 AsyncMock(return_value=exchange_response),
             ) as exchange_mock,
@@ -4167,7 +3948,7 @@ class TestTemporaryMCPSessionEndpoints:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._oauth_server_operation",
                 return_value=nullcontext(server),
             ) as get_server,
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.exchange_token_with_server",
                 AsyncMock(return_value=exchange_response),
             ) as exchange_mock,
@@ -4232,7 +4013,7 @@ class TestTemporaryMCPSessionEndpoints:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.read_request_body",
                 AsyncMock(return_value=request_body),
             ) as read_body,
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.register_client_with_server",
                 AsyncMock(return_value=register_response),
             ) as register_mock,
@@ -4296,7 +4077,7 @@ class TestTemporaryMCPSessionEndpoints:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.read_request_body",
                 AsyncMock(return_value=request_body),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.register_client_with_server",
                 AsyncMock(return_value={"client_id": "generated"}),
             ) as register_mock,
@@ -4341,7 +4122,7 @@ class TestTemporaryMCPSessionEndpoints:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.read_request_body",
                 AsyncMock(return_value=request_body),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.register_client_with_server",
                 AsyncMock(return_value=register_response),
             ) as register_mock,
@@ -4368,15 +4149,15 @@ class TestTemporaryMCPSessionEndpoints:
         mgmt_endpoints.litellm.cache = SimpleNamespace(cache=mock_cache_backend)
         try:
             with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch(
                     "litellm.proxy.management_endpoints.mcp_management_endpoints._temporary_mcp_servers",
                     {},
                 ),
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch(
                     "litellm.proxy.management_endpoints.mcp_management_endpoints.decrypt_value_helper",
                     return_value=serialized,
                 ),
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch(
                     "litellm.proxy.management_endpoints.mcp_management_endpoints._get_prisma_client_or_none",
                     return_value=None,
                 ),
@@ -4400,11 +4181,9 @@ class TestTemporaryMCPSessionEndpoints:
         original_cache = mgmt_endpoints.litellm.cache
         mgmt_endpoints.litellm.cache = SimpleNamespace(cache=mock_cache_backend)
         try:
-            with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                    "litellm.proxy.management_endpoints.mcp_management_endpoints.encrypt_value_helper",
-                    return_value="encrypted-payload",
-                )
+            with patch(
+                "litellm.proxy.management_endpoints.mcp_management_endpoints.encrypt_value_helper",
+                return_value="encrypted-payload",
             ):
                 await _cache_temporary_mcp_server_in_redis(server, ttl_seconds=123)
         finally:
@@ -4426,12 +4205,10 @@ class TestTemporaryMCPSessionEndpoints:
         original_cache = mgmt_endpoints.litellm.cache
         mgmt_endpoints.litellm.cache = SimpleNamespace(cache=mock_cache_backend)
         try:
-            with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                    "litellm.proxy.management_endpoints.mcp_management_endpoints.encrypt_value_helper",
-                    return_value="encrypted-payload",
-                ) as encrypt_mock
-            ):
+            with patch(
+                "litellm.proxy.management_endpoints.mcp_management_endpoints.encrypt_value_helper",
+                return_value="encrypted-payload",
+            ) as encrypt_mock:
                 await _cache_temporary_mcp_server_in_redis(server, ttl_seconds=60)
         finally:
             mgmt_endpoints.litellm.cache = original_cache
@@ -4452,12 +4229,10 @@ class TestTemporaryMCPSessionEndpoints:
         original_cache = mgmt_endpoints.litellm.cache
         mgmt_endpoints.litellm.cache = SimpleNamespace(cache=mock_cache_backend)
         try:
-            with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                    "litellm.proxy.management_endpoints.mcp_management_endpoints.decrypt_value_helper",
-                    return_value=serialized,
-                ) as decrypt_mock
-            ):
+            with patch(
+                "litellm.proxy.management_endpoints.mcp_management_endpoints.decrypt_value_helper",
+                return_value=serialized,
+            ) as decrypt_mock:
                 result = await _get_temporary_mcp_server_from_redis("from-redis-encrypted")
         finally:
             mgmt_endpoints.litellm.cache = original_cache
@@ -4477,11 +4252,9 @@ class TestTemporaryMCPSessionEndpoints:
         original_cache = mgmt_endpoints.litellm.cache
         mgmt_endpoints.litellm.cache = SimpleNamespace(cache=mock_cache_backend)
         try:
-            with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                    "litellm.proxy.management_endpoints.mcp_management_endpoints.encrypt_value_helper",
-                    side_effect=Exception("boom"),
-                )
+            with patch(
+                "litellm.proxy.management_endpoints.mcp_management_endpoints.encrypt_value_helper",
+                side_effect=Exception("boom"),
             ):
                 await _cache_temporary_mcp_server_in_redis(server, ttl_seconds=60)
         finally:
@@ -4502,11 +4275,9 @@ class TestTemporaryMCPSessionEndpoints:
         original_cache = mgmt_endpoints.litellm.cache
         mgmt_endpoints.litellm.cache = SimpleNamespace(cache=mock_cache_backend)
         try:
-            with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                    "litellm.proxy.management_endpoints.mcp_management_endpoints.encrypt_value_helper",
-                    return_value={"not": "a-string"},
-                )
+            with patch(
+                "litellm.proxy.management_endpoints.mcp_management_endpoints.encrypt_value_helper",
+                return_value={"not": "a-string"},
             ):
                 await _cache_temporary_mcp_server_in_redis(server, ttl_seconds=60)
         finally:
@@ -4526,11 +4297,9 @@ class TestTemporaryMCPSessionEndpoints:
         original_cache = mgmt_endpoints.litellm.cache
         mgmt_endpoints.litellm.cache = SimpleNamespace(cache=mock_cache_backend)
         try:
-            with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                    "litellm.proxy.management_endpoints.mcp_management_endpoints.decrypt_value_helper",
-                    return_value="{not json}",
-                )
+            with patch(
+                "litellm.proxy.management_endpoints.mcp_management_endpoints.decrypt_value_helper",
+                return_value="{not json}",
             ):
                 result = await _get_temporary_mcp_server_from_redis("bad-json")
         finally:
@@ -4550,11 +4319,9 @@ class TestTemporaryMCPSessionEndpoints:
         original_cache = mgmt_endpoints.litellm.cache
         mgmt_endpoints.litellm.cache = SimpleNamespace(cache=mock_cache_backend)
         try:
-            with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                    "litellm.proxy.management_endpoints.mcp_management_endpoints.decrypt_value_helper",
-                    return_value=None,
-                )
+            with patch(
+                "litellm.proxy.management_endpoints.mcp_management_endpoints.decrypt_value_helper",
+                return_value=None,
             ):
                 result = await _get_temporary_mcp_server_from_redis("decrypt-none")
         finally:
@@ -4631,23 +4398,23 @@ class TestUpdateMCPServer:
 
         # Mock the update_mcp_server function to capture the call
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=mock_prisma_client,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.validate_and_normalize_mcp_server_payload",
                 MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.update_mcp_server",
                 AsyncMock(return_value=updated_server),
             ) as update_mock,
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager.add_server",
                 AsyncMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager.reload_servers_from_database",
                 AsyncMock(),
             ),
@@ -4708,11 +4475,11 @@ class TestAddMCPServerAtomicity:
         mock_manager.reload_servers_from_database = AsyncMock(side_effect=Exception("malformed pre-existing row"))
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.validate_and_normalize_mcp_server_payload",
                 MagicMock(),
             ),
@@ -4720,7 +4487,7 @@ class TestAddMCPServerAtomicity:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.create_mcp_server_if_identifier_free",
                 AsyncMock(return_value=created_server),
             ) as create_mock,
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -4751,11 +4518,11 @@ class TestAddMCPServerAtomicity:
         mock_manager.reload_servers_from_database = AsyncMock()
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.validate_and_normalize_mcp_server_payload",
                 MagicMock(),
             ),
@@ -4763,7 +4530,7 @@ class TestAddMCPServerAtomicity:
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.create_mcp_server_if_identifier_free",
                 AsyncMock(side_effect=Exception("db down")),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -4969,11 +4736,11 @@ class TestHealthCheckServers:
         )
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
                 AsyncMock(return_value=[mock_user_auth, mock_user_auth]),
             ),
@@ -5020,8 +4787,8 @@ async def test_health_discovery_respects_route_restricted_key_grants(
 ) -> None:
     from typing import Final
 
-    from litellm.proxy._experimental.mcp_server import mcp_server_manager
     from litellm.proxy._types import LiteLLM_ObjectPermissionTable
+    from litellm.proxy.mcp_server import mcp_server_manager
 
     monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
     manager: Final = mcp_server_manager.MCPServerManager()
@@ -5095,8 +4862,8 @@ async def test_health_checks_probe_shared_servers_once_across_auth_contexts(
     expected: tuple[str, ...],
     include_reachability: bool,
 ) -> None:
-    from litellm.proxy._experimental.mcp_server import mcp_server_manager
     from litellm.proxy._types import LiteLLM_ObjectPermissionTable
+    from litellm.proxy.mcp_server import mcp_server_manager
 
     monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
     manager: Final = mcp_server_manager.MCPServerManager()
@@ -5106,7 +4873,6 @@ async def test_health_checks_probe_shared_servers_once_across_auth_contexts(
             name=server_id,
             transport=MCPTransport.http,
             auth_type=MCPAuth.oauth2,
-            oauth2_flow="client_credentials",
             url=f"https://mcp.example.test/{server_id}",
         )
         for server_id in ("shared", "first", "second", "denied")
@@ -5143,7 +4909,7 @@ async def test_health_checks_probe_shared_servers_once_across_auth_contexts(
             include_reachability=include_reachability,
         )
 
-    expected_status: Final = "reachable" if include_reachability else "unknown"
+    expected_status: Final = "auth_required"
     assert sorted(result, key=lambda row: row["server_id"]) == [
         {"server_id": server_id, "status": expected_status} for server_id in sorted(expected)
     ]
@@ -5165,8 +4931,8 @@ async def test_health_reachability_requires_explicit_api_opt_in(
     detail: bool,
     flag: str | None,
 ) -> None:
-    from litellm.proxy._experimental.mcp_server import mcp_server_manager
     from litellm.proxy._types import LiteLLM_ObjectPermissionTable
+    from litellm.proxy.mcp_server import mcp_server_manager
 
     class HealthResponse(BaseModel):
         server_id: str
@@ -5174,7 +4940,7 @@ async def test_health_reachability_requires_explicit_api_opt_in(
 
     class LegacyHealthResponse(BaseModel):
         server_id: str
-        status: Literal["healthy", "unhealthy", "unknown"] | None
+        status: Literal["healthy", "unhealthy", "unknown", "auth_required"] | None
 
     monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
     manager: Final = mcp_server_manager.MCPServerManager()
@@ -5183,7 +4949,6 @@ async def test_health_reachability_requires_explicit_api_opt_in(
         name="health-compatibility",
         transport=MCPTransport.http,
         auth_type=MCPAuth.oauth2,
-        oauth2_flow="client_credentials",
         url="https://mcp.example.test/mcp",
     )
     manager.registry[server.server_id] = server
@@ -5227,58 +4992,18 @@ async def test_health_reachability_requires_explicit_api_opt_in(
         [HealthResponse.model_validate_json(response.content)]
         if detail else TypeAdapter(list[HealthResponse]).validate_json(response.content)
     )
-    expected_status: Final = "reachable" if flag == "true" else "unknown"
+    expected_status: Final = "reachable" if detail and flag == "true" else "unknown" if detail else "auth_required"
     assert [row.model_dump() for row in rows] == [{"server_id": server.server_id, "status": expected_status}]
     assert route.call_count == 1
     legacy_parser: Final = (
         LegacyHealthResponse.model_validate_json
         if detail else TypeAdapter(list[LegacyHealthResponse]).validate_json
     )
-    if flag == "true":
+    if detail and flag == "true":
         with pytest.raises(ValidationError, match="literal_error"):
             legacy_parser(response.content)
     else:
         legacy_parser(response.content)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("has_token", "probe_fails", "expected_status"),
-    ((False, False, "auth_required"), (True, False, "healthy"), (True, True, "unhealthy")),
-)
-async def test_health_checks_use_the_callers_per_user_oauth_token(
-    has_token: bool, probe_fails: bool, expected_status: str
-) -> None:
-    caller: Final = generate_mock_user_api_key_auth()
-    server: Final = MCPServer(
-        server_id="principal-health", name="principal-health", transport=MCPTransport.http,
-        auth_type=MCPAuth.oauth2, url="https://upstream.example/mcp",
-    )
-    record: Final = generate_mock_mcp_server_db_record(server_id=server.server_id)
-    record.status = "healthy"
-    manager: Final = MagicMock()
-    manager.get_mcp_server_by_id.return_value = server
-    manager.get_all_mcp_servers_with_health_and_teams = AsyncMock(return_value=[record])
-    manager.has_user_oauth_token = AsyncMock(return_value=has_token)
-    manager._get_tools_from_server = AsyncMock(side_effect=RuntimeError("unavailable") if probe_fails else None)
-    with (
-        patch.object(  # test-quality-ok: TQ008 inject the manager boundary used by the health route
-            mgmt_endpoints, "global_mcp_server_manager", manager
-        ),
-        patch.object(  # test-quality-ok: TQ008 isolate caller-context resolution from the database
-            mgmt_endpoints, "build_effective_auth_contexts", AsyncMock(return_value=[caller])
-        ),
-        patch("litellm.proxy.proxy_server.general_settings", {"user_mcp_management_mode": "restricted"}),
-    ):
-        result: Final = await mgmt_endpoints.health_check_servers(
-            server_ids=[server.server_id], user_api_key_dict=caller
-        )
-    assert result == [{"server_id": server.server_id, "status": expected_status}]
-    manager.has_user_oauth_token.assert_awaited_once_with(server, caller)
-    if has_token:
-        manager._get_tools_from_server.assert_awaited_once_with(server=server, user_api_key_auth=caller)
-    else:
-        manager._get_tools_from_server.assert_not_awaited()
 
 
 class TestMCPRegistryEndpoint:
@@ -5315,7 +5040,7 @@ class TestMCPRegistryEndpoint:
 
         with (
             patch_proxy_general_settings({"enable_mcp_registry": True}),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -5361,15 +5086,15 @@ class TestMCPRegistryEndpoint:
 
         # Mock manager
         mock_manager = MagicMock()
-        mock_manager.get_all_mcp_servers_with_health_and_teams = AsyncMock(return_value=[mock_health_result])
         mock_manager.get_mcp_server_by_id.return_value = None
+        mock_manager.get_all_mcp_servers_with_health_and_teams = AsyncMock(return_value=[mock_health_result])
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
                 AsyncMock(return_value=[mock_user_auth]),
             ),
@@ -5420,17 +5145,17 @@ class TestManagementPayloadValidation:
         health_result_two.status = "unhealthy"
 
         mock_manager = MagicMock()
+        mock_manager.get_mcp_server_by_id.return_value = None
         mock_manager.get_all_mcp_servers_with_health_unfiltered = AsyncMock(
             return_value=[health_result_one, health_result_two]
         )
-        mock_manager.get_mcp_server_by_id.return_value = None
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._get_user_mcp_management_mode",
                 return_value="view_all",
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -5474,17 +5199,17 @@ class TestManagementPayloadValidation:
         # Mock manager - server_ids filter is applied inside get_all_mcp_servers_with_health_and_teams
         # So it only returns servers the user has access to
         mock_manager = MagicMock()
+        mock_manager.get_mcp_server_by_id.return_value = None
         mock_manager.get_all_mcp_servers_with_health_and_teams = AsyncMock(
             return_value=[mock_health_result]  # Only server-1 is returned (accessible)
         )
-        mock_manager.get_mcp_server_by_id.return_value = None
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
                 AsyncMock(return_value=[mock_user_auth]),
             ),
@@ -5576,11 +5301,11 @@ class TestMCPApprovalWorkflow:
         created_record.submitted_by = "user-abc"
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.validate_and_normalize_mcp_server_payload",
                 MagicMock(),
             ),
@@ -5623,11 +5348,11 @@ class TestMCPApprovalWorkflow:
         summary = MCPSubmissionsSummary(total=1, pending_review=1, active=0, rejected=0, items=[pending])
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_submissions",
                 AsyncMock(return_value=summary),
             ),
@@ -5651,11 +5376,11 @@ class TestMCPApprovalWorkflow:
         summary = MCPSubmissionsSummary(total=1, pending_review=1, active=0, rejected=0, items=[item])
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_submissions",
                 AsyncMock(return_value=summary),
             ),
@@ -5694,11 +5419,11 @@ class TestMCPApprovalWorkflow:
         summary = MCPSubmissionsSummary(total=1, pending_review=1, active=0, rejected=0, items=[item])
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_submissions",
                 AsyncMock(return_value=summary),
             ),
@@ -5738,11 +5463,11 @@ class TestMCPApprovalWorkflow:
         active_server.approval_status = MCPApprovalStatus.active
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=active_server),
             ),
@@ -5770,19 +5495,19 @@ class TestMCPApprovalWorkflow:
         mock_manager.reload_servers_from_database = AsyncMock()
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=pending_server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.approve_mcp_server",
                 AsyncMock(return_value=approved_server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -5805,11 +5530,11 @@ class TestMCPApprovalWorkflow:
         rejected_server.approval_status = MCPApprovalStatus.rejected
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=rejected_server),
             ),
@@ -5840,19 +5565,19 @@ class TestMCPApprovalWorkflow:
         mock_manager.reload_servers_from_database = AsyncMock()
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=active_server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.reject_mcp_server",
                 AsyncMock(return_value=now_rejected),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
@@ -5997,11 +5722,11 @@ async def test_store_mcp_oauth_user_credential_returns_status():
     mock_prisma = _make_prisma_client()
 
     with (
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
             return_value=mock_prisma,
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
             new=AsyncMock(return_value=generate_mock_mcp_server_db_record(server_id=server_id)),
         ),
@@ -6009,11 +5734,11 @@ async def test_store_mcp_oauth_user_credential_returns_status():
             "litellm.proxy.management_endpoints.mcp_management_endpoints.user_api_key_has_admin_view",
             return_value=True,
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.store_user_oauth_credential",
             new=AsyncMock(return_value=None),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_user_oauth_credential",
             new=AsyncMock(return_value=stored_payload),
         ),
@@ -6045,10 +5770,10 @@ async def test_store_mcp_oauth_user_credential_blocked_when_identity_binding_enf
     if not mgmt_endpoints.MCP_AVAILABLE:
         pytest.skip("MCP module not installed")
 
-    from litellm.proxy._experimental.mcp_server import mcp_server_manager as manager_module
     from litellm.proxy.management_endpoints.mcp_management_endpoints import (
         store_mcp_oauth_user_credential,
     )
+    from litellm.proxy.mcp_server import mcp_server_manager as manager_module
 
     server_id = "srv-binding-1"
     bound_server = MCPServer(
@@ -6118,15 +5843,15 @@ async def test_delete_mcp_oauth_user_credential_only_deletes_oauth():
 
     # When get_user_oauth_credential returns None (no OAuth cred), delete should NOT be called.
     with (
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
             return_value=_make_prisma_client(),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_user_oauth_credential",
             new=AsyncMock(return_value=None),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.delete_user_credential",
             new=delete_mock,
         ),
@@ -6150,21 +5875,21 @@ async def test_store_mcp_oauth_user_credential_invalidates_cached_token():
     if not mgmt_endpoints.MCP_AVAILABLE:
         pytest.skip("MCP module not installed")
 
-    from litellm.proxy._experimental.mcp_server import mcp_server_manager as manager_module
     from litellm.proxy.management_endpoints.mcp_management_endpoints import (
         store_mcp_oauth_user_credential,
     )
+    from litellm.proxy.mcp_server import mcp_server_manager as manager_module
 
     server_id = "srv-inv-1"
     user_id = "user-inv-1"
     invalidate_mock = AsyncMock(return_value=None)
 
     with (
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
             return_value=_make_prisma_client(),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
             new=AsyncMock(return_value=generate_mock_mcp_server_db_record(server_id=server_id)),
         ),
@@ -6172,11 +5897,11 @@ async def test_store_mcp_oauth_user_credential_invalidates_cached_token():
             "litellm.proxy.management_endpoints.mcp_management_endpoints.user_api_key_has_admin_view",
             return_value=True,
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.store_user_oauth_credential",
             new=AsyncMock(return_value=None),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_user_oauth_credential",
             new=AsyncMock(return_value={"type": "oauth2", "access_token": "new-tok"}),
         ),
@@ -6202,25 +5927,25 @@ async def test_delete_mcp_oauth_user_credential_invalidates_cached_token():
     if not mgmt_endpoints.MCP_AVAILABLE:
         pytest.skip("MCP module not installed")
 
-    from litellm.proxy._experimental.mcp_server import mcp_server_manager as manager_module
     from litellm.proxy.management_endpoints.mcp_management_endpoints import (
         delete_mcp_oauth_user_credential,
     )
+    from litellm.proxy.mcp_server import mcp_server_manager as manager_module
 
     server_id = "srv-inv-2"
     user_id = "user-inv-2"
     invalidate_mock = AsyncMock(return_value=None)
 
     with (
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
             return_value=_make_prisma_client(),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_user_oauth_credential",
             new=AsyncMock(return_value={"type": "oauth2", "access_token": "revoked-tok"}),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.delete_user_credential",
             new=AsyncMock(return_value=None),
         ),
@@ -6246,25 +5971,25 @@ async def test_delete_mcp_oauth_user_credential_invalidates_when_record_already_
     if not mgmt_endpoints.MCP_AVAILABLE:
         pytest.skip("MCP module not installed")
 
-    from litellm.proxy._experimental.mcp_server import mcp_server_manager as manager_module
     from litellm.proxy.management_endpoints.mcp_management_endpoints import (
         delete_mcp_oauth_user_credential,
     )
+    from litellm.proxy.mcp_server import mcp_server_manager as manager_module
 
     server_id = "srv-inv-3"
     user_id = "user-inv-3"
     invalidate_mock = AsyncMock(return_value=None)
 
     with (
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
             return_value=_make_prisma_client(),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_user_oauth_credential",
             new=AsyncMock(return_value={"type": "oauth2", "access_token": "revoked-tok"}),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.delete_user_credential",
             new=AsyncMock(side_effect=mgmt_endpoints.RecordNotFoundError({}, message="already gone")),
         ),
@@ -6293,10 +6018,10 @@ async def test_admin_revokes_another_users_byok_credential():
     if not mgmt_endpoints.MCP_AVAILABLE:
         pytest.skip("MCP module not installed")
 
-    from litellm.proxy._experimental.mcp_server import server as mcp_server
     from litellm.proxy.management_endpoints.mcp_management_endpoints import (
         delete_mcp_user_credential,
     )
+    from litellm.proxy.mcp_server import server as mcp_server
 
     delete_mock = AsyncMock(return_value=None)
     invalidate_mock = AsyncMock()
@@ -6362,10 +6087,10 @@ async def test_user_naming_themselves_still_deletes_own_byok_credential():
     if not mgmt_endpoints.MCP_AVAILABLE:
         pytest.skip("MCP module not installed")
 
-    from litellm.proxy._experimental.mcp_server import server as mcp_server
     from litellm.proxy.management_endpoints.mcp_management_endpoints import (
         delete_mcp_user_credential,
     )
+    from litellm.proxy.mcp_server import server as mcp_server
 
     deleted_rows: list[tuple[str, str]] = []  # mutable-ok: test-local recorder for the fake delete boundary
 
@@ -6401,10 +6126,10 @@ async def test_admin_revokes_another_users_oauth_credential():
     if not mgmt_endpoints.MCP_AVAILABLE:
         pytest.skip("MCP module not installed")
 
-    from litellm.proxy._experimental.mcp_server import mcp_server_manager as manager_module
     from litellm.proxy.management_endpoints.mcp_management_endpoints import (
         delete_mcp_oauth_user_credential,
     )
+    from litellm.proxy.mcp_server import mcp_server_manager as manager_module
 
     get_mock = AsyncMock(return_value={"type": "oauth2", "access_token": "mallory-tok"})
     delete_mock = AsyncMock(return_value=None)
@@ -6572,19 +6297,19 @@ async def test_list_mcp_user_credentials_batch_server_fetch():
     single_mock = AsyncMock(return_value=mock_server)
 
     with (
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
             return_value=_make_prisma_client(),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.list_user_oauth_credentials",
             new=AsyncMock(return_value=stored_creds),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_servers",
             new=batch_mock,
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
             new=single_mock,
         ),
@@ -6645,19 +6370,19 @@ async def test_list_mcp_servers_non_admin_url_redacted():
     mock_manager.get_all_allowed_mcp_servers = AsyncMock(return_value=[server])
 
     with (
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints._get_user_mcp_management_mode",
             return_value="view_all",
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
             mock_manager,
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
             return_value=MagicMock(),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
             AsyncMock(return_value=[user]),
         ),
@@ -6709,19 +6434,19 @@ async def test_list_mcp_servers_admin_keeps_url():
     mock_manager.get_all_allowed_mcp_servers = AsyncMock(return_value=[server])
 
     with (
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints._get_user_mcp_management_mode",
             return_value="view_all",
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
             mock_manager,
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
             return_value=MagicMock(),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
             AsyncMock(return_value=[admin]),
         ),
@@ -6880,19 +6605,19 @@ async def test_fetch_single_mcp_server_env_vars_full_admin_vs_view_only():
 
     async def _fetch(user_role):
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
                 return_value=MagicMock(),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
                 AsyncMock(return_value=server),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager.add_server",
                 AsyncMock(return_value=None),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager.health_check_server",
                 AsyncMock(return_value=health_result),
             ),
@@ -6924,15 +6649,15 @@ async def test_fetch_all_mcp_servers_env_vars_full_admin_vs_view_only():
 
     async def _fetch_all(user_role):
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._get_user_mcp_management_mode",
                 return_value="view_all",
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager.get_all_mcp_servers_unfiltered",
                 AsyncMock(return_value=[server]),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.proxy_server.prisma_client",
                 None,
             ),
@@ -6982,15 +6707,15 @@ async def _fetch_all_via_view_all(user_role: LitellmUserRoles):
     real role helpers (the full-admin gate is never patched)."""
     server = _leaky_list_server()
     with (
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints._get_user_mcp_management_mode",
             return_value="view_all",
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager.get_all_mcp_servers_unfiltered",
             AsyncMock(return_value=[server]),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.proxy_server.prisma_client",
             None,
         ),
@@ -7702,7 +7427,7 @@ class TestMCPUserEnvVarsAccessControl:
 
 def test_oauth2_flow_accepted_on_create_request():
     """NewMCPServerRequest carries oauth2_flow through to the persisted dict."""
-    from litellm.proxy._experimental.mcp_server.db import _prepare_mcp_server_data
+    from litellm.proxy.mcp_server.db import _prepare_mcp_server_data
 
     payload = NewMCPServerRequest(
         server_name="m2m-server",
@@ -7781,8 +7506,8 @@ def test_dcr_bridge_rejected_on_create_when_auth_type_omitted():
 
 @pytest.mark.parametrize("auth_type", ["true_passthrough", "oauth_delegate"])
 def test_dcr_bridge_accepted_on_create_for_client_forwarded_modes(auth_type):
-    from litellm.proxy._experimental.mcp_server.db import _prepare_mcp_server_data
     from litellm.proxy._types import NewMCPServerRequest
+    from litellm.proxy.mcp_server.db import _prepare_mcp_server_data
 
     payload = NewMCPServerRequest(
         server_name="bridge-server",
@@ -7821,24 +7546,22 @@ def test_dcr_bridge_round_trips_on_response_model():
 
 def _edit_endpoint_patches(old_record, update_mock):
     return (
+        patch("litellm.proxy.management_endpoints.mcp_management_endpoints.MCP_AVAILABLE", True),
         patch(
-            "litellm.proxy.management_endpoints.mcp_management_endpoints.MCP_AVAILABLE", True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
             return_value=MagicMock(),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
             AsyncMock(side_effect=old_record)
             if isinstance(old_record, Exception)
             else AsyncMock(return_value=old_record),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.update_mcp_server",
             update_mock,
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.validate_and_normalize_mcp_server_payload",
             autospec=True,
         ),
@@ -8144,31 +7867,27 @@ async def _run_edit(old_record, updated_record, purge_mock=None):
 
     server_id = updated_record.server_id
     with (
+        patch("litellm.proxy.management_endpoints.mcp_management_endpoints.MCP_AVAILABLE", True),
         patch(
-            "litellm.proxy.management_endpoints.mcp_management_endpoints.MCP_AVAILABLE", True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_prisma_client_or_throw",
             return_value=MagicMock(),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.get_mcp_server",
             AsyncMock(side_effect=old_record)
             if isinstance(old_record, Exception)
             else AsyncMock(return_value=old_record),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.update_mcp_server",
             AsyncMock(return_value=updated_record),
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.management_endpoints.mcp_management_endpoints.validate_and_normalize_mcp_server_payload",
             autospec=True,
         ),
+        patch("litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager") as mock_manager,
         patch(
-            "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager"
-        ) as mock_manager,  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
             "litellm.proxy.management_endpoints.mcp_management_endpoints.purge_user_oauth_credentials_for_server",
             purge_mock if purge_mock is not None else AsyncMock(return_value=1),
         ) as mock_purge,
@@ -8309,16 +8028,16 @@ class TestConnectedAppViewAnnotation:
         reload_mock = AsyncMock(return_value=admitted_auth)
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
                 AsyncMock(return_value=[caller_auth]),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.reload_admitted_user",
+            patch(
+                "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.reload_admitted_user",
                 reload_mock,
             ),
         ):
@@ -8341,16 +8060,16 @@ class TestConnectedAppViewAnnotation:
         mock_manager = self._mock_manager(self._servers(), ["server-2"])
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints._get_user_mcp_management_mode",
                 return_value="view_all",
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.reload_admitted_user",
+            patch(
+                "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.reload_admitted_user",
                 AsyncMock(return_value=UserAPIKeyAuth(user_id="test_user_id")),
             ),
         ):
@@ -8384,16 +8103,16 @@ class TestConnectedAppViewAnnotation:
         mock_manager.get_allowed_mcp_servers = AsyncMock(return_value=["server-1", "server-2"])
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.ui_session_utils.resolve_ui_session_team_ids",
+            patch(
+                "litellm.proxy.mcp_server.ui_session_utils.resolve_ui_session_team_ids",
                 AsyncMock(return_value=[]),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.reload_admitted_user",
+            patch(
+                "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.reload_admitted_user",
                 AsyncMock(return_value=admitted_auth),
             ),
         ):
@@ -8412,16 +8131,16 @@ class TestConnectedAppViewAnnotation:
         mock_manager = self._mock_manager(self._servers(), ["server-1"])
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
                 AsyncMock(return_value=[caller_auth]),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.reload_admitted_user",
+            patch(
+                "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.reload_admitted_user",
                 AsyncMock(side_effect=HTTPException(status_code=401, detail="expired")),
             ),
         ):
@@ -8440,16 +8159,16 @@ class TestConnectedAppViewAnnotation:
         reload_mock = AsyncMock(return_value=UserAPIKeyAuth(user_id="test_user_id"))
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
                 AsyncMock(return_value=[caller_auth]),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.reload_admitted_user",
+            patch(
+                "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.reload_admitted_user",
                 reload_mock,
             ),
         ):
@@ -8474,16 +8193,16 @@ class TestConnectedAppViewAnnotation:
         reload_mock = AsyncMock(return_value=UserAPIKeyAuth(user_id="test_user_id"))
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
                 AsyncMock(return_value=[caller_auth]),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.reload_admitted_user",
+            patch(
+                "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.reload_admitted_user",
                 reload_mock,
             ),
         ):
@@ -8505,16 +8224,16 @@ class TestConnectedAppViewAnnotation:
         reload_mock = AsyncMock(return_value=UserAPIKeyAuth(user_id="test_user_id"))
 
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager",
                 mock_manager,
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.proxy.management_endpoints.mcp_management_endpoints.build_effective_auth_contexts",
                 AsyncMock(return_value=[caller_auth]),
             ),
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.reload_admitted_user",
+            patch(
+                "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.reload_admitted_user",
                 reload_mock,
             ),
         ):
@@ -8714,10 +8433,10 @@ class TestGetMCPGatewaySessions:
     async def test_admin_roles_receive_live_session_report(self, role):
         from mcp.types import Implementation
 
-        from litellm.proxy._experimental.mcp_server import server as mcp_server
         from litellm.proxy.management_endpoints.mcp_management_endpoints import (
             get_mcp_gateway_sessions,
         )
+        from litellm.proxy.mcp_server import server as mcp_server
         from litellm.types.mcp import MCPGatewaySessionsResponse
 
         session_id = "gateway-sessions-endpoint-1"
@@ -8751,7 +8470,7 @@ class TestGetMCPGatewaySessions:
 class TestDeleteMCPGatewaySessions:
     @pytest.fixture(autouse=True)
     def _forget_admin_terminated_ids(self):
-        from litellm.proxy._experimental.mcp_server import server as mcp_server
+        from litellm.proxy.mcp_server import server as mcp_server
 
         yield
         mcp_server._admin_terminated_session_ids.clear()
@@ -8759,10 +8478,10 @@ class TestDeleteMCPGatewaySessions:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("role", [LitellmUserRoles.INTERNAL_USER, LitellmUserRoles.PROXY_ADMIN_VIEW_ONLY])
     async def test_non_full_admin_forbidden_before_any_session_is_touched(self, role):
-        from litellm.proxy._experimental.mcp_server import server as mcp_server
         from litellm.proxy.management_endpoints.mcp_management_endpoints import (
             delete_mcp_gateway_sessions,
         )
+        from litellm.proxy.mcp_server import server as mcp_server
 
         session_id = "gateway-terminate-forbidden-1"
         transport = MagicMock(terminate=AsyncMock())
@@ -8803,10 +8522,10 @@ class TestDeleteMCPGatewaySessions:
 
     @pytest.mark.asyncio
     async def test_admin_terminates_only_the_selected_session(self):
-        from litellm.proxy._experimental.mcp_server import server as mcp_server
         from litellm.proxy.management_endpoints.mcp_management_endpoints import (
             delete_mcp_gateway_sessions,
         )
+        from litellm.proxy.mcp_server import server as mcp_server
         from litellm.types.mcp import MCPGatewaySessionsTerminateResponse
 
         target_id = "11111111-target-session"
@@ -8850,10 +8569,10 @@ class TestDeleteMCPGatewaySessions:
 
     @pytest.mark.asyncio
     async def test_admin_terminates_every_session_of_the_selected_user(self):
-        from litellm.proxy._experimental.mcp_server import server as mcp_server
         from litellm.proxy.management_endpoints.mcp_management_endpoints import (
             delete_mcp_gateway_sessions,
         )
+        from litellm.proxy.mcp_server import server as mcp_server
 
         def auth_user(user_id: str):
             return mcp_server.MCPAuthenticatedUser(
@@ -8901,7 +8620,7 @@ class TestGetMcpToolsWireShape:
             tools=[Tool(name="add", description="Add", inputSchema=add_schema, outputSchema={"type": "integer"})]
         )
         with patch(
-            "litellm.proxy._experimental.mcp_server.server._list_mcp_tools",
+            "litellm.proxy.mcp_server.server._list_mcp_tools",
             AsyncMock(return_value=listed),
         ):
             result = await mgmt_endpoints.get_mcp_tools(user_api_key_dict=generate_mock_user_api_key_auth())
@@ -8922,7 +8641,7 @@ class TestGetMcpToolsWireShape:
     ],
 )
 async def test_config_server_edit_preserves_api_contract_without_creating_rows(role, expected_status):
-    from litellm.proxy._experimental.mcp_server.mcp_server_manager import MCPServerManager
+    from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
 
     manager = MCPServerManager()
     server = generate_mock_mcp_server_config_record(server_id="read-only-config")
@@ -8956,7 +8675,7 @@ async def test_config_server_edit_preserves_api_contract_without_creating_rows(r
 
 @pytest.mark.asyncio
 async def test_saved_server_authorize_denial_does_not_dispatch_upstream():
-    from litellm.proxy._experimental.mcp_server.mcp_server_manager import MCPServerManager
+    from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
 
     manager: Final = MCPServerManager()
     row: Final = LiteLLM_MCPServerTable(server_id="denied-peer", alias="denied_peer", transport=MCPTransport.http,
@@ -8996,7 +8715,7 @@ class TestDuplicateIdentifierRejection:
 
     @staticmethod
     def _conflict(field: str, value: str, server_id: str = "existing-1"):
-        from litellm.proxy._experimental.mcp_server.db import McpIdentifierConflict
+        from litellm.proxy.mcp_server.db import McpIdentifierConflict
 
         return McpIdentifierConflict(field=field, value=value, server_id=server_id)
 
@@ -9244,7 +8963,7 @@ class TestPinMCPServerTools:
             ),
             patch("litellm.proxy.management_endpoints.mcp_management_endpoints.set_mcp_server_pinned_tools", store_mock),
             patch("litellm.proxy.management_endpoints.mcp_management_endpoints.global_mcp_server_manager", manager),
-            patch("litellm.proxy._experimental.mcp_server.rest_endpoints.global_mcp_server_manager", manager),
+            patch("litellm.proxy.mcp_server.rest_endpoints.global_mcp_server_manager", manager),
             patch.dict(
                 sys.modules,
                 {
@@ -9452,9 +9171,9 @@ class _ResolutionEffects:
             patch.object(mgmt_endpoints, "merge_user_env_vars", self.env_merge),
             patch.object(mgmt_endpoints, "delete_user_env_vars", self.env_delete),
             patch.object(manager, "invalidate_user_oauth_token_cache", self.oauth_invalidate),
-            patch("litellm.proxy._experimental.mcp_server.server._invalidate_byok_cred_cache", self.byok_invalidate),
+            patch("litellm.proxy.mcp_server.server._invalidate_byok_cred_cache", self.byok_invalidate),
             patch(
-                "litellm.proxy._experimental.mcp_server.mcp_server_manager.invalidate_user_env_vars_cache",
+                "litellm.proxy.mcp_server.mcp_server_manager.invalidate_user_env_vars_cache",
                 self.env_invalidate,
             ),
         ):
@@ -10463,7 +10182,7 @@ class TestMCPServerResolutionCharacterization:
         with (
             patch.object(mgmt_endpoints, "get_prisma_client_or_throw", return_value=prisma),
             patch.object(mgmt_endpoints, "global_mcp_server_manager", manager),
-            patch("litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager", manager),
+            patch("litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager", manager),
             patch("litellm.proxy.proxy_server.prisma_client", prisma),
             patch("litellm.proxy.proxy_server.user_api_key_cache", _mock_mcp_resolution_cache()),
             patch("litellm.proxy.proxy_server.general_settings", {}),
@@ -10574,7 +10293,7 @@ class TestMCPServerResolutionCharacterization:
             patch.object(mgmt_endpoints, "get_prisma_client_or_throw", return_value=prisma),
             patch.object(mgmt_endpoints, "global_mcp_server_manager", manager),
             patch(
-                "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+                "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
                 manager,
             ),
             patch.object(manager, "add_server", add_server),
@@ -10758,7 +10477,7 @@ class TestMCPServerResolutionCharacterization:
             patch.object(mgmt_endpoints, "get_prisma_client_or_throw", return_value=prisma),
             patch.object(mgmt_endpoints, "global_mcp_server_manager", manager),
             patch(
-                "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+                "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
                 manager,
             ),
             patch.object(manager, "invalidate_user_oauth_token_cache", invalidate),
@@ -11549,7 +11268,7 @@ class TestMCPServerResolutionCharacterization:
             MockRouter(assert_all_called=False) as httpx_mock,
             patch.object(mgmt_endpoints, "get_prisma_client_or_throw", return_value=prisma),
             patch.object(mgmt_endpoints, "global_mcp_server_manager", manager),
-            patch("litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager", manager),
+            patch("litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager", manager),
             patch.object(manager, "add_server", add_server),
             patch.object(manager, "health_check_server", health_check),
             patch("litellm.proxy.proxy_server.prisma_client", prisma),

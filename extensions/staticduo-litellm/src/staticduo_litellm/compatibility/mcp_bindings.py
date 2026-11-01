@@ -8,9 +8,9 @@ from typing import Protocol, TypeAlias
 from mcp.types import CallToolResult
 from mcp.types import Tool as MCPTool
 
-from litellm.proxy._experimental.mcp_server.db import OAuthCredentialPayload
-from litellm.proxy._experimental.mcp_server.mcp_server_manager import MCPServerManager
 from litellm.proxy.common_utils.proxy_rate_limit_error import ProxyRateLimitError
+from litellm.proxy.mcp_server.db import OAuthCredentialPayload
+from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
 from staticduo_litellm.lazy.ports import AuthContext
 from staticduo_litellm.lazy.types import CatalogEntry, LazyCatalog
 

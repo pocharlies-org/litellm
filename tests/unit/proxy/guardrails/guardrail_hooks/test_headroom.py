@@ -22,11 +22,12 @@ Tests cover:
 """
 
 import asyncio
+import datetime
 import json
 import time
 from collections.abc import Mapping
 from threading import RLock
-from typing import Final, Literal, TypeAlias
+from typing import Final, Literal, Optional, TypeAlias
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -36,6 +37,7 @@ from fastapi import HTTPException
 from pydantic import TypeAdapter
 
 import litellm
+from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.llms.anthropic.chat.guardrail_translation.handler import AnthropicMessagesHandler
 from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 from litellm.llms.openai.chat.guardrail_translation.handler import OpenAIChatCompletionsHandler
@@ -43,12 +45,18 @@ from litellm.llms.openai.responses.guardrail_translation.handler import OpenAIRe
 from litellm.proxy.guardrails.guardrail_hooks.headroom.headroom import (
     HEADROOM_RETRIEVE_TOOL_NAME,
     HeadroomGuardrail,
+    _session_affinity,
     has_headroom_retrieve_tool,
 )
 from litellm.proxy.spend_tracking.compression_savings import (
     extract_compression_saved_tokens,
 )
 from litellm.types.integrations.custom_logger import HEADROOM_CONVERTED_STREAM_KEY, HEADROOM_STREAM_OPTIONS_KEY
+from litellm.types.proxy.auth.user_api_key_auth import UserAPIKeyAuth
+from litellm.types.proxy.guardrails.guardrail_hooks.headroom import (
+    HEADROOM_REQUEST_CONTEXT_KEY,
+    HeadroomRequestContext,
+)
 from litellm.types.utils import (
     CallTypes,
     GenericGuardrailAPIInputs,
@@ -153,6 +161,10 @@ def guardrail() -> HeadroomGuardrail:
     return _make_guardrail()
 
 
+def _issued_context(*hashes: str, affinity: str | None = None) -> HeadroomRequestContext:
+    return HeadroomRequestContext(frozenset(hashes), affinity, float("inf"))
+
+
 def _recorded_guardrail_entries(request_data: dict) -> list:
     for container_key in ("metadata", "litellm_metadata"):
         container = request_data.get(container_key)
@@ -180,20 +192,22 @@ async def test_apply_guardrail_compresses_and_returns_structured_messages(
         structured_messages=ORIGINAL_MESSAGES,
     )
     mock_response = _make_compress_response(COMPRESSED_MESSAGES)
-    request_data = {"model": "gpt-4o"}
+    auth: Final = UserAPIKeyAuth(api_key="tenant")
+    request_data: Final = {"session_id": "conversation", "metadata": {"user_api_key_auth": auth}}
 
     with patch.object(
         guardrail.async_handler,
         "post",
         new_callable=AsyncMock,
         return_value=mock_response,
-    ):
+    ) as mock_post:
         result = await guardrail.apply_guardrail(
             inputs=inputs,
             request_data=request_data,
             input_type="request",
         )
 
+    assert mock_post.call_args.kwargs["headers"]["x-headroom-affinity"] == _session_affinity(request_data)
     assert result.get("structured_messages") == EXPECTED_MESSAGES
 
     entries = _recorded_guardrail_entries(request_data)
@@ -515,10 +529,6 @@ async def test_async_build_agentic_loop_plan_calls_retrieve_and_builds_messages(
         tool_id="call_abc123",
     )
     messages = [{"role": "user", "content": "What does it say? hash=b573993006976af767214fac"}]
-    guardrail._issued_hashes_by_call_id["call-1"] = (
-        frozenset({"b573993006976af767214fac"}),
-        time.monotonic() + 999,
-    )
 
     with patch.object(
         guardrail.async_handler,
@@ -535,11 +545,12 @@ async def test_async_build_agentic_loop_plan_calls_retrieve_and_builds_messages(
             anthropic_messages_optional_request_params={},
             logging_obj=None,
             stream=False,
-            kwargs={"litellm_call_id": "call-1"},
+            kwargs={HEADROOM_REQUEST_CONTEXT_KEY: _issued_context("b573993006976af767214fac", affinity="original")},
         )
 
     assert plan.run_agentic_loop is True
     assert plan.request_patch is not None
+    assert HEADROOM_REQUEST_CONTEXT_KEY in plan.request_patch.kwargs
 
     follow_up = plan.request_patch.messages
     assert follow_up is not None
@@ -550,6 +561,7 @@ async def test_async_build_agentic_loop_plan_calls_retrieve_and_builds_messages(
     assert tool_result_message["tool_call_id"] == "call_abc123"
 
     mock_get.assert_called_once()
+    assert mock_get.call_args.kwargs["headers"]["x-headroom-affinity"] == "original"
     call_url = mock_get.call_args.kwargs.get("url") or mock_get.call_args.args[0]
     assert "b573993006976af767214fac" in call_url
 
@@ -581,10 +593,6 @@ async def test_async_build_agentic_loop_plan_handles_retrieve_404(
             "content": "Retrieve more: hash=deadbeef000000000000dead",
         }
     ]
-    guardrail._issued_hashes_by_call_id["call-1"] = (
-        frozenset({"deadbeef000000000000dead"}),
-        time.monotonic() + 999,
-    )
 
     with patch.object(
         guardrail.async_handler,
@@ -601,7 +609,7 @@ async def test_async_build_agentic_loop_plan_handles_retrieve_404(
             anthropic_messages_optional_request_params={},
             logging_obj=None,
             stream=False,
-            kwargs={"litellm_call_id": "call-1"},
+            kwargs={HEADROOM_REQUEST_CONTEXT_KEY: _issued_context("deadbeef000000000000dead")},
         )
 
     follow_up = plan.request_patch.messages  # type: ignore[union-attr]
@@ -611,9 +619,18 @@ async def test_async_build_agentic_loop_plan_handles_retrieve_404(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "context",
+    [
+        None,
+        {"issued_hashes": ["deadbeef000000000000dead"]},
+        HeadroomRequestContext(frozenset({"deadbeef000000000000dead"}), None, 0.0),
+    ],
+)
 async def test_async_build_agentic_loop_plan_rejects_hash_with_no_known_call(
     guardrail: HeadroomGuardrail,
-):
+    context: object,
+) -> None:
     """A hash-shaped string planted in message text must not be honored when
     this guardrail has no record of ever issuing it, even if it's echoed back
     in the current request's own messages (e.g. via prompt injection)."""
@@ -630,8 +647,6 @@ async def test_async_build_agentic_loop_plan_rejects_hash_with_no_known_call(
         arguments={"hash": "deadbeef000000000000dead"},
         tool_id="call_xyz",
     )
-    assert not guardrail._issued_hashes_by_call_id
-
     with patch.object(
         guardrail.async_handler,
         "get",
@@ -646,7 +661,7 @@ async def test_async_build_agentic_loop_plan_rejects_hash_with_no_known_call(
             anthropic_messages_optional_request_params={},
             logging_obj=None,
             stream=False,
-            kwargs={"litellm_call_id": "call-unknown"},
+            kwargs={HEADROOM_REQUEST_CONTEXT_KEY: context},
         )
 
     mock_get.assert_not_called()
@@ -658,17 +673,11 @@ async def test_async_build_agentic_loop_plan_rejects_hash_with_no_known_call(
 
 
 @pytest.mark.asyncio
-async def test_async_build_agentic_loop_plan_rejects_hash_issued_for_different_call(
+async def test_async_build_agentic_loop_plan_rejects_hash_issued_for_different_request(
     guardrail: HeadroomGuardrail,
 ):
-    """A hash issued for one request must not be retrievable by a different
-    request just because the second request echoes that hash-shaped string
-    back in its own messages -- retrieval must be scoped per litellm_call_id,
-    not derived by re-scanning attacker-controlled message text."""
-    guardrail._issued_hashes_by_call_id["call-A"] = (
-        frozenset({"b573993006976af767214fac"}),
-        time.monotonic() + 999,
-    )
+    issuer_data: Final[dict[str, object]] = {"model": "gpt-4o", "litellm_call_id": "call-A"}
+    await _apply(guardrail, ORIGINAL_MESSAGES, ["b573993006976af767214fac"], request_data=issuer_data)
 
     tool_calls = [
         {
@@ -698,7 +707,7 @@ async def test_async_build_agentic_loop_plan_rejects_hash_issued_for_different_c
             anthropic_messages_optional_request_params={},
             logging_obj=None,
             stream=False,
-            kwargs={"litellm_call_id": "call-B"},
+            kwargs={"litellm_call_id": "call-A"},
         )
 
     mock_get.assert_not_called()
@@ -741,10 +750,6 @@ async def test_async_build_agentic_loop_plan_builds_responses_api_function_call_
         }
     ]
     messages = [{"role": "user", "content": "What does it say? hash=b573993006976af767214fac"}]
-    guardrail._issued_hashes_by_call_id["call-1"] = (
-        frozenset({"b573993006976af767214fac"}),
-        time.monotonic() + 999,
-    )
 
     with patch.object(
         guardrail.async_handler,
@@ -761,7 +766,7 @@ async def test_async_build_agentic_loop_plan_builds_responses_api_function_call_
             anthropic_messages_optional_request_params={},
             logging_obj=None,
             stream=False,
-            kwargs={"litellm_call_id": "call-1"},
+            kwargs={HEADROOM_REQUEST_CONTEXT_KEY: _issued_context("b573993006976af767214fac")},
         )
 
     follow_up = plan.request_patch.messages  # type: ignore[union-attr]
@@ -776,6 +781,71 @@ async def test_async_build_agentic_loop_plan_builds_responses_api_function_call_
     assert output_item is not None
     assert output_item["call_id"] == "call_abc123"
     assert output_item["output"] == original_content
+
+
+@pytest.mark.asyncio
+async def test_responses_retrieval_followup_reuses_the_model_the_caller_requested(
+    guardrail: HeadroomGuardrail,
+) -> None:
+    requested_model: Final = "bedrock/converse/us.anthropic.claude-sonnet-5-5"
+    retrieve_hash: Final = "b573993006976af767214fac"
+    logging_obj: Final = Logging(
+        model=requested_model,
+        messages=[],
+        stream=False,
+        call_type=CallTypes.responses.value,
+        start_time=datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc),
+        litellm_call_id="call-1",
+        function_id="fn-headroom-followup",
+    )
+    litellm.responses(
+        model=requested_model,
+        input=f"What does it say? hash={retrieve_hash}",
+        mock_response="retrieving",
+        litellm_logging_obj=logging_obj,
+    )
+    response: Final = MagicMock()
+    response.choices = None
+    response.content = None
+    response.output = [
+        {
+            "type": "function_call",
+            "id": "fc_abc123",
+            "call_id": "call_abc123",
+            "name": HEADROOM_RETRIEVE_TOOL_NAME,
+            "arguments": json.dumps({"hash": retrieve_hash}),
+        }
+    ]
+
+    with patch.object(
+        guardrail.async_handler,
+        "get",
+        new_callable=AsyncMock,
+        return_value=_make_retrieve_response("The full compressed content."),
+    ):
+        plan: Final = await guardrail.async_build_agentic_loop_plan(
+            tools={
+                "tool_calls": [
+                    {
+                        "id": "call_abc123",
+                        "type": "function",
+                        "name": HEADROOM_RETRIEVE_TOOL_NAME,
+                        "arguments": {"hash": retrieve_hash},
+                    }
+                ]
+            },
+            model="converse/us.anthropic.claude-sonnet-5-5",
+            messages=[{"role": "user", "content": f"What does it say? hash={retrieve_hash}"}],
+            response=response,
+            anthropic_messages_provider_config=None,
+            anthropic_messages_optional_request_params={},
+            logging_obj=logging_obj,
+            stream=False,
+            kwargs={HEADROOM_REQUEST_CONTEXT_KEY: _issued_context(retrieve_hash)},
+        )
+
+    assert plan.request_patch is not None
+    assert plan.request_patch.model == requested_model
 
 
 @pytest.mark.asyncio
@@ -815,10 +885,6 @@ async def test_async_build_agentic_loop_plan_builds_anthropic_tool_result_messag
         }
     ]
     messages = [{"role": "user", "content": "What does it say? hash=b573993006976af767214fac"}]
-    guardrail._issued_hashes_by_call_id["call-1"] = (
-        frozenset({"b573993006976af767214fac"}),
-        time.monotonic() + 999,
-    )
 
     with patch.object(
         guardrail.async_handler,
@@ -835,7 +901,7 @@ async def test_async_build_agentic_loop_plan_builds_anthropic_tool_result_messag
             anthropic_messages_optional_request_params={},
             logging_obj=None,
             stream=False,
-            kwargs={"litellm_call_id": "call-1"},
+            kwargs={HEADROOM_REQUEST_CONTEXT_KEY: _issued_context("b573993006976af767214fac")},
         )
 
     follow_up = plan.request_patch.messages  # type: ignore[union-attr]
@@ -868,16 +934,22 @@ HASH_SHAPED_HISTORY = [
 ]
 
 
-async def _apply(guardrail: HeadroomGuardrail, messages: list, ccr_hashes: list | None = None) -> dict:
-    request_data = {"model": "claude-sonnet-5"}
+async def _apply(
+    guardrail: HeadroomGuardrail,
+    messages: list,
+    ccr_hashes: list | None = None,
+    request_data: dict[str, object] | None = None,
+) -> dict:
+    data: Final = request_data if request_data is not None else {"model": "claude-sonnet-5"}
 
     def _echo(**kwargs):
+        assert kwargs["json"].get("config") == ({"mode": "ccr"} if guardrail.ccr_retrieval else None)
         return _make_compress_response(json.loads(json.dumps(kwargs["json"]["messages"])), ccr_hashes=ccr_hashes)
 
     with patch.object(guardrail.async_handler, "post", new_callable=AsyncMock, side_effect=_echo):
         return await guardrail.apply_guardrail(
             inputs=GenericGuardrailAPIInputs(texts=["x"], structured_messages=json.loads(json.dumps(messages))),
-            request_data=request_data,
+            request_data=data,
             input_type="request",
         )
 
@@ -889,10 +961,11 @@ async def test_hash_shaped_text_in_history_never_injects_retrieve_tool(guardrail
     tool must not appear and no hash may be registered as issued. Covers a
     service that omits ccr_hashes, returns it empty, or returns a non-list."""
     for ccr_hashes in (None, [], "b573993006976af767214fac"):
-        result = await _apply(guardrail, HASH_SHAPED_HISTORY, ccr_hashes=ccr_hashes)
+        request_data: Final[dict[str, object]] = {}
+        result = await _apply(guardrail, HASH_SHAPED_HISTORY, ccr_hashes=ccr_hashes, request_data=request_data)
 
         assert not has_headroom_retrieve_tool(result.get("tools") or [])
-        assert not guardrail._issued_hashes_by_call_id
+        assert HEADROOM_REQUEST_CONTEXT_KEY not in request_data
 
 
 @pytest.mark.asyncio
@@ -900,15 +973,18 @@ async def test_service_declared_ccr_hashes_drive_injection_and_validation(guardr
     """Only the hashes the service reports in ccr_hashes are honored, in the
     service's own 12 to 24 hex grammar; anything else is dropped because each
     entry is interpolated into the /v1/retrieve URL."""
+    request_data: Final[dict[str, object]] = {}
     result = await _apply(
         guardrail,
         HASH_SHAPED_HISTORY,
         ccr_hashes=["98CA69107318", "b573993006976af767214fac", "../../etc/passwd", "tooshort", 42],
+        request_data=request_data,
     )
 
     assert has_headroom_retrieve_tool(result.get("tools") or [])
-    ((issued, _expiry),) = guardrail._issued_hashes_by_call_id.values()
-    assert issued == frozenset({"98ca69107318", "b573993006976af767214fac"})
+    context: Final = request_data[HEADROOM_REQUEST_CONTEXT_KEY]
+    assert isinstance(context, HeadroomRequestContext)
+    assert context.issued_hashes == frozenset({"98ca69107318", "b573993006976af767214fac"})
 
 
 @pytest.mark.asyncio
@@ -926,7 +1002,6 @@ async def test_ccr_retrieval_disabled_ignores_service_declared_hashes(monkeypatc
 
     assert result["structured_messages"][-1] == HASH_SHAPED_HISTORY[-1]
     assert not has_headroom_retrieve_tool(result.get("tools") or [])
-    assert not guardrail._issued_hashes_by_call_id
 
 
 @pytest.mark.asyncio
@@ -1440,6 +1515,7 @@ async def test_apply_guardrail_fail_open_does_not_register_hashes_from_original_
     ]
     guardrail = _make_guardrail(unreachable_fallback="fail_open")
 
+    request_data: Final = {HEADROOM_REQUEST_CONTEXT_KEY: _issued_context("deadbeef000000000000dead")}
     inputs = GenericGuardrailAPIInputs(
         texts=["hello"],
         structured_messages=messages_with_fake_hash,
@@ -1453,13 +1529,13 @@ async def test_apply_guardrail_fail_open_does_not_register_hashes_from_original_
     ):
         result = await guardrail.apply_guardrail(
             inputs=inputs,
-            request_data={},
+            request_data=request_data,
             input_type="request",
         )
 
     assert result["structured_messages"] == messages_with_fake_hash
     assert not has_headroom_retrieve_tool(result.get("tools") or [])
-    assert not guardrail._issued_hashes_by_call_id
+    assert HEADROOM_REQUEST_CONTEXT_KEY not in request_data
 
 
 @pytest.mark.asyncio
@@ -2106,18 +2182,18 @@ def _openai_completion_payload(message: dict, finish_reason: str) -> dict:
     }
 
 
-def _openai_tool_call_payload() -> dict:
+def _openai_tool_call_payload(hash_value: str = CCR_HASH) -> dict:
     return _openai_completion_payload(
         {
             "role": "assistant",
             "content": None,
             "tool_calls": [
                 {
-                    "id": "call_ccr",
+                    "id": f"call_{hash_value}",
                     "type": "function",
                     "function": {
                         "name": HEADROOM_RETRIEVE_TOOL_NAME,
-                        "arguments": json.dumps({"hash": CCR_HASH}),
+                        "arguments": json.dumps({"hash": hash_value}),
                     },
                 }
             ],
@@ -2157,14 +2233,14 @@ def _openai_responses_payload(output_item: dict) -> dict:
     }
 
 
-def _openai_responses_retrieve_call_payload() -> dict:
+def _openai_responses_retrieve_call_payload(hash_value: str = CCR_HASH) -> dict:
     return _openai_responses_payload(
         {
             "type": "function_call",
             "id": "fc_ccr",
-            "call_id": "call_ccr",
+            "call_id": f"call_{hash_value}",
             "name": HEADROOM_RETRIEVE_TOOL_NAME,
-            "arguments": json.dumps({"hash": CCR_HASH}),
+            "arguments": json.dumps({"hash": hash_value}),
             "status": "completed",
         }
     )
@@ -2328,10 +2404,6 @@ async def test_streaming_chat_completion_resolves_ccr_retrieval_end_to_end(
     to a client that never declared the tool."""
     original_content = "the full uncompressed document"
     final_answer = "the document says hello"
-    guardrail._issued_hashes_by_call_id["ccr-call-id"] = (
-        frozenset({CCR_HASH}),
-        time.monotonic() + 999,
-    )
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setattr(litellm, "callbacks", [guardrail])
@@ -2339,6 +2411,7 @@ async def test_streaming_chat_completion_resolves_ccr_retrieval_end_to_end(
     upstream = respx_mock.post("https://api.openai.com/v1/chat/completions").mock(
         side_effect=[
             httpx.Response(200, json=_openai_tool_call_payload()),
+            httpx.Response(200, json=_openai_tool_call_payload("a" * 24)),
             httpx.Response(200, json=_openai_text_payload(final_answer)),
         ]
     )
@@ -2355,20 +2428,22 @@ async def test_streaming_chat_completion_resolves_ccr_retrieval_end_to_end(
             tools=[_retrieve_tool_definition()],
             stream=True,
             litellm_call_id="ccr-call-id",
+            **{HEADROOM_REQUEST_CONTEXT_KEY: _issued_context(CCR_HASH, "a" * 24, affinity="original-affinity")},
         )
         chunks = [chunk async for chunk in response]
 
     streamed_text = "".join(chunk.choices[0].delta.content or "" for chunk in chunks if chunk.choices)
     assert streamed_text == final_answer
     assert not any(chunk.choices and chunk.choices[0].delta.tool_calls for chunk in chunks)
-    mock_get.assert_called_once()
-    assert CCR_HASH in (mock_get.call_args.kwargs.get("url") or mock_get.call_args.args[0])
+    assert mock_get.call_count == 2
+    assert mock_get.call_args.kwargs["url"].endswith("a" * 24)
+    assert all(call.kwargs["headers"]["x-headroom-affinity"] == "original-affinity" for call in mock_get.call_args_list)
 
-    assert len(upstream.calls) == 2
-    followup_body = json.loads(upstream.calls[1].request.content)
+    assert len(upstream.calls) == 3
+    followup_body = json.loads(upstream.calls[2].request.content)
     assert not followup_body.get("stream")
     assert original_content in json.dumps(followup_body["messages"])
-    assert not any(key.startswith("_headroom_interception") for key in followup_body)
+    assert not any(key.startswith("_headroom") for key in followup_body)
 
 
 @pytest.mark.asyncio
@@ -2382,10 +2457,6 @@ async def test_streaming_responses_resolves_ccr_retrieval_end_to_end(
     instead of streaming a headroom_retrieve function_call to the client."""
     original_content = "the full uncompressed document"
     final_answer = "the document says hello"
-    guardrail._issued_hashes_by_call_id["ccr-call-id"] = (
-        frozenset({CCR_HASH}),
-        time.monotonic() + 999,
-    )
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setattr(litellm, "callbacks", [guardrail])
@@ -2393,6 +2464,7 @@ async def test_streaming_responses_resolves_ccr_retrieval_end_to_end(
     upstream = respx_mock.post("https://api.openai.com/v1/responses").mock(
         side_effect=[
             httpx.Response(200, json=_openai_responses_retrieve_call_payload()),
+            httpx.Response(200, json=_openai_responses_retrieve_call_payload("a" * 24)),
             httpx.Response(200, json=_openai_responses_text_payload(final_answer)),
         ]
     )
@@ -2409,6 +2481,7 @@ async def test_streaming_responses_resolves_ccr_retrieval_end_to_end(
             tools=[_responses_retrieve_tool_definition()],
             stream=True,
             litellm_call_id="ccr-call-id",
+            **{HEADROOM_REQUEST_CONTEXT_KEY: _issued_context(CCR_HASH, "a" * 24, affinity="original-affinity")},
         )
         events = [event async for event in response]
 
@@ -2418,14 +2491,15 @@ async def test_streaming_responses_resolves_ccr_retrieval_end_to_end(
     assert streamed_text == final_answer
     assert not any("function_call" in str(getattr(event, "type", "")) for event in events)
     assert not any(getattr(getattr(event, "item", None), "type", None) == "function_call" for event in events)
-    mock_get.assert_called_once()
-    assert CCR_HASH in (mock_get.call_args.kwargs.get("url") or mock_get.call_args.args[0])
+    assert mock_get.call_count == 2
+    assert mock_get.call_args.kwargs["url"].endswith("a" * 24)
+    assert all(call.kwargs["headers"]["x-headroom-affinity"] == "original-affinity" for call in mock_get.call_args_list)
 
-    assert len(upstream.calls) == 2
-    followup_body = json.loads(upstream.calls[1].request.content)
+    assert len(upstream.calls) == 3
+    followup_body = json.loads(upstream.calls[2].request.content)
     assert not followup_body.get("stream")
     assert original_content in json.dumps(followup_body["input"])
-    assert not any(key.startswith("_headroom_interception") for key in followup_body)
+    assert not any(key.startswith("_headroom") for key in followup_body)
 
 
 def test_sync_streaming_responses_resolves_ccr_retrieval_end_to_end(
@@ -2438,10 +2512,6 @@ def test_sync_streaming_responses_resolves_ccr_retrieval_end_to_end(
     completed response object."""
     original_content = "the full uncompressed document"
     final_answer = "the document says hello"
-    guardrail._issued_hashes_by_call_id["ccr-call-id"] = (
-        frozenset({CCR_HASH}),
-        time.monotonic() + 999,
-    )
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setattr(litellm, "disable_aiohttp_transport", True)
@@ -2465,6 +2535,7 @@ def test_sync_streaming_responses_resolves_ccr_retrieval_end_to_end(
             tools=[_responses_retrieve_tool_definition()],
             stream=True,
             litellm_call_id="ccr-call-id",
+            **{HEADROOM_REQUEST_CONTEXT_KEY: _issued_context(CCR_HASH)},
         )
         events = list(response)
 
@@ -2726,7 +2797,7 @@ async def test_retrieved_content_protected_when_mcp_tool_name_is_truncated(guard
     the OpenAI-translated view the guardrail scans, dropping the suffix. The call
     id read from the request's own Anthropic tool_use (never truncated) still
     pairs the retrieved row so it is held back."""
-    from litellm.llms.anthropic.pass_through.adapters.transformation import (
+    from litellm.llms.anthropic.messages.adapters.transformation import (
         truncate_tool_name,
     )
 
@@ -2864,7 +2935,6 @@ def _anthropic_response_with_text_and_tool_call() -> dict:
 
 
 async def _plan_for(guardrail: HeadroomGuardrail, response, messages: list):
-    guardrail._issued_hashes_by_call_id["call-1"] = (frozenset({"h" * 24}), time.monotonic() + 60)
     logging_obj = MagicMock()
     logging_obj.litellm_call_id = "call-1"
     logging_obj.model_call_details = {}
@@ -2885,7 +2955,7 @@ async def _plan_for(guardrail: HeadroomGuardrail, response, messages: list):
             anthropic_messages_optional_request_params={},
             logging_obj=logging_obj,
             stream=False,
-            kwargs={},
+            kwargs={HEADROOM_REQUEST_CONTEXT_KEY: _issued_context("h" * 24)},
         )
 
 
@@ -2980,7 +3050,7 @@ async def test_retrieve_call_passes_bounded_timeout(guardrail: HeadroomGuardrail
         new_callable=AsyncMock,
         return_value=_make_retrieve_response("original"),
     ) as mock_get:
-        result = await guardrail._call_retrieve("a" * 24)
+        result = await guardrail._call_retrieve("a" * 24, affinity=None)
 
     assert result == "original"
     timeout = _timeout_of(mock_get.call_args)
@@ -3353,7 +3423,19 @@ def _native_compress_reply(request: httpx.Request, behavior: NativeReply) -> htt
             "messages": returned,
             "tokens_before": 1000,
             "tokens_after": 100,
-            **({"ccr_hashes": [CCR_HASH]} if behavior in {"ccr", "role", "count", "nontext", "reorder"} else {}),
+            **(
+                {
+                    "ccr_hashes": [CCR_HASH],
+                    "messages": [
+                        {**message, "content": f"compressed {message['content']}"}
+                        if isinstance(message.get("content"), str)
+                        else message
+                        for message in returned
+                    ],
+                }
+                if behavior == "ccr"
+                else ({"ccr_hashes": [CCR_HASH]} if behavior in {"role", "count", "nontext", "reorder"} else {})
+            ),
         },
     )
 
@@ -3390,7 +3472,15 @@ async def test_headroom_native_handler_changes_only_separate_text_leaves(
     result: Final = await _native_handler(request_format).process_input_messages(
         request, _native_guardrail(respx_mock, ccr_retrieval=False)
     )
-    assert _native_payload(result) == _native_request(request_format, compressed=True)
+    expected: Final = _native_request(request_format, compressed=True)
+    assert _native_payload(result) == {
+        **expected,
+        **(
+            {HEADROOM_REQUEST_CONTEXT_KEY: result[HEADROOM_REQUEST_CONTEXT_KEY]}
+            if HEADROOM_REQUEST_CONTEXT_KEY in result
+            else {}
+        ),
+    }
     sent: Final = _NATIVE_OBJECT_ADAPTER.validate_json(compressor.calls.last.request.content)
     rows: Final = _NATIVE_ROWS_ADAPTER.validate_python(sent["messages"])
     assert _NATIVE_OLD_TEXT in [row.get("content") for row in rows]
@@ -3430,28 +3520,46 @@ async def test_headroom_native_rejects_compressor_structure_mutations_without_sa
     result: Final = await OpenAIChatCompletionsHandler().process_input_messages(_native_request("chat"), guardrail)
     assert _native_payload(result) == _native_request("chat")
     assert _native_saved_tokens(result) == 0
-    assert guardrail._issued_hashes_by_call_id == {}
+    assert HEADROOM_REQUEST_CONTEXT_KEY not in result
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("request_format", ["responses", "anthropic", "chat"])
-async def test_headroom_native_ccr_appends_one_tool_preserving_original_definitions(
-    request_format: NativeFormat,
+async def test_headroom_native_scan_only_uses_session_affinity_and_only_compresses_tool_results(
     respx_mock: respx.MockRouter,
 ):
-    respx_mock.post(f"{FAKE_API_BASE}/v1/compress").mock(
+    guardrail: Final = _native_guardrail(respx_mock)
+    guardrail.scan_only_tool_results = True
+    auth: Final = UserAPIKeyAuth(api_key="tenant-1")
+    request: Final = {
+        "model": "synthetic-model",
+        "litellm_session_id": "session-1",
+        "metadata": {"user_api_key_auth": auth},
+        "input": [
+            {"role": "user", "content": _NATIVE_SECOND_TEXT},
+            {"type": "function_call", "call_id": "history-call", "name": "read", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "history-call", "output": _NATIVE_OLD_TEXT},
+            {"role": "user", "content": "current instruction"},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "noted"}]},
+        ],
+    }
+    compressor: Final = respx_mock.post(f"{FAKE_API_BASE}/v1/compress").mock(
         side_effect=lambda outgoing: _native_compress_reply(outgoing, "ccr")
     )
-    result: Final = await _native_handler(request_format).process_input_messages(
-        _native_request(request_format), _native_guardrail(respx_mock)
-    )
-    expected: Final = _native_request(request_format, compressed=True)
-    original_tools: Final = _NATIVE_ROWS_ADAPTER.validate_python(expected["tools"])
-    tools: Final = _NATIVE_ROWS_ADAPTER.validate_python(result["tools"])
-    assert len(tools) == len(original_tools) + 1
-    assert tools[:-1] == original_tools
-    assert has_headroom_retrieve_tool(tools)
-    assert _native_payload({**result, "tools": original_tools}) == expected
+
+    result: Final = await OpenAIResponsesHandler().process_input_messages(request, guardrail)
+
+    sent: Final = _NATIVE_OBJECT_ADAPTER.validate_json(compressor.calls.last.request.content)
+    sent_messages: Final = _NATIVE_ROWS_ADAPTER.validate_python(sent["messages"])
+    assert [message["content"] for message in sent_messages if isinstance(message.get("content"), str)] == [
+        _NATIVE_OLD_TEXT
+    ]
+    assert _native_saved_tokens(result) == 900
+    affinity: Final = compressor.calls.last.request.headers["x-headroom-affinity"]
+    assert affinity == _session_affinity(request)
+    context: Final = result[HEADROOM_REQUEST_CONTEXT_KEY]
+    assert isinstance(context, HeadroomRequestContext)
+    assert context.issued_hashes == frozenset({CCR_HASH})
+    assert context.affinity == affinity
 
 
 @pytest.mark.asyncio
@@ -3498,7 +3606,16 @@ async def test_headroom_native_bypass_preserves_original_request_without_http(
 async def test_headroom_native_ccr_does_not_duplicate_retrieve_tool_inside_additional_namespace(
     respx_mock: respx.MockRouter,
 ):
-    original: Final = _native_request("responses")
+    original: Final = {
+        "model": "synthetic-model",
+        "input": [
+            {"role": "user", "content": _NATIVE_SECOND_TEXT},
+            {"type": "function_call", "call_id": "old-call", "name": "read", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "old-call", "output": _NATIVE_OLD_TEXT},
+            {"role": "assistant", "content": "old work complete"},
+            {"role": "user", "content": "current instruction"},
+        ],
+    }
     original_input: Final = _NATIVE_ROWS_ADAPTER.validate_python(original["input"])
     nested: Final = {
         "type": "additional_tools",
@@ -3518,15 +3635,27 @@ async def test_headroom_native_ccr_does_not_duplicate_retrieve_tool_inside_addit
             }
         ],
     }
-    respx_mock.post(f"{FAKE_API_BASE}/v1/compress").mock(
+    compressor: Final = respx_mock.post(f"{FAKE_API_BASE}/v1/compress").mock(
         side_effect=lambda outgoing: _native_compress_reply(outgoing, "ccr")
     )
+    guardrail: Final = _native_guardrail(respx_mock)
     result: Final = await OpenAIResponsesHandler().process_input_messages(
-        {**original, "input": [nested, *original_input[1:]]}, _native_guardrail(respx_mock)
+        {**original, "input": [nested, *original_input[1:]]}, guardrail
     )
-    expected: Final = _native_request("responses", compressed=True)
-    expected_input: Final = _NATIVE_ROWS_ADAPTER.validate_python(expected["input"])
-    assert _native_payload(result) == {**expected, "input": [nested, *expected_input[1:]]}
+    assert result["input"][0] == nested
+    assert "tools" not in result
+    assert HEADROOM_REQUEST_CONTEXT_KEY in result
+    namespace_tools: Final = nested["tools"][0]["tools"]
+    assert len(namespace_tools) == 1
+    assert namespace_tools[0]["name"] == "headroom_retrieve"
+    context: Final = result[HEADROOM_REQUEST_CONTEXT_KEY]
+    assert isinstance(context, HeadroomRequestContext)
+    assert context.issued_hashes == frozenset({CCR_HASH})
+    sent: Final = _NATIVE_OBJECT_ADAPTER.validate_json(compressor.calls.last.request.content)
+    sent_messages: Final = _NATIVE_ROWS_ADAPTER.validate_python(sent["messages"])
+    assert [message["content"] for message in sent_messages if isinstance(message.get("content"), str)] == [
+        _NATIVE_OLD_TEXT
+    ]
 
 
 @pytest.mark.asyncio
@@ -3685,3 +3814,16 @@ async def test_headroom_native_compression_cancellation_propagates_without_reque
         with pytest.raises(asyncio.CancelledError):
             await OpenAIResponsesHandler().process_input_messages(request, guardrail)
     assert request == _native_request("responses")
+
+
+@pytest.mark.parametrize("session", [None, "conversation", "other"])
+@pytest.mark.parametrize("scope", [None, {}, {"api_key": "key"}, {"api_key": "other"}, {"user_id": "user"}])
+def test_affinity_requires_trusted_identity_and_caller_session(
+    scope: dict[str, str] | None, session: str | None
+) -> None:
+    baseline: Final = {"session_id": "conversation", "metadata": {"user_api_key_auth": UserAPIKeyAuth(api_key="key")}}
+    auth: Final = UserAPIKeyAuth(**scope) if scope else scope
+    candidate: Final = {"session_id": session, "metadata": {"user_api_key_auth": auth}}
+    affinity: Final = _session_affinity(candidate)
+    assert (affinity is None) is (session is None or not isinstance(auth, UserAPIKeyAuth))
+    assert (affinity == _session_affinity(baseline)) is (candidate == baseline)

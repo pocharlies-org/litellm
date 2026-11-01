@@ -2,7 +2,7 @@
 Unified /v1/messages endpoint - (Anthropic Spec)
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from types import MappingProxyType
 from typing import Final
 
@@ -21,15 +21,13 @@ from litellm.integrations.custom_guardrail import ModifyResponseException
 from litellm.litellm_core_utils.get_llm_provider_logic import get_llm_provider
 from litellm.litellm_core_utils.tool_fields import first_validation_error
 from litellm.llms.anthropic import oauth_policy
+from litellm.llms.anthropic.chat.guardrail_translation.handler import AnthropicMessagesHandler
 from litellm.llms.anthropic.common_utils import AnthropicError, is_anthropic_oauth_key
 from litellm.llms.anthropic.count_tokens.token_counter import anthropic_count_tokens_handler
-from litellm.llms.anthropic.native_transport import NATIVE_IDENTITY_FIELD, is_anthropic_native_sdk
-from litellm.llms.anthropic.pass_through.context_management import (
+from litellm.llms.anthropic.messages.context_management import (
     AnthropicContextManagementError,
 )
-from litellm.llms.base_llm.guardrail_translation.utils import (
-    blocked_response_usage as _blocked_response_usage,
-)
+from litellm.llms.anthropic.native_transport import NATIVE_IDENTITY_FIELD, is_anthropic_native_sdk
 from litellm.proxy._types import *
 from litellm.proxy.auth.auth_checks import can_key_call_resolved_model
 from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
@@ -50,16 +48,20 @@ from litellm.proxy.common_utils.http_parsing_utils import (  # noqa: F401  # leg
 from litellm.proxy.common_utils.openai_error_payload import (
     LITELLM_CALL_ID_HEADER,
     error_status_code,
+    litellm_call_id_headers,
     openai_error_param,
     openai_error_type,
     with_litellm_call_id,
 )
+from litellm.proxy.common_utils.token_count_log import rejected_token_count
 from litellm.proxy.common_utils.token_count_settings import count_source_fields
 from litellm.proxy.litellm_pre_call_utils import (
+    forwarded_anthropic_oauth_token,
     native_sdk_identity_for_authenticated_key,
     should_auto_drop_params_for_agentic_cli,
 )
 from litellm.router import Router
+from litellm.types.utils import TokenCountResponse
 
 router: Final = APIRouter()
 _NATIVE_COUNT_BODY: Final = TypeAdapter(dict[str, JsonValue])
@@ -215,6 +217,9 @@ async def _count_tokens_with_oauth(
                 ),
             )
         return JSONResponse(status_code=exc.status_code, content=error_body)
+
+
+_NO_HEADERS: Final[Mapping[str, str]] = MappingProxyType({})
 
 
 def _with_provider_specific_fields(exc: ProxyException, detail: AnthropicErrorDetail) -> AnthropicErrorDetail:
@@ -390,44 +395,22 @@ async def anthropic_response(
             request_data=_data,
         )
 
-        # Create Anthropic-formatted response with violation message
-        import uuid
+        block_headers: Final = litellm_call_id_headers(base_llm_response_processor.litellm_call_id) or _NO_HEADERS
+        block_handler: Final = AnthropicMessagesHandler()
 
-        from litellm.types.utils import AnthropicMessagesResponse
+        if data.get("stream") is True:
+            block_chunks: Final = block_handler.build_block_sse_chunks(e)
 
-        # Report the blocked LLM response's real token usage (carried on the
-        # exception) instead of discarding it; zero for pre-call blocks.
-        _usage: Final = _blocked_response_usage(e.original_response)
-
-        _anthropic_response: Final = AnthropicMessagesResponse(
-            id=f"msg_{uuid.uuid4()}",
-            type="message",
-            role="assistant",
-            content=[{"type": "text", "text": e.message}],
-            model=e.model,
-            stop_reason="end_turn",
-            usage=_usage,
-        )
-
-        if data.get("stream", None) is not None and data["stream"] is True:
-            # For streaming, use the standard SSE data generator
-            async def _passthrough_stream_generator():
-                yield _anthropic_response
-
-            selected_data_generator: Final = ProxyBaseLLMRequestProcessing.async_sse_data_generator(
-                response=_passthrough_stream_generator(),
-                user_api_key_dict=user_api_key_dict,
-                request_data=_data,
-                proxy_logging_obj=proxy_logging_obj,
-            )
+            async def _blocked_stream() -> AsyncGenerator[str, None]:
+                for chunk in block_chunks:
+                    yield chunk.decode()
 
             return await create_response(
-                generator=selected_data_generator,
-                media_type="text/event-stream",
-                headers={},
+                generator=_blocked_stream(), media_type="text/event-stream", headers=block_headers
             )
 
-        return _anthropic_response
+        fastapi_response.headers.update(block_headers)
+        return block_handler.build_block_response(e)
     except AnthropicContextManagementError as e:
         if e.status_code >= 500:
             # Server-side polyfill failures hit the failure hook for spend/alert
@@ -516,6 +499,15 @@ def _count_tokens_body_options(data: Mapping[str, JsonValue], auto_drop_params: 
     }
 
 
+_PROVIDER_COUNT_REPLY: Final[TypeAdapter[Mapping[str, object] | None]] = TypeAdapter(Mapping[str, object] | None)
+
+
+def _provider_context_management(response: TokenCountResponse) -> Mapping[str, object]:
+    original: Final = _PROVIDER_COUNT_REPLY.validate_python(response.original_response)
+    context_management: Final = original.get("context_management") if original is not None else None
+    return {} if context_management is None else {"context_management": context_management}
+
+
 @router.post(
     "/v1/messages/count_tokens",
     tags=["[beta] Anthropic Messages Token Counting"],
@@ -550,12 +542,12 @@ async def count_tokens(
     litellm_call_id: Final = resolve_litellm_call_id(request.headers.get("x-litellm-call-id"))
     try:
         request_data: Final = await read_request_body(request=request)
-        native_data: Final = _NATIVE_COUNT_BODY.validate_python(request_data)
-        if not native_data.get("model"):
-            raise HTTPException(
-                status_code=400,
-                detail="model parameter is required",
+        raw_model: Final = request_data.get("model")
+        if not raw_model:
+            raise rejected_token_count(
+                HTTPException(status_code=400, detail="model parameter is required"), litellm_call_id, None
             )
+        native_data: Final = _NATIVE_COUNT_BODY.validate_python(request_data)
         oauth_header: Final = request.headers.get("authorization")
         oauth_response: Final = await _count_tokens_with_oauth(
             request,
@@ -569,9 +561,18 @@ async def count_tokens(
 
         # Extract required fields
         messages: Final = data.get("messages", [])
+        model_name: Final = data.get("model")
+        request_model: Final = model_name if isinstance(model_name, str) else None
+
+        if not model_name:
+            raise rejected_token_count(
+                HTTPException(status_code=400, detail="model parameter is required"), litellm_call_id, request_model
+            )
 
         if not messages:
-            raise HTTPException(status_code=400, detail="messages parameter is required")
+            raise rejected_token_count(
+                HTTPException(status_code=400, detail="messages parameter is required"), litellm_call_id, request_model
+            )
 
         auto_drop_params: Final = should_auto_drop_params_for_agentic_cli(
             request.headers.get("user-agent", ""), "drop_params" in data, proxy_config
@@ -581,13 +582,17 @@ async def count_tokens(
             token_fields if isinstance(token_fields, ProxyException) else _token_count_request(token_fields)
         )
         if isinstance(token_request, ProxyException):
-            return _anthropic_error_json_response(token_request, request)
+            return rejected_token_count(
+                _anthropic_error_json_response(token_request, request), litellm_call_id, request_model
+            )
 
         token_response: Final = await count_request_tokens(
             request=token_request,
             call_endpoint=True,
             messages_format="anthropic",
             user_api_key_dict=user_api_key_dict,
+            litellm_call_id=litellm_call_id,
+            client_oauth_token=forwarded_anthropic_oauth_token(request.headers),
             **_count_tokens_body_options(data, auto_drop_params),
         )
     except ValidationError:
@@ -605,7 +610,11 @@ async def count_tokens(
         log_llm_api_exception(e, litellm_call_id)
         return _anthropic_error_json_response(proxy_exception_from_route_error(e), request)
     else:
-        return {"input_tokens": token_response.total_tokens, **count_source_fields(token_response)}
+        return {
+            "input_tokens": token_response.total_tokens,
+            **_provider_context_management(token_response),
+            **count_source_fields(token_response),
+        }
 
 
 @router.post(

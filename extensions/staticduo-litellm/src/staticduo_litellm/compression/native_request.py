@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import time
-import uuid
 from collections.abc import Mapping
 from typing import Final
 
@@ -23,6 +22,7 @@ async def process_native_request(
     request_data: dict[str, object],  # mutable-ok: native provider request is the handler out-param
     request_format: NativeRequestFormat,
 ) -> dict[str, object]:  # mutable-ok: returns the handler request out-param
+    ports.clear_request_context(request_data)
     if ports.should_bypass(request_data) or request_data.get("background"):
         return request_data
     original: Final[Mapping[str, object]] = dict(request_data)
@@ -38,8 +38,11 @@ async def process_native_request(
         return request_data
     messages: Final = [slot.message() for slot in slots]
     model: Final = ports.model or original.get("model")
+    affinity: Final = ports.session_affinity(original)
     start_time: Final = time.time()
-    result: Final = await ports.compress(messages=messages, model=model if isinstance(model, str) else None)
+    result: Final = await ports.compress(
+        messages=messages, model=model if isinstance(model, str) else None, affinity=affinity
+    )
     end_time: Final = time.time()
     patched: Final = patch_native_text_slots(original, slots, result.messages) if result.succeeded else None
     changed: Final = patched is not None and any(
@@ -80,7 +83,6 @@ async def process_native_request(
         if request_format == "anthropic"
         else ports.retrieve_tool()
     )
-    issued_call_id: Final = (ports.resolve_call_id(original) or str(uuid.uuid4())) if hashes else None
     rewritten: Final = {
         **patched,
         **(
@@ -93,13 +95,12 @@ async def process_native_request(
             if hashes and not existing_retrieve
             else {}
         ),
-        **({"litellm_call_id": issued_call_id} if issued_call_id is not None else {}),
     }
-    for key in ("input", "messages", "tools", "litellm_call_id"):
+    for key in ("input", "messages", "tools"):
         if key in rewritten and rewritten[key] is not original.get(key):
             request_data[key] = rewritten[key]  # rebind-ok: native request is the handler's in-place out-param
-    if issued_call_id is not None:
-        ports.remember_hashes(issued_call_id, hashes)
+    if hashes:
+        ports.attach_request_context(request_data, hashes, affinity)
     stats: Final[Mapping[str, object]] = (
         result.stats
         if changed

@@ -3,6 +3,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import httpx
+from openai.types.responses.response_input_param import ResponseInputItemParam
 
 from litellm.exceptions import AuthenticationError
 from litellm.litellm_core_utils.core_helpers import process_response_headers
@@ -11,6 +12,8 @@ from litellm.litellm_core_utils.llm_response_utils.convert_dict_to_response impo
     safe_convert_created_field,
 )
 from litellm.litellm_core_utils.url_utils import join_api_base
+from litellm.llms.base_llm.responses.transformation import STANDARD_MODE_REASONING_FIELD_VALUES, ReasoningFieldValues
+from litellm.llms.custom_httpx.sse_lines import split_sse_lines
 from litellm.llms.openai.common_utils import OpenAIError
 from litellm.llms.openai.responses.transformation import OpenAIResponsesAPIConfig
 from litellm.responses.sse_output_recovery import (
@@ -53,6 +56,13 @@ def _chatgpt_replay_item(item: object) -> object | None:
     if not isinstance(encrypted, str) or not encrypted:
         return None
     return {key: value for key, value in fields.items() if key != "content"}
+
+
+def _system_item_as_developer(item: ResponseInputItemParam) -> ResponseInputItemParam:
+    """Codex accepts developer instructions where the Responses API says system."""
+    if item.get("role") != "system":
+        return item
+    return cast(ResponseInputItemParam, {**item, "role": "developer"})
 
 
 class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
@@ -113,7 +123,10 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
         headers: dict,
     ) -> dict:
         replay_input: Final = (
-            cast(ResponseInputParam, [safe for item in deepcopy(input) if (safe := _chatgpt_replay_item(item)) is not None])
+            cast(
+                ResponseInputParam,
+                [safe for item in deepcopy(input) if (safe := _chatgpt_replay_item(item)) is not None],
+            )
             if isinstance(input, list)
             else input
         )
@@ -121,7 +134,7 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
             model,
             [{"role": "user", "content": replay_input}]
             if isinstance(replay_input, str)
-            else replay_input,
+            else [_system_item_as_developer(item) for item in replay_input],
             response_api_optional_request_params,
             litellm_params,
             headers,
@@ -160,10 +173,18 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
             "text",
         }
         is_codex_responses_lite = any(key.lower() == "x-openai-internal-codex-responses-lite" for key in headers)
-        request_items = (*request.items(), ("parallel_tool_calls", False)) if is_codex_responses_lite else request.items()
-        filtered: Final = {key: value for key, value in request_items if key in allowed_keys or (is_codex_responses_lite and key == "parallel_tool_calls")}
+        request_items = (
+            (*request.items(), ("parallel_tool_calls", False)) if is_codex_responses_lite else request.items()
+        )
+        filtered: Final = {
+            key: value
+            for key, value in request_items
+            if key in allowed_keys or (is_codex_responses_lite and key == "parallel_tool_calls")
+        }
         requested_service_tier = request.get("service_tier")
-        service_tier = _CHATGPT_SERVICE_TIERS.get(requested_service_tier) if isinstance(requested_service_tier, str) else None
+        service_tier = (
+            _CHATGPT_SERVICE_TIERS.get(requested_service_tier) if isinstance(requested_service_tier, str) else None
+        )
         return {**filtered, **({"service_tier": service_tier} if service_tier is not None else {})}
 
     def transform_response_api_response(
@@ -212,7 +233,7 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
         error_message = None
         streamed_output_items: Final[dict[int, dict[str, object]]] = {}
         text_only_output_items: Final[dict[int, dict[str, object]]] = {}
-        for chunk in body_text.splitlines():
+        for chunk in split_sse_lines(body_text):
             parsed_chunk = parse_sse_json_chunk(chunk)
             if parsed_chunk is None:
                 continue
@@ -269,7 +290,7 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
             response_payload["created_at"] = safe_convert_created_field(response_payload["created_at"])
         try:
             return ResponsesAPIResponse(**response_payload)
-        except Exception:
+        except Exception:  # noqa: BLE001  # preserve provider response payload on schema drift
             return ResponsesAPIResponse.model_construct(**response_payload)
 
     def _extract_error_message(self, parsed_chunk: dict[str, Any]) -> str | None:
@@ -307,3 +328,6 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
     def supports_native_websocket(self) -> bool:
         """ChatGPT does not support native WebSocket for Responses API"""
         return False
+
+    def reasoning_field_values(self) -> ReasoningFieldValues:
+        return STANDARD_MODE_REASONING_FIELD_VALUES

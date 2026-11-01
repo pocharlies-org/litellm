@@ -15,7 +15,7 @@ from litellm.llms.anthropic.native_transport import (
     is_anthropic_native_sdk,
     native_sdk_connection,
 )
-from litellm.llms.anthropic.pass_through.messages.transformation import AnthropicMessagesConfig
+from litellm.llms.anthropic.messages.native.transformation import AnthropicMessagesConfig
 from litellm.types.router import GenericLiteLLMParams
 
 _ENVIRONMENT: Final = MappingProxyType(

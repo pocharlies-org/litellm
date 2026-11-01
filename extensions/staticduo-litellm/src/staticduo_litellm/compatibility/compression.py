@@ -16,9 +16,13 @@ from litellm.proxy.guardrails.guardrail_hooks.headroom.headroom import (
     _HASH_CACHE_TTL_SECONDS,  # pyright: ignore[reportPrivateUsage]  # compatibility seam reuses upstream retrieval lifetime
     _REQUEST_DATA_ADAPTER,  # pyright: ignore[reportPrivateUsage]  # compatibility seam validates the upstream tool schema
     _build_headroom_retrieve_tool,  # pyright: ignore[reportPrivateUsage]  # compatibility seam reuses upstream retrieval definition
-    _resolve_call_id,  # pyright: ignore[reportPrivateUsage]  # compatibility seam preserves upstream call identity
+    _session_affinity,  # pyright: ignore[reportPrivateUsage]  # compatibility seam reuses tenant-scoped affinity
 )
 from litellm.proxy.spend_tracking.compression_savings import HEADROOM_GUARDRAIL_PROVIDER
+from litellm.types.proxy.guardrails.guardrail_hooks.headroom import (
+    HEADROOM_REQUEST_CONTEXT_KEY,
+    HeadroomRequestContext,
+)
 from staticduo_litellm.compression import native_request
 from staticduo_litellm.compression.native_text import NativeRequestFormat
 from staticduo_litellm.compression.ports import CompressionResult
@@ -41,6 +45,9 @@ class HeadroomNativePorts:
     def ccr_retrieval(self) -> bool:
         return self.guardrail.ccr_retrieval
 
+    def session_affinity(self, request_data: Mapping[str, object]) -> str | None:
+        return _session_affinity(request_data)
+
     @property
     def skip_tool(self) -> bool:
         return effective_skip_tool_message_for_guardrail(self.guardrail)
@@ -49,11 +56,18 @@ class HeadroomNativePorts:
     def only_tool(self) -> bool:
         return effective_scan_only_tool_results_for_guardrail(self.guardrail)
 
+    def clear_request_context(self, request_data: dict[str, object]) -> None:
+        request_data.pop(HEADROOM_REQUEST_CONTEXT_KEY, None)
+
     def should_bypass(self, request_data: Mapping[str, object]) -> bool:
         return self.guardrail._should_bypass(_REQUEST_DATA_ADAPTER.validate_python(request_data))  # pyright: ignore[reportPrivateUsage]  # upstream bypass policy
 
-    async def compress(self, messages: Sequence[Mapping[str, object]], model: str | None) -> CompressionResult:
-        return await self.guardrail._call_compress(messages=[dict(row) for row in messages], model=model)  # pyright: ignore[reportPrivateUsage]  # upstream bounded HTTP transport
+    async def compress(
+        self, messages: Sequence[Mapping[str, object]], model: str | None, affinity: str | None
+    ) -> CompressionResult:
+        return await self.guardrail._call_compress(  # pyright: ignore[reportPrivateUsage]  # upstream bounded HTTP transport
+            messages=[dict(row) for row in messages], model=model, affinity=affinity
+        )
 
     def handle_failure(
         self, messages: Sequence[Mapping[str, object]], message: str, details: Mapping[str, object]
@@ -66,12 +80,17 @@ class HeadroomNativePorts:
     def retrieve_function(self) -> Mapping[str, object]:
         return _REQUEST_DATA_ADAPTER.validate_python(self.retrieve_tool()["function"])
 
-    def resolve_call_id(self, request_data: Mapping[str, object]) -> str | None:
-        return _resolve_call_id(self.logging_obj, _REQUEST_DATA_ADAPTER.validate_python(request_data))
-
-    def remember_hashes(self, call_id: str, hashes: frozenset[str]) -> None:
-        self.guardrail._prune_expired_hashes()  # pyright: ignore[reportPrivateUsage]  # upstream retrieval cache lifecycle
-        self.guardrail._issued_hashes_by_call_id[call_id] = (hashes, time.monotonic() + _HASH_CACHE_TTL_SECONDS)  # pyright: ignore[reportPrivateUsage]  # upstream agentic hook owns issued hashes
+    def attach_request_context(
+        self,
+        request_data: dict[str, object],  # mutable-ok: native request carries context to its agentic follow-up
+        hashes: frozenset[str],
+        affinity: str | None,
+    ) -> None:
+        request_data[HEADROOM_REQUEST_CONTEXT_KEY] = HeadroomRequestContext(
+            hashes,
+            affinity,
+            time.monotonic() + _HASH_CACHE_TTL_SECONDS,
+        )
 
     def mark_applied(
         self,

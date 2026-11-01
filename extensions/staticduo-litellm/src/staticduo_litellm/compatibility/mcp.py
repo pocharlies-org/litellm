@@ -10,7 +10,7 @@ from mcp.types import Tool as MCPTool
 
 from litellm._internal_context import with_service_target
 from litellm._logging import verbose_logger
-from litellm.proxy._experimental.mcp_server.utils import MCP_SERVERS_TARGET
+from litellm.proxy.mcp_server.utils import MCP_SERVERS_TARGET
 from litellm.types.mcp import MCPAuth
 from staticduo_litellm.lazy.ports import AuthContext, CatalogIdentity
 from staticduo_litellm.lazy.schema import (

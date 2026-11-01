@@ -53,7 +53,7 @@ def test_native_client_selects_server_profile_without_changing_client_identity()
 
 
 def test_native_client_body_preserves_history_and_all_native_options() -> None:
-    from litellm.llms.anthropic.pass_through.messages.transformation import AnthropicMessagesConfig
+    from litellm.llms.anthropic.messages.native.transformation import AnthropicMessagesConfig
     from litellm.types.router import GenericLiteLLMParams
 
     history: Final = [
@@ -83,7 +83,7 @@ def test_native_client_body_preserves_history_and_all_native_options() -> None:
 
 def test_native_client_preparation_preserves_empty_and_signed_blocks_and_thinking_display() -> None:
     import litellm
-    from litellm.llms.anthropic.pass_through.messages.utils import (
+    from litellm.llms.anthropic.messages.native.utils import (
         AnthropicMessagesRequestUtils,
         prepare_native_messages,
     )
@@ -112,7 +112,7 @@ def test_native_client_preparation_preserves_empty_and_signed_blocks_and_thinkin
 
 
 def test_native_client_original_body_keeps_unrecognized_provider_fields() -> None:
-    from litellm.llms.anthropic.pass_through.messages.transformation import AnthropicMessagesConfig
+    from litellm.llms.anthropic.messages.native.transformation import AnthropicMessagesConfig
     from litellm.types.router import GenericLiteLLMParams
 
     original: Final = {

@@ -8,12 +8,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from litellm.proxy._experimental.mcp_server.loopback_oauth import LOOPBACK_REDIRECT_URI
+from litellm.proxy.mcp_server.loopback_oauth import LOOPBACK_REDIRECT_URI
 from litellm.proxy._types import LitellmUserRoles, UserAPIKeyAuth
 from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
 from litellm.proxy.common_utils.encrypt_decrypt_utils import decrypt_value_helper
 from litellm.proxy.management_endpoints import mcp_management_endpoints as endpoints
-from tests.unit.proxy._experimental.mcp_server.test_loopback_oauth import FakeIssuer, FakeRedis, server
+from tests.unit.proxy.mcp_server.test_loopback_oauth import FakeIssuer, FakeRedis, server
 
 os.environ.setdefault("LITELLM_SALT_KEY", "test-loopback-oauth-route-salt-32-bytes")
 

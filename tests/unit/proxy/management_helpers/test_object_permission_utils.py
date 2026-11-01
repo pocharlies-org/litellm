@@ -20,9 +20,9 @@ from litellm.proxy.management_helpers.object_permission_utils import (
     _extract_requested_mcp_server_ids,
     _resolve_mcp_server_identifiers_to_ids,
     _resolve_team_allowed_mcp_servers,
-    set_object_permission,
     enforce_all_proxy_mcp_servers_grant_is_admin_only,
     prepare_object_permission_upsert,
+    set_object_permission,
     validate_key_mcp_servers_against_team,
     validate_key_search_tools_against_team,
     validate_key_vector_stores_against_team,
@@ -266,7 +266,7 @@ def _make_mock_mcp_manager(*existing_ids: str, servers=None):
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -280,7 +280,7 @@ async def test_validate_no_object_permission(mock_access_groups, mock_allow_all)
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager("server-1", "server-2"),
 )
 @patch(
@@ -288,7 +288,7 @@ async def test_validate_no_object_permission(mock_access_groups, mock_allow_all)
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -303,7 +303,7 @@ async def test_validate_key_servers_within_team_scope(mock_access_groups, mock_a
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager("server-1", "server-outside"),
 )
 @patch(
@@ -311,7 +311,7 @@ async def test_validate_key_servers_within_team_scope(mock_access_groups, mock_a
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -329,7 +329,7 @@ async def test_validate_key_servers_outside_team_scope_raises(mock_access_groups
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager("server-1", "global-server"),
 )
 @patch(
@@ -337,7 +337,7 @@ async def test_validate_key_servers_outside_team_scope_raises(mock_access_groups
     return_value={"global-server"},
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -352,7 +352,7 @@ async def test_validate_allow_all_keys_servers_always_allowed(mock_access_groups
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager("global-server"),
 )
 @patch(
@@ -360,7 +360,7 @@ async def test_validate_allow_all_keys_servers_always_allowed(mock_access_groups
     return_value={"global-server"},
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -374,7 +374,7 @@ async def test_validate_no_team_only_allow_all_keys(mock_access_groups, mock_all
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager("private-server"),
 )
 @patch(
@@ -382,7 +382,7 @@ async def test_validate_no_team_only_allow_all_keys(mock_access_groups, mock_all
     return_value={"global-server"},
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -399,7 +399,7 @@ async def test_validate_no_team_non_global_server_raises(mock_access_groups, moc
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager("private-server"),
 )
 @patch(
@@ -407,7 +407,7 @@ async def test_validate_no_team_non_global_server_raises(mock_access_groups, moc
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -423,7 +423,7 @@ async def test_validate_no_team_proxy_admin_can_assign_private_server(mock_acces
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager("private-server"),
 )
 @patch(
@@ -431,7 +431,7 @@ async def test_validate_no_team_proxy_admin_can_assign_private_server(mock_acces
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -452,7 +452,7 @@ async def test_validate_no_team_non_admin_private_server_still_raises(mock_acces
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -468,7 +468,7 @@ async def test_validate_no_team_proxy_admin_can_assign_access_group(mock_access_
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager("server-1", "server-outside"),
 )
 @patch(
@@ -476,7 +476,7 @@ async def test_validate_no_team_proxy_admin_can_assign_access_group(mock_access_
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -495,7 +495,7 @@ async def test_validate_proxy_admin_still_bounded_by_team_scope(mock_access_grou
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager("some-server"),
 )
 @patch(
@@ -503,7 +503,7 @@ async def test_validate_proxy_admin_still_bounded_by_team_scope(mock_access_grou
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -540,7 +540,7 @@ def unified_mcp_prisma() -> Iterator[MagicMock]:
     manager.get_allow_all_keys_server_ids.return_value = []
     with (
         patch(  # test-quality-ok: management helpers read this module singleton without a registry injection seam
-            "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+            "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
             new=manager,
         ),
         patch(  # test-quality-ok: unified group resolver obtains its cache from the proxy singleton
@@ -646,7 +646,7 @@ async def test_team_unified_access_group_without_servers_preserves_direct_grants
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager("server-outside"),
 )
 @patch(
@@ -654,7 +654,7 @@ async def test_team_unified_access_group_without_servers_preserves_direct_grants
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -672,7 +672,7 @@ async def test_validate_tool_permissions_validated_against_team(mock_access_grou
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager(),  # empty registry — all IDs are stale
 )
 @patch(
@@ -680,7 +680,7 @@ async def test_validate_tool_permissions_validated_against_team(mock_access_grou
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -702,7 +702,7 @@ async def test_validate_stale_mcp_server_ids_are_silently_dropped(mock_access_gr
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager(),  # empty registry — all IDs are stale
 )
 @patch(
@@ -710,7 +710,7 @@ async def test_validate_stale_mcp_server_ids_are_silently_dropped(mock_access_gr
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -730,7 +730,7 @@ async def test_validate_stale_ids_in_mcp_tool_permissions_silently_dropped(mock_
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager(),  # empty registry — all IDs are stale
 )
 @patch(
@@ -738,7 +738,7 @@ async def test_validate_stale_ids_in_mcp_tool_permissions_silently_dropped(mock_
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -754,7 +754,7 @@ async def test_validate_stale_mcp_server_ids_are_removed_from_object_permission(
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager(
         "team-server",
         servers=[
@@ -771,7 +771,7 @@ async def test_validate_stale_mcp_server_ids_are_removed_from_object_permission(
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -788,7 +788,7 @@ async def test_validate_mcp_server_alias_outside_team_scope_raises(mock_access_g
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager(
         servers=[
             _make_mock_mcp_server(
@@ -804,7 +804,7 @@ async def test_validate_mcp_server_alias_outside_team_scope_raises(mock_access_g
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -839,7 +839,7 @@ def test_alias_grant_expands_on_other_region_after_save():
     _drop_stale_object_permission_mcp_servers(object_permission, {"github-mcp": {"west-id"}})
     assert object_permission["mcp_servers"] == ["github-mcp"]
 
-    from litellm.proxy._experimental.mcp_server.mcp_server_manager import MCPServerManager
+    from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
 
     expand = MCPServerManager.expand_permission_list
     assert expand(west_mgr, object_permission["mcp_servers"]) == ["west-id"]
@@ -848,7 +848,7 @@ def test_alias_grant_expands_on_other_region_after_save():
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager(),
 )
 @patch(
@@ -856,7 +856,7 @@ def test_alias_grant_expands_on_other_region_after_save():
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -888,7 +888,7 @@ async def test_validate_db_mcp_server_alias_outside_team_scope_raises_when_regis
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -907,7 +907,7 @@ async def test_validate_access_groups_within_team_scope(mock_access_groups, mock
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -929,7 +929,7 @@ async def test_validate_access_groups_outside_team_scope_raises(mock_access_grou
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -950,7 +950,7 @@ async def test_validate_access_groups_no_team_raises(mock_access_groups, mock_al
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=["server-from-group"],
 )
@@ -969,7 +969,7 @@ async def test_validate_team_access_groups_resolve_to_servers(mock_access_groups
 
 @pytest.mark.asyncio
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -988,7 +988,7 @@ async def test_resolve_team_allowed_mcp_servers_string_tool_permissions(
 
 @pytest.mark.asyncio
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -1020,7 +1020,7 @@ async def test_resolve_team_allowed_mcp_servers_filters_stale_ids_from_db_lookup
     mock_perm.mcp_tool_permissions = {"stale-tool-server": ["tool1"]}
 
     with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler._get_mcp_servers_from_access_groups",
+        "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler._get_mcp_servers_from_access_groups",
         AsyncMock(return_value=[]),
     ):
         result = await _resolve_team_allowed_mcp_servers(mock_perm, prisma_client=mock_prisma_client)
@@ -1034,7 +1034,7 @@ async def test_resolve_mcp_server_identifiers_does_not_resolve_unknown_ids():
     mock_prisma_client.db.litellm_mcpservertable.find_many = AsyncMock(return_value=[])
 
     with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+        "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
         new=_make_mock_mcp_manager(),
     ):
         result = await _resolve_mcp_server_identifiers_to_ids(
@@ -1049,7 +1049,7 @@ async def test_resolve_mcp_server_identifiers_does_not_resolve_unknown_ids():
 
 @pytest.mark.asyncio
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -1071,7 +1071,7 @@ async def test_resolve_team_all_proxy_sentinel_resolves_dynamically(mock_access_
     team_perm.mcp_tool_permissions = {}
 
     with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+        "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
         mock_mgr,
     ):
         assert await _resolve_team_allowed_mcp_servers(team_perm) == {"srv-x", "srv-y"}
@@ -1086,7 +1086,7 @@ async def test_resolve_team_all_proxy_sentinel_resolves_dynamically(mock_access_
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager("srv-x", "srv-y", "srv-z"),
 )
 @patch(
@@ -1094,7 +1094,7 @@ async def test_resolve_team_all_proxy_sentinel_resolves_dynamically(mock_access_
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -1115,7 +1115,7 @@ async def test_validate_key_scoped_to_server_added_after_team_all_proxy(mock_acc
 
 @pytest.mark.asyncio
 @patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-    "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+    "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
     new=_make_mock_mcp_manager("srv-x", "srv-z"),
 )
 @patch(
@@ -1123,7 +1123,7 @@ async def test_validate_key_scoped_to_server_added_after_team_all_proxy(mock_acc
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -1264,7 +1264,7 @@ async def test_validate_search_tools_raises_when_not_subset():
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -1285,7 +1285,7 @@ async def test_personal_non_admin_cannot_assign_mcp_toolsets(mock_access_groups,
     return_value=set(),
 )
 @patch(
-    "litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
+    "litellm.proxy.mcp_server.auth.user_api_key_auth_mcp.MCPRequestHandler.get_mcp_servers_from_access_groups",
     new_callable=AsyncMock,
     return_value=[],
 )
@@ -1385,7 +1385,7 @@ def _make_grandfather_fixtures(mcp_servers=None, mcp_tool_permissions=None):
 
 def _patch_grandfather_env(monkeypatch, mock_mgr):
     monkeypatch.setattr(
-        "litellm.proxy._experimental.mcp_server.mcp_server_manager.global_mcp_server_manager",
+        "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
         mock_mgr,
     )
     monkeypatch.setattr(

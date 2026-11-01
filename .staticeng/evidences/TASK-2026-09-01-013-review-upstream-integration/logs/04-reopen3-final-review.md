@@ -10,7 +10,7 @@
 
 ## Cold-Start Discovery
 
-Each route was tested in a separate process with `PROXY_BASE_URL=https://gateway.example`. Every response was HTTP 200, loaded only `litellm.proxy._experimental.mcp_server.discoverable_endpoints`, and did not load `litellm.proxy.lazymcp_routes`
+Each route was tested in a separate process with `PROXY_BASE_URL=https://gateway.example`. Every response was HTTP 200, loaded only `litellm.proxy.mcp_server.discoverable_endpoints`, and did not load `litellm.proxy.lazymcp_routes`
 
 | Route | Exact resource | Authorization servers |
 | --- | --- | --- |

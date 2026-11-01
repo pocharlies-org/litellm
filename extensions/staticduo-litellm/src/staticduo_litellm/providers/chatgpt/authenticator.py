@@ -329,8 +329,7 @@ class Authenticator(ChatGPTOAuthEngine):
         if account_id:
             return account_id
         return self._extract_account_id(
-            _optional_str(explicit_auth_data.get("id_token"))
-            or _optional_str(explicit_auth_data.get("access_token"))
+            _optional_str(explicit_auth_data.get("id_token")) or _optional_str(explicit_auth_data.get("access_token"))
         )
 
     def _ensure_token_dir(self) -> None:

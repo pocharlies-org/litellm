@@ -155,6 +155,7 @@ def test_core_artifacts_exclude_local_configuration(distributions: tuple[Path, P
     [
         "rust-toolchain.toml",
         ".cargo/config.toml",
+        "model_prices_and_context_window.json",
         "extensions/staticduo-litellm/pyproject.toml",
         "extensions/staticduo-litellm/src/staticduo_litellm/codex/portable.py",
         "extensions/staticduo-litellm/src/staticduo_litellm/pricing/catalog-v1.json",

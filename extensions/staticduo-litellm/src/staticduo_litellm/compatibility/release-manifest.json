@@ -94,7 +94,7 @@
       }
     },
     {
-      "path": "litellm/proxy/_experimental/mcp_server/operations.py",
+      "path": "litellm/proxy/mcp_server/operations.py",
       "symbol": "_get_allowed_mcp_servers",
       "signature": {
         "positional": [
@@ -111,7 +111,7 @@
       }
     },
     {
-      "path": "litellm/proxy/_experimental/mcp_server/operations.py",
+      "path": "litellm/proxy/mcp_server/operations.py",
       "symbol": "call_mcp_tool",
       "signature": {
         "positional": [
@@ -139,7 +139,7 @@
       }
     },
     {
-      "path": "litellm/proxy/_experimental/mcp_server/catalog.py",
+      "path": "litellm/proxy/mcp_server/catalog.py",
       "symbol": "catalog_operation",
       "signature": {
         "positional": [
@@ -154,7 +154,7 @@
       }
     },
     {
-      "path": "litellm/proxy/_experimental/mcp_server/mcp_server_manager.py",
+      "path": "litellm/proxy/mcp_server/mcp_server_manager.py",
       "symbol": "MCPServerManager.resolve_toolset_tool_permissions",
       "signature": {
         "positional": [

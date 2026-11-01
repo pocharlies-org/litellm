@@ -156,6 +156,7 @@ GATEWAY_EXACT_PATHS: frozenset[str] = frozenset(
         "/introspect",
         "/debug/memory/summary",
         "/api/event_logging/batch",
+        "/eu_jev/v1/systemone",
     }
 )
 

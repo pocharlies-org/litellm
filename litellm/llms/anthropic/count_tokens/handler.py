@@ -48,6 +48,8 @@ class AnthropicCountTokensHandler(AnthropicCountTokensConfig):
         native_params: Mapping[str, object] | None = None,
         native_client: bool = False,
         api_key: str | None = None,
+        context_management: JsonValue = None,
+        drop_params: bool = False,
     ) -> dict[str, JsonValue]:
         """
         Handle a CountTokens request using httpx.
@@ -85,6 +87,8 @@ class AnthropicCountTokensHandler(AnthropicCountTokensConfig):
                     tools=tools,
                     system=system,
                     optional_params=optional_params,
+                    context_management=context_management,
+                    drop_params=drop_params,
                 )
             )
 
@@ -111,7 +115,9 @@ class AnthropicCountTokensHandler(AnthropicCountTokensConfig):
             required_headers: Final = (
                 native_connection.headers
                 if native_connection is not None
-                else self.get_count_tokens_headers(resolved_auth_header or MappingProxyType({}))
+                else self.get_count_tokens_headers(
+                    resolved_auth_header or MappingProxyType({}), messages, context_management
+                )
             )
             client_beta: Final = next(
                 (

@@ -25,6 +25,10 @@ class NativeCompressionPorts(Protocol):
     @property
     def ccr_retrieval(self) -> bool: ...
 
+    def session_affinity(self, request_data: Mapping[str, object]) -> str | None: ...
+
+    def clear_request_context(self, request_data: dict[str, object]) -> None: ...
+
     @property
     def skip_tool(self) -> bool: ...
 
@@ -33,7 +37,9 @@ class NativeCompressionPorts(Protocol):
 
     def should_bypass(self, request_data: Mapping[str, object]) -> bool: ...
 
-    async def compress(self, messages: Sequence[Mapping[str, object]], model: str | None) -> CompressionResult: ...
+    async def compress(
+        self, messages: Sequence[Mapping[str, object]], model: str | None, affinity: str | None
+    ) -> CompressionResult: ...
 
     def handle_failure(
         self, messages: Sequence[Mapping[str, object]], message: str, details: Mapping[str, object]
@@ -43,9 +49,12 @@ class NativeCompressionPorts(Protocol):
 
     def retrieve_function(self) -> Mapping[str, object]: ...
 
-    def resolve_call_id(self, request_data: Mapping[str, object]) -> str | None: ...
-
-    def remember_hashes(self, call_id: str, hashes: frozenset[str]) -> None: ...
+    def attach_request_context(
+        self,
+        request_data: dict[str, object],  # mutable-ok: native request carries context to its agentic follow-up
+        hashes: frozenset[str],
+        affinity: str | None,
+    ) -> None: ...
 
     def mark_applied(
         self,

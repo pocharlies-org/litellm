@@ -1,4 +1,5 @@
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED as _FIRST_COMPLETED
+from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Final
 
 import litellm
@@ -173,7 +174,7 @@ def batch_completion_models(*args, **kwargs):
             while futures:
                 # wait for the first returned future
                 print_verbose("\n\n waiting for next result\n\n")
-                done, _ = wait(futures.values(), return_when=FIRST_COMPLETED)
+                done, _ = wait(futures.values(), return_when=_FIRST_COMPLETED)
                 print_verbose(f"done list\n{done}")
                 for future in done:
                     try:

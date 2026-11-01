@@ -1,12 +1,12 @@
 import hashlib
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Final, Protocol, cast, runtime_checkable
 
 import httpx
 from pydantic import TypeAdapter
@@ -14,17 +14,18 @@ from pydantic import TypeAdapter
 import litellm
 from litellm._logging import verbose_router_logger
 from litellm.integrations.custom_logger import CustomLogger
+from litellm.litellm_core_utils.add_retry_fallback_headers import (
+    add_fallback_headers_to_response,
+    get_fallback_error_info,
+)
+from litellm.litellm_core_utils.batch_utils import get_router_metadata_variable_name
 from litellm.litellm_core_utils.core_helpers import get_metadata_variable_name_from_kwargs, safe_deep_copy
 from litellm.litellm_core_utils.credential_accessor import reject_api_key_secret_reference
 from litellm.litellm_core_utils.get_llm_provider_logic import inferred_provider
 from litellm.litellm_core_utils.litellm_logging import Logging, same_attempt_marker
+from litellm.litellm_core_utils.routing_common_utils import provider_for_generic_call
 from litellm.litellm_core_utils.sensitive_data_masker import mask_sensitive_structure
-from litellm.router_utils.add_retry_fallback_headers import (
-    add_fallback_headers_to_response,
-    get_fallback_error_info,
-)
-from litellm.router_utils.batch_utils import get_router_metadata_variable_name
-from litellm.router_utils.common_utils import provider_for_generic_call
+from litellm.router_deprecated import renamed_router_param
 from litellm.router_utils.cooldown_handlers import (
     _first_present,  # pyright: ignore[reportPrivateUsage] - shared internal helper, used across router_utils
     cast_exception_status_to_int,
@@ -46,11 +47,7 @@ from litellm.types.router import (
 )
 
 if TYPE_CHECKING:
-    from litellm.router import Router as _Router
-
-    LitellmRouter = _Router
-else:
-    LitellmRouter = Any
+    from litellm.router_api import RoutingContext
 
 _router_fallback_identity: Final[ContextVar[tuple[object, object] | None]] = ContextVar(
     "_router_fallback_identity", default=None
@@ -82,6 +79,10 @@ class ChatGPTFallbackRoutingPolicy(Protocol):
 @runtime_checkable
 class ChatGPTModelGroupRoutingPolicy(Protocol):
     def get_model_list(self, model_name: str | None = None) -> Sequence[Mapping[str, object]] | None: ...
+
+
+def _router_from_context(ctx: object) -> object:
+    return getattr(ctx, "_router", ctx)
 
 
 def is_anthropic_oauth_managed_deployment(deployment: Mapping[str, object]) -> bool:
@@ -131,7 +132,9 @@ def _raise_if_fallbacks_disabled(
     model_group: str,
     original_exception: Exception,
 ) -> None:
-    if fallbacks_disabled_for_request(request_kwargs) or _anthropic_oauth_fallback_denied(litellm_router, model_group):
+    if fallbacks_disabled_for_request(request_kwargs) or _anthropic_oauth_fallback_denied(
+        _router_from_context(litellm_router), model_group
+    ):
         raise original_exception
 
 
@@ -139,7 +142,7 @@ _FALLBACK_KWARGS_ADAPTER: Final = TypeAdapter(dict[str, object])
 
 
 def _trigger_cooldown_for_failed_deployment(
-    litellm_router: LitellmRouter,
+    ctx: "RoutingContext",
     kwargs: Mapping[str, object],
     exception: Exception,
     model_call_details: Mapping[str, object] = _NO_MODEL_CALL_DETAILS,
@@ -210,7 +213,7 @@ def _trigger_cooldown_for_failed_deployment(
             verbose_router_logger.debug("Cannot trigger cooldown for fallback: no failed_deployment_id on exception")
             return
 
-        deployment: Final = litellm_router.get_deployment(model_id=deployment_id)
+        deployment: Final = ctx.registry().deployment(deployment_id)
         if is_caller_scoped_auth_failure(deployment, exception_status):
             verbose_router_logger.debug(
                 "Not triggering cooldown for fallback deployment %s: caller-scoped OAuth authentication failure.",
@@ -220,7 +223,7 @@ def _trigger_cooldown_for_failed_deployment(
 
         # Priority: deployment config > response header > router default, matching
         # Router.deployment_callback_on_failure's precedence for the primary path.
-        deployment_dict: Final = litellm_router.get_model_info(id=deployment_id)
+        deployment_dict: Final = ctx.registry().deployment_dict(deployment_id)
         deployment_cooldown: Final = (
             _first_present(
                 deployment_dict.get("model_info"), deployment_dict.get("litellm_params"), key="cooldown_time"
@@ -243,16 +246,16 @@ def _trigger_cooldown_for_failed_deployment(
             else (
                 header_cooldown
                 if header_cooldown is not None and header_cooldown >= 0
-                else litellm_router.cooldown_time
+                else ctx.settings().cooldown_time
             )
         )
 
         increment_deployment_failures_for_current_minute(
-            litellm_router_instance=litellm_router,
+            ctx=ctx,
             deployment_id=deployment_id,
         )
         set_cooldown_deployments(
-            litellm_router_instance=litellm_router,
+            ctx=ctx,
             exception_status=exception_status,
             original_exception=exception,
             deployment=deployment_id,
@@ -343,7 +346,10 @@ def is_bad_request_without_fallback(exception: Exception, fallback_on_unsupporte
         return False
     if isinstance(exception, litellm.UnsupportedParamsError):
         return True
-    if isinstance(exception, (litellm.ContextWindowExceededError, litellm.ContentPolicyViolationError)):
+    if isinstance(
+        exception,
+        (litellm.ContextWindowExceededError, litellm.ContentPolicyViolationError, litellm.UnsupportedEndpointError),
+    ):
         return False
     return exception.status_code == 400 and bool(getattr(exception, "llm_provider", ""))
 
@@ -857,14 +863,14 @@ def _get_fallback_target_model_group(fallback_entry: str | Mapping[str, object])
 
 
 async def _is_fallback_target_authorized(
-    litellm_router: LitellmRouter,
+    ctx: "RoutingContext",
     fallback_entry: str | Mapping[str, object],
     original_model_group: str,
     kwargs: Mapping[str, object],
     *,
     attempted: AttemptedFallbackTargets,
 ) -> bool:
-    access_check: Final = litellm_router.fallback_access_check
+    access_check: Final = ctx.settings().fallback_access_check
     target: Final = _get_fallback_target_model_group(fallback_entry)
     if (
         access_check is None
@@ -873,7 +879,7 @@ async def _is_fallback_target_authorized(
         or target == get_pre_routing_selection(kwargs)
     ):
         return True
-    if await access_check(model=target, request_kwargs=kwargs, llm_router=litellm_router):
+    if await ctx.fallback_access_allowed(model=target, request_kwargs=kwargs):
         return True
     verbose_router_logger.info(
         "Skipping fallback to model_group = %s: caller is not authorized to call it",
@@ -884,18 +890,18 @@ async def _is_fallback_target_authorized(
 
 
 async def _is_fallback_target_within_budget(
-    litellm_router: LitellmRouter,
+    ctx: "RoutingContext",
     fallback_entry: str | Mapping[str, object],
     original_model_group: str,
     kwargs: Mapping[str, object],
     *,
     attempted: AttemptedFallbackTargets,
 ) -> bool:
-    budget_check: Final = litellm_router.fallback_budget_check
+    budget_check: Final = ctx.settings().fallback_budget_check
     target: Final = _get_fallback_target_model_group(fallback_entry)
     if budget_check is None or target is None or target == original_model_group:
         return True
-    if await budget_check(model=target, request_kwargs=kwargs, llm_router=litellm_router):
+    if await ctx.fallback_budget_allowed(model=target, request_kwargs=kwargs):
         return True
     verbose_router_logger.info(
         "Skipping fallback to model_group = %s: caller is over budget",
@@ -939,9 +945,10 @@ def creates_provider_scoped_resource(kwargs: Mapping[str, object]) -> bool:
     return getattr(kwargs.get("original_function"), "__name__", None) in PROVIDER_SCOPED_CREATION_FUNCTION_NAMES
 
 
+@renamed_router_param("litellm_router", new="litellm_routing_ctx")
 async def run_async_fallback(
     *args: object,
-    litellm_router: LitellmRouter,
+    litellm_routing_ctx: "RoutingContext",
     fallback_model_group: list[str],
     original_model_group: str,
     original_exception: Exception,
@@ -958,7 +965,7 @@ async def run_async_fallback(
     If all fallback model groups fail, it raises the most recent exception.
 
     Args:
-        litellm_router: The litellm router instance.
+        litellm_routing_ctx: The routing context of the router running the fallbacks.
         *args: Positional arguments.
         fallback_model_group: List[str] of fallback model groups. example: ["gpt-4", "gpt-3.5-turbo"]
         original_model_group: The original model group. example: "gpt-3.5-turbo"
@@ -977,7 +984,10 @@ async def run_async_fallback(
     Raises:
         The most recent exception if all fallback model groups fail.
     """
+    ctx: Final = litellm_routing_ctx
 
+    log_retry: Final = getattr(ctx, "log_retry", None)
+    with_fallbacks: Final = getattr(ctx, "with_fallbacks", None)
     ### BASE CASE ### MAX FALLBACK DEPTH REACHED
     if fallback_depth >= max_fallbacks:
         raise original_exception
@@ -994,7 +1004,7 @@ async def run_async_fallback(
     logical_model_group: Final = kwargs.get("logical_model_group", original_model_group)
     requested_model: Final = kwargs.get("original_requested_model", logical_model_group)
     failed_model_group: Final = get_pre_routing_selection(kwargs) or original_model_group
-    _raise_if_fallbacks_disabled(litellm_router, kwargs, failed_model_group, original_exception)
+    _raise_if_fallbacks_disabled(ctx, kwargs, failed_model_group, original_exception)
     attempted.record(failed_model_group)
 
     # A dict target is merged straight into kwargs below, and kwargs win over the deployment's own
@@ -1017,14 +1027,14 @@ async def run_async_fallback(
             )
             continue
         if not await _is_fallback_target_authorized(
-            litellm_router, mg, original_model_group, kwargs, attempted=attempted
-        ) or _anthropic_oauth_fallback_denied(litellm_router, _get_fallback_target_model_group(mg)):
+            ctx, mg, original_model_group, kwargs, attempted=attempted
+        ) or _anthropic_oauth_fallback_denied(_router_from_context(ctx), _get_fallback_target_model_group(mg)):
             continue
         target_model_group = _get_fallback_target_model_group(mg)
         if not getattr(
-            litellm_router, "allow_chatgpt_cross_profile_fallback", False
+            _router_from_context(ctx), "allow_chatgpt_cross_profile_fallback", False
         ) and _effective_cross_profile_fallback(
-            litellm_router,
+            _router_from_context(ctx),
             logical_model_group if isinstance(logical_model_group, str) else original_model_group,
             target_model_group,
             _ANTHROPIC_OAUTH_PARAMS_ADAPTER.validate_python(mg) if isinstance(mg, Mapping) else MappingProxyType({}),
@@ -1036,9 +1046,7 @@ async def run_async_fallback(
                 mask_sensitive_structure(target_model_group),
             )
             continue
-        if not await _is_fallback_target_within_budget(
-            litellm_router, mg, original_model_group, kwargs, attempted=attempted
-        ):
+        if not await _is_fallback_target_within_budget(ctx, mg, original_model_group, kwargs, attempted=attempted):
             continue
         attempt_key = fallback_attempt_key(mg)
         if attempt_key is not None:
@@ -1051,7 +1059,8 @@ async def run_async_fallback(
             attempted.record(attempt_key)
         try:
             # LOGGING
-            kwargs = litellm_router.log_retry(kwargs=kwargs, e=original_exception)
+            logged_kwargs = log_retry(kwargs=kwargs, e=original_exception) if callable(log_retry) else kwargs
+            kwargs = _FALLBACK_KWARGS_ADAPTER.validate_python(logged_kwargs)
             verbose_router_logger.info("Falling back to model_group = %s", mask_sensitive_structure(mg))
             kwargs.pop("_target_order", None)
             if isinstance(mg, str):
@@ -1059,7 +1068,7 @@ async def run_async_fallback(
             elif isinstance(mg, dict):
                 kwargs.update(mg)
             fallback_depth = fallback_depth + 1
-            _hop_metadata = dict(kwargs.get(metadata_variable_name) or {})
+            _hop_metadata = _FALLBACK_KWARGS_ADAPTER.validate_python(kwargs.get(metadata_variable_name) or {})
             _original_model_group_stamp = _hop_metadata.pop("original_model_group", original_model_group)
             _hop_metadata.pop("model_group", None)
             _hop_metadata.pop("attempted_fallbacks", None)
@@ -1089,7 +1098,13 @@ async def run_async_fallback(
             carry_superseded_attempt_usage(_FALLBACK_KWARGS_ADAPTER.validate_python(kwargs))
             identity_token = _router_fallback_identity.set((requested_model, logical_model_group))
             try:
-                response = await litellm_router.async_function_with_fallbacks(*args, **kwargs)
+                response = await (
+                    cast(Callable[..., Awaitable[object]], with_fallbacks)(*args, **kwargs)
+                    if callable(with_fallbacks)
+                    else cast(Callable[..., Awaitable[object]], getattr(ctx, "async_function_with_fallbacks", None))(
+                        *args, **kwargs
+                    )
+                )
             finally:
                 _router_fallback_identity.reset(identity_token)
             verbose_router_logger.info("Successful fallback b/w models.")
@@ -1119,7 +1134,7 @@ async def run_async_fallback(
                 )
             ) is not None:
                 _trigger_cooldown_for_failed_deployment(
-                    litellm_router=litellm_router,
+                    ctx=ctx,
                     kwargs=kwargs,
                     exception=e,
                     model_call_details=failure_callbacks_blocked_logging_obj.model_call_details,

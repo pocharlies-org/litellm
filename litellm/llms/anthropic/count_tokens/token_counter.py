@@ -11,6 +11,7 @@ from pydantic import JsonValue, TypeAdapter
 import litellm
 from litellm._logging import verbose_logger
 from litellm.exceptions import AuthenticationError
+from litellm.litellm_core_utils.core_helpers import drops_unsupported_params
 from litellm.llms.anthropic import oauth_policy
 from litellm.llms.anthropic.count_tokens.handler import AnthropicCountTokensHandler
 from litellm.llms.anthropic.count_tokens.transformation import (
@@ -34,6 +35,9 @@ _EMPTY_COUNT_PARAMS: Final[Mapping[str, object]] = MappingProxyType({})
 
 class AnthropicTokenCounter(BaseTokenCounter):
     """Token counter implementation for Anthropic provider using the CountTokens API."""
+
+    def __init__(self, client_oauth_token: str | None = None) -> None:
+        self.client_oauth_token: Final = client_oauth_token
 
     def should_use_token_counting_api(
         self,
@@ -122,7 +126,7 @@ class AnthropicTokenCounter(BaseTokenCounter):
             managed_token: Final = (
                 None if native else oauth_policy.resolve_anthropic_oauth_access_token(litellm_params, api_base=api_base)
             )
-            auth_header: Final = (
+            configured_auth_header: Final = (
                 MappingProxyType({})
                 if native
                 else await AnthropicModelInfo.aget_auth_header(
@@ -135,6 +139,11 @@ class AnthropicTokenCounter(BaseTokenCounter):
                     litellm_params=litellm_params,
                     allow_workload_identity=not managed,
                 )
+            )
+            auth_header: Final = (
+                configured_auth_header
+                if configured_auth_header is not None or self.client_oauth_token is None
+                else AnthropicModelInfo.get_auth_header(api_key=self.client_oauth_token, api_base=api_base)
             )
             if auth_header is None:
                 if managed:
@@ -165,14 +174,17 @@ class AnthropicTokenCounter(BaseTokenCounter):
                 system=oauth_policy.apply_anthropic_oauth_system(system, litellm_params),
                 optional_params={**optional_params, **count_options},
                 native_params=litellm_params if native else None,
+                context_management=context_management.spec if context_management is not None else None,
+                drop_params=drops_unsupported_params(litellm_params.get("drop_params")),
             )
-            return TokenCountResponse(
-                total_tokens=_COUNT_TOTAL.validate_python(result.get("input_tokens", 0), strict=True),
-                request_model=request_model,
-                model_used=model_to_use,
-                tokenizer_type="anthropic_api",
-                original_response=result,
-            )
+            if result is not None:
+                return TokenCountResponse(
+                    total_tokens=_COUNT_TOTAL.validate_python(result.get("input_tokens", 0), strict=True),
+                    request_model=request_model,
+                    model_used=model_to_use,
+                    tokenizer_type="anthropic_api",
+                    original_response=result,
+                )
         except (AnthropicError, AuthenticationError) as e:
             verbose_logger.warning("Anthropic CountTokens API error: status=%s, message=%s", e.status_code, e.message)
             return TokenCountResponse(
