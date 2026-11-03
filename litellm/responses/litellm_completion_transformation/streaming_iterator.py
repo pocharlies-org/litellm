@@ -30,11 +30,16 @@ from litellm.responses.litellm_completion_transformation.tool_search import (
 from litellm.responses.litellm_completion_transformation.transformation import (
     LiteLLMCompletionResponsesConfig,
 )
-from litellm.responses.streaming_iterator import ResponsesAPIStreamingIterator, stamp_responses_usage_cost
+from litellm.responses.streaming_iterator import (
+    SEQUENCE_NUMBER_STAMPED_ON_EMISSION,
+    ResponsesAPIStreamingIterator,
+    stamp_responses_usage_cost,
+)
 from litellm.responses.utils import ResponsesAPIRequestUtils
 from litellm.types.llms.openai import (
     PART_UNION_TYPES,
     BaseLiteLLMOpenAIResponseObject,
+    BaseResponsesStreamEvent,
     ChatCompletionAnnotation,
     ContentPartAddedEvent,
     ContentPartDoneEvent,
@@ -232,14 +237,11 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         return execution
 
     def _next_output_item_added(self, output_index: int, item: BaseLiteLLMOpenAIResponseObject) -> OutputItemAddedEvent:
-        self._sequence_number += 1
-        added: Final = OutputItemAddedEvent(
+        return OutputItemAddedEvent(
             type=ResponsesAPIStreamEvents.OUTPUT_ITEM_ADDED,
             output_index=output_index,
             item=item,
         )
-        added.__dict__["sequence_number"] = self._sequence_number
-        return added
 
     def _queue_output_item_added(self, output_index: int, item: BaseLiteLLMOpenAIResponseObject) -> None:
         self._pending_tool_events.append(self._next_output_item_added(output_index, item))
@@ -261,12 +263,10 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         item: Final = build_tool_search_call(
             call_id, final_args or self._tool_args_by_call_id.get(call_id, ""), "completed", execution
         )
-        self._sequence_number += 1
         self._pending_tool_events.append(
             OutputItemDoneEvent(
                 type=ResponsesAPIStreamEvents.OUTPUT_ITEM_DONE,
                 output_index=output_index,
-                sequence_number=self._sequence_number,
                 item=BaseLiteLLMOpenAIResponseObject(**item.model_dump()),
             )
         )
@@ -356,12 +356,10 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         if streamed_item is None:
             return
         self._sent_compaction_item_done = True
-        self._sequence_number += 1
         self._pending_response_events.append(
             OutputItemDoneEvent(
                 type=ResponsesAPIStreamEvents.OUTPUT_ITEM_DONE,
                 output_index=self._compaction_output_index,
-                sequence_number=self._sequence_number,
                 item=streamed_item,
             )
         )
@@ -519,15 +517,12 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
                 chunk_size = 10  # Match typical OpenAI delta size
                 for i in range(0, len(fn_args_delta), chunk_size):
                     delta_chunk = fn_args_delta[i : i + chunk_size]
-                    self._sequence_number += 1
                     delta_event: BaseLiteLLMOpenAIResponseObject = FunctionCallArgumentsDeltaEvent(
                         type=ResponsesAPIStreamEvents.FUNCTION_CALL_ARGUMENTS_DELTA,
                         item_id=self._tool_item_id_by_call_id.get(call_id, call_id),
                         output_index=output_index,
                         delta=delta_chunk,
                     )
-                    # Add sequence_number as extra field (BaseLiteLLMOpenAIResponseObject allows extra fields)
-                    delta_event.__dict__["sequence_number"] = self._sequence_number
                     self._pending_tool_events.append(delta_event)
 
     def _queue_final_tool_call_done_events(self, litellm_complete_object: ModelResponse) -> None:
@@ -582,12 +577,11 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
 
             final_args = fn_args or self._tool_args_by_call_id.get(call_id, "")
             if self._client_tool_search and fn_name == TOOL_SEARCH_NAME:
-                self._sequence_number += 1
                 self._pending_tool_events.append(
                     OutputItemDoneEvent(
                         type=ResponsesAPIStreamEvents.OUTPUT_ITEM_DONE,
                         output_index=output_index,
-                        sequence_number=self._sequence_number,
+                        sequence_number=SEQUENCE_NUMBER_STAMPED_ON_EMISSION,
                         item=BaseLiteLLMOpenAIResponseObject(
                             **build_tool_search_call(call_id, final_args, "completed").model_dump()
                         ),
@@ -609,34 +603,29 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
                 chunk_size = 10  # Match typical OpenAI delta size
                 for i in range(0, len(remaining_args), chunk_size):
                     delta_chunk = remaining_args[i : i + chunk_size]
-                    self._sequence_number += 1
                     delta_event = FunctionCallArgumentsDeltaEvent(
                         type=ResponsesAPIStreamEvents.FUNCTION_CALL_ARGUMENTS_DELTA,
                         item_id=self._tool_item_id_by_call_id.get(call_id, call_id),
                         output_index=output_index,
                         delta=delta_chunk,
                     )
-                    delta_event.__dict__["sequence_number"] = self._sequence_number
                     self._pending_tool_events.append(delta_event)
 
-            self._sequence_number += 1
             done_event = FunctionCallArgumentsDoneEvent(
                 type=ResponsesAPIStreamEvents.FUNCTION_CALL_ARGUMENTS_DONE,
                 item_id=self._tool_item_id_by_call_id.get(call_id, call_id),
                 output_index=output_index,
                 arguments=final_args,
             )
-            done_event.__dict__["sequence_number"] = self._sequence_number
+
             if fn_name not in self._custom_tool_names:
                 self._pending_tool_events.append(done_event)
 
-            self._sequence_number += 1
             item_kwargs = self._tool_call_item_kwargs(call_id, fn_name, final_args, "completed")
             item_kwargs["id"] = self._tool_item_id_by_call_id.setdefault(call_id, item_kwargs["id"])
             item_done_event = OutputItemDoneEvent(
                 type=ResponsesAPIStreamEvents.OUTPUT_ITEM_DONE,
                 output_index=output_index,
-                sequence_number=self._sequence_number,
                 item=BaseLiteLLMOpenAIResponseObject(
                     **item_kwargs,
                     **(_tool_call_provider_specific_fields(tc) if self.tool_call_provider_fields else {}),
@@ -647,21 +636,21 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
     def _queue_custom_tool_input_events(self, call_id: str, output_index: int, arguments: str) -> None:
         raw_input: Final = unwrap_custom_tool_arguments(arguments)
         item_id: Final = self._tool_item_id_by_call_id.get(call_id, call_id)
-        self._sequence_number += 1
+
         self._pending_tool_events.append(
             CustomToolCallInputDeltaEvent(
                 type=ResponsesAPIStreamEvents.CUSTOM_TOOL_CALL_INPUT_DELTA,
-                sequence_number=self._sequence_number,
+                sequence_number=SEQUENCE_NUMBER_STAMPED_ON_EMISSION,
                 item_id=item_id,
                 output_index=output_index,
                 delta=raw_input,
             )
         )
-        self._sequence_number += 1
+
         self._pending_tool_events.append(
             CustomToolCallInputDoneEvent(
                 type=ResponsesAPIStreamEvents.CUSTOM_TOOL_CALL_INPUT_DONE,
-                sequence_number=self._sequence_number,
+                sequence_number=SEQUENCE_NUMBER_STAMPED_ON_EMISSION,
                 item_id=item_id,
                 output_index=output_index,
                 input=raw_input,
@@ -692,16 +681,11 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
             _WEB_SEARCH_PROGRESS_EVENTS[:1] if item.status == "in_progress" else _WEB_SEARCH_PROGRESS_EVENTS
         )
         for event_type, event_class in progress_events:
-            self._sequence_number += 1
-            event = event_class(type=event_type, output_index=output_index, item_id=item.id)
-            event.__dict__["sequence_number"] = self._sequence_number
-            self._pending_tool_events.append(event)
-        self._sequence_number += 1
+            self._pending_tool_events.append(event_class(type=event_type, output_index=output_index, item_id=item.id))
         self._pending_tool_events.append(
             OutputItemDoneEvent(
                 type=ResponsesAPIStreamEvents.OUTPUT_ITEM_DONE,
                 output_index=output_index,
-                sequence_number=self._sequence_number,
                 item=BaseLiteLLMOpenAIResponseObject(**item.model_dump()),
             )
         )
@@ -837,31 +821,24 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
 
         """
         response_created_event_data: Final = self._default_response_created_event_data()
-        self._sequence_number += 1
-        event: Final = ResponseCreatedEvent(
+        return ResponseCreatedEvent(
             type=ResponsesAPIStreamEvents.RESPONSE_CREATED,
             response=self._with_encoded_response_id(ResponsesAPIResponse(**response_created_event_data)),
         )
-        event.__dict__["sequence_number"] = self._sequence_number
-        return event
 
     def create_response_in_progress_event(self) -> ResponseInProgressEvent:
         response_in_progress_event_data: Final = self._default_response_created_event_data()
         response_in_progress_event_data["status"] = "in_progress"
-        self._sequence_number += 1
-        event: Final = ResponseInProgressEvent(
+        return ResponseInProgressEvent(
             type=ResponsesAPIStreamEvents.RESPONSE_IN_PROGRESS,
             response=self._with_encoded_response_id(ResponsesAPIResponse(**response_in_progress_event_data)),
         )
-        event.__dict__["sequence_number"] = self._sequence_number
-        return event
 
     def create_output_item_added_event(self) -> OutputItemAddedEvent:
         if self._cached_item_id is None:
             self._cached_item_id = f"msg_{uuid.uuid4()}"
 
-        self._sequence_number += 1
-        event: Final = OutputItemAddedEvent(
+        return OutputItemAddedEvent(
             type=ResponsesAPIStreamEvents.OUTPUT_ITEM_ADDED,
             output_index=self._message_index(),
             item=BaseLiteLLMOpenAIResponseObject(
@@ -874,23 +851,18 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
                 }
             ),
         )
-        event.__dict__["sequence_number"] = self._sequence_number
-        return event
 
     def create_content_part_added_event(self) -> ContentPartAddedEvent:
         if self._cached_item_id is None:
             self._cached_item_id = f"msg_{uuid.uuid4()}"
 
-        self._sequence_number += 1
-        event: Final = ContentPartAddedEvent(
+        return ContentPartAddedEvent(
             type=ResponsesAPIStreamEvents.CONTENT_PART_ADDED,
             item_id=self._cached_item_id,
             output_index=self._message_index(),
             content_index=0,
             part=BaseLiteLLMOpenAIResponseObject(**{"type": "output_text", "text": "", "annotations": []}),
         )
-        event.__dict__["sequence_number"] = self._sequence_number
-        return event
 
     def _queue_message_item_added_events(self) -> None:
         if not self.sent_message_item_added_event:
@@ -901,7 +873,6 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
     def _queue_message_item_added_event(self) -> None:
         item_id: Final = self._message_item_id()
         self.sent_message_item_added_event = True
-        self._sequence_number += 1
         event: Final = OutputItemAddedEvent(
             type=ResponsesAPIStreamEvents.OUTPUT_ITEM_ADDED,
             output_index=self._message_index(),
@@ -915,7 +886,6 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
                 }
             ),
         )
-        event.__dict__["sequence_number"] = self._sequence_number
         self._pending_response_events.append(event)
 
     def _queue_refusal_events(self, refusal: str) -> None:
@@ -952,12 +922,7 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
                 part=ContentPartDonePartRefusal(type="refusal", refusal=refusal),
             ),
         )
-        first_sequence_number: Final = self._sequence_number + 1
-        self._sequence_number += len(events)
-        self._pending_response_events.extend(
-            event.model_copy(update={"sequence_number": sequence_number})
-            for sequence_number, event in enumerate(events, start=first_sequence_number)
-        )
+        self._pending_response_events.extend(events)
 
     def _merge_provider_specific_fields(self, src: dict) -> None:
         """Merge provider_specific_fields using last-value-wins for lists.
@@ -1011,14 +976,13 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         self,
         reasoning_item_id: str,
         reasoning_content: str,
-        sequence_number: int,
     ) -> BaseLiteLLMOpenAIResponseObject:
-        return BaseLiteLLMOpenAIResponseObject.model_validate(
+        return BaseResponsesStreamEvent.model_validate(
             {
                 "type": "response.reasoning_text.done",
                 "item_id": reasoning_item_id,
                 "output_index": self._reasoning_output_index,
-                "sequence_number": sequence_number,
+                "sequence_number": SEQUENCE_NUMBER_STAMPED_ON_EMISSION,
                 "content_index": 0,
                 "text": reasoning_content,
             }
@@ -1028,14 +992,13 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         self,
         reasoning_item_id: str,
         reasoning_content: str,
-        sequence_number: int,
     ) -> BaseLiteLLMOpenAIResponseObject:
-        return BaseLiteLLMOpenAIResponseObject.model_validate(
+        return BaseResponsesStreamEvent.model_validate(
             {
                 "type": "response.reasoning_part.done",
                 "item_id": reasoning_item_id,
                 "output_index": self._reasoning_output_index,
-                "sequence_number": sequence_number,
+                "sequence_number": SEQUENCE_NUMBER_STAMPED_ON_EMISSION,
                 "content_index": 0,
                 "part": {"type": "reasoning_text", "text": reasoning_content},
             }
@@ -1103,7 +1066,6 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         return OutputItemDoneEvent(
             type=ResponsesAPIStreamEvents.OUTPUT_ITEM_DONE,
             output_index=self._message_index(),
-            sequence_number=1,
             item=BaseLiteLLMOpenAIResponseObject(
                 **{
                     "id": self._cached_item_id,
@@ -1119,7 +1081,6 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         self,
         reasoning_item_id: str,
         reasoning_content: str,
-        sequence_number: int,
     ) -> OutputItemDoneEvent:
         assembled: Final = stream_chunk_builder(chunks=deepcopy(self.collected_chat_completion_chunks))
         choice: Final = assembled.choices[0] if isinstance(assembled, ModelResponse) and assembled.choices else None
@@ -1131,7 +1092,7 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         return OutputItemDoneEvent(
             type=ResponsesAPIStreamEvents.OUTPUT_ITEM_DONE,
             output_index=self._reasoning_index(),
-            sequence_number=sequence_number,
+            sequence_number=SEQUENCE_NUMBER_STAMPED_ON_EMISSION,
             item=BaseLiteLLMOpenAIResponseObject.model_validate(
                 {
                     "id": reasoning_item_id,
@@ -1248,14 +1209,12 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         self._queue_compaction_item_done()
         self._pending_response_events.extend(
             (
-                self.create_reasoning_text_done_event(reasoning_item_id, reasoning_content, self._sequence_number + 1),
-                self.create_reasoning_part_done_event(reasoning_item_id, reasoning_content, self._sequence_number + 2),
-                self.create_reasoning_output_item_done_event(
-                    reasoning_item_id, reasoning_content, self._sequence_number + 3
-                ),
+                self.create_reasoning_text_done_event(reasoning_item_id, reasoning_content),
+                self.create_reasoning_part_done_event(reasoning_item_id, reasoning_content),
+                self.create_reasoning_output_item_done_event(reasoning_item_id, reasoning_content),
             )
         )
-        self._sequence_number += 3
+
         self._reasoning_done_emitted = True
         self._reasoning_active = False
 
@@ -1269,10 +1228,10 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
             self._has_signed_thinking_blocks = True
         if reasoning_content or signed_thinking:
             if self._cached_reasoning_item_id is None:
-                self._cached_reasoning_item_id = f"rs_{uuid.uuid4()}"
+                self._cached_reasoning_item_id = mint_reasoning_item_id()
                 self._reasoning_active = True
                 self._reasoning_output_index = self._reasoning_index()
-                self._sequence_number += 1
+
                 reasoning_added: Final = OutputItemAddedEvent(
                     type=ResponsesAPIStreamEvents.OUTPUT_ITEM_ADDED,
                     output_index=self._reasoning_output_index,
@@ -1285,17 +1244,17 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
                         }
                     ),
                 )
-                reasoning_added.__dict__["sequence_number"] = self._sequence_number
+
                 self._pending_response_events.append(reasoning_added)
-                self._sequence_number += 1
+
                 self._pending_response_events.append(
-                    BaseLiteLLMOpenAIResponseObject.model_validate(
+                    BaseResponsesStreamEvent.model_validate(
                         {
                             "type": "response.reasoning_part.added",
                             "item_id": self._cached_reasoning_item_id,
                             "output_index": self._reasoning_output_index,
                             "content_index": 0,
-                            "sequence_number": self._sequence_number,
+                            "sequence_number": SEQUENCE_NUMBER_STAMPED_ON_EMISSION,
                             "part": {"type": "reasoning_text", "text": ""},
                         }
                     )
@@ -1306,6 +1265,8 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         carries_message: Final = bool(
             delta.content or getattr(delta, "annotations", None) or openai_chat_refusal_text(delta) is not None
         )
+        if self._reasoning_active and not self._is_reasoning_end(chunk):
+            return
         if self._is_reasoning_end(chunk) and (not self._has_signed_thinking_blocks or carries_message):
             self._finish_reasoning()
         terminal_empty_answer: Final = (
@@ -1321,7 +1282,17 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
             return
         self._queue_message_item_added_events()
 
+    def _stamp_sequence_number(self, event: BaseLiteLLMOpenAIResponseObject) -> BaseLiteLLMOpenAIResponseObject:
+        stamped: Final = event.model_copy(update={"sequence_number": self._sequence_number})
+        self._sequence_number += 1
+        return stamped
+
     async def __anext__(
+        self,
+    ) -> ResponsesAPIStreamingResponse | ResponseCompletedEvent | BaseLiteLLMOpenAIResponseObject:
+        return self._stamp_sequence_number(await self._anext_unstamped_event())
+
+    async def _anext_unstamped_event(
         self,
     ) -> ResponsesAPIStreamingResponse | ResponseCompletedEvent | BaseLiteLLMOpenAIResponseObject:
         try:
@@ -1381,6 +1352,11 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         return self
 
     def __next__(
+        self,
+    ) -> ResponsesAPIStreamingResponse | ResponseCompletedEvent | BaseLiteLLMOpenAIResponseObject:
+        return self._stamp_sequence_number(self._next_unstamped_event())
+
+    def _next_unstamped_event(
         self,
     ) -> ResponsesAPIStreamingResponse | ResponseCompletedEvent | BaseLiteLLMOpenAIResponseObject:
         try:
@@ -1510,14 +1486,13 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
             if self._cached_reasoning_item_id is None:
                 self._cached_reasoning_item_id = mint_reasoning_item_id()
 
-            self._sequence_number += 1
-            return BaseLiteLLMOpenAIResponseObject.model_validate(
+            return BaseResponsesStreamEvent.model_validate(
                 {
                     "type": "response.reasoning_text.delta",
                     "item_id": self._cached_reasoning_item_id,
                     "output_index": self._reasoning_output_index,
                     "content_index": 0,
-                    "sequence_number": self._sequence_number,
+                    "sequence_number": SEQUENCE_NUMBER_STAMPED_ON_EMISSION,
                     "delta": reasoning_content,
                 }
             )
@@ -1528,16 +1503,13 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
             if not self.sent_content_part_added_event:
                 self._queue_message_item_added_events()
             self._hold_tool_calls_behind_text(getattr(chunk.choices[0].delta, "tool_calls", None))
-            self._sequence_number += 1
-            text_delta_event: Final = OutputTextDeltaEvent(
+            return OutputTextDeltaEvent(
                 type=ResponsesAPIStreamEvents.OUTPUT_TEXT_DELTA,
                 item_id=item_id,
                 output_index=self._message_index(),
                 content_index=0,
                 delta=delta_content,
             )
-            text_delta_event.__dict__["sequence_number"] = self._sequence_number
-            return text_delta_event
 
         # Priority 3: Handle tool call deltas (if any) -> queue events and emit them
         # For each tool call delta, we emit events one at a time to match OpenAI's streaming behavior

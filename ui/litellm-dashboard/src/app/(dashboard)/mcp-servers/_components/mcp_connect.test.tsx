@@ -12,6 +12,22 @@ vi.mock("@/components/networking", () => ({
 const activePanel = () => screen.getByRole("tabpanel");
 
 describe("MCPConnect routing", () => {
+  it("keeps LazyMCP paths and labels when translations are enabled", async () => {
+    const user = userEvent.setup();
+    render(<MCPConnect mode="lazymcp" />);
+
+    expect(screen.getByRole("heading", { name: "Connect to your MCP client with LazyMCP" })).toBeInTheDocument();
+    expect(
+      within(activePanel()).getByText(/"server_url": "https:\/\/backend\.example\.com\/lazymcp"/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "LiteLLM Proxy" }));
+    expect(within(activePanel()).getByText("https://backend.example.com/lazymcp")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Streamable HTTP" }));
+    expect(within(activePanel()).getByText("https://backend.example.com/lazymcp")).toBeInTheDocument();
+  });
+
   it("uses the gateway for Responses and the backend for MCP server URLs", async () => {
     const user = userEvent.setup();
     render(<MCPConnect />);
