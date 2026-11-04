@@ -1,8 +1,13 @@
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Final
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from litellm.llms.custom_httpx.http_handler import get_shared_realtime_ssl_context
+
 
 
 @pytest.mark.asyncio
@@ -13,6 +18,7 @@ async def test_async_realtime_uses_max_size_parameter():
 
     This verifies the fix for: https://github.com/BerriAI/litellm/issues/15747
     """
+    from litellm.constants import REALTIME_WEBSOCKET_MAX_MESSAGE_SIZE_BYTES
     from litellm.llms.azure.realtime.handler import AzureOpenAIRealtime
 
     handler = AzureOpenAIRealtime()
@@ -37,9 +43,14 @@ async def test_async_realtime_uses_max_size_parameter():
 
     shared_context = get_shared_realtime_ssl_context()
     with (
-        patch("websockets.connect", return_value=DummyAsyncContextManager(mock_backend_ws)) as mock_ws_connect,
-        patch("litellm.llms.azure.realtime.handler.RealTimeStreaming") as mock_realtime_streaming,
+        patch(
+            "websockets.connect", return_value=DummyAsyncContextManager(mock_backend_ws)
+        ) as mock_ws_connect,
+        patch(
+            "litellm.llms.azure.realtime.handler.RealTimeStreaming"
+        ) as mock_realtime_streaming,
     ):
+
         mock_streaming_instance = MagicMock()
         mock_realtime_streaming.return_value = mock_streaming_instance
         mock_streaming_instance.bidirectional_forward = AsyncMock()
@@ -176,7 +187,10 @@ async def test_construct_url_forwards_transcription_intent_ga_without_model_quer
         query_params={"intent": "transcription"},
     )
 
-    assert url == ("wss://my-endpoint.openai.azure.com/openai/v1/realtime?intent=transcription")
+    assert url == (
+        "wss://my-endpoint.openai.azure.com/openai/v1/realtime"
+        "?intent=transcription"
+    )
 
 
 @pytest.mark.asyncio
@@ -248,6 +262,21 @@ async def test_construct_url_v1_protocol():
     assert url.count("/realtime") == 1
 
 
+def test_construct_url_translation_protocol():
+    from litellm.llms.azure.realtime.handler import AzureOpenAIRealtime
+
+    url = AzureOpenAIRealtime()._construct_url(
+        api_base="https://my-endpoint.openai.azure.com",
+        model="translate-deployment",
+        api_version=None,
+        realtime_protocol="GA",
+        query_params={"model": "translate-deployment"},
+        realtime_mode="translation",
+    )
+
+    assert url == "wss://my-endpoint.openai.azure.com/openai/v1/realtime/translations?model=translate-deployment"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["ga", "Ga", "gA", "V1", "v1", "GA"])
 async def test_construct_url_case_insensitive_protocol(protocol):
@@ -298,9 +327,14 @@ async def test_async_realtime_uses_ga_protocol_end_to_end():
             return None
 
     with (
-        patch("websockets.connect", return_value=DummyAsyncContextManager(mock_backend_ws)) as mock_ws_connect,
-        patch("litellm.llms.azure.realtime.handler.RealTimeStreaming") as mock_realtime_streaming,
+        patch(
+            "websockets.connect", return_value=DummyAsyncContextManager(mock_backend_ws)
+        ) as mock_ws_connect,
+        patch(
+            "litellm.llms.azure.realtime.handler.RealTimeStreaming"
+        ) as mock_realtime_streaming,
     ):
+
         mock_streaming_instance = MagicMock()
         mock_realtime_streaming.return_value = mock_streaming_instance
         mock_streaming_instance.bidirectional_forward = AsyncMock()
@@ -324,7 +358,10 @@ async def test_async_realtime_uses_ga_protocol_end_to_end():
         assert "model=gpt-4o-realtime-preview" in called_url
         assert "api-version" not in called_url
         assert "deployment" not in called_url
-        assert mock_realtime_streaming.call_args.kwargs["backend_uses_beta_protocol"] is False
+        assert (
+            mock_realtime_streaming.call_args.kwargs["backend_uses_beta_protocol"]
+            is False
+        )
 
 
 @pytest.mark.asyncio
@@ -355,9 +392,14 @@ async def test_async_realtime_ga_without_api_version():
             return None
 
     with (
-        patch("websockets.connect", return_value=DummyAsyncContextManager(mock_backend_ws)) as mock_ws_connect,
-        patch("litellm.llms.azure.realtime.handler.RealTimeStreaming") as mock_realtime_streaming,
+        patch(
+            "websockets.connect", return_value=DummyAsyncContextManager(mock_backend_ws)
+        ) as mock_ws_connect,
+        patch(
+            "litellm.llms.azure.realtime.handler.RealTimeStreaming"
+        ) as mock_realtime_streaming,
     ):
+
         mock_streaming_instance = MagicMock()
         mock_realtime_streaming.return_value = mock_streaming_instance
         mock_streaming_instance.bidirectional_forward = AsyncMock()
@@ -417,7 +459,7 @@ async def test_arealtime_transcription_intent_defaults_to_ga(monkeypatch):
         MagicMock(async_realtime=mock_async_realtime),
     )
 
-    def fake_get_llm_provider(model, api_base=None, api_key=None, custom_llm_provider=None, litellm_params=None):
+    def fake_get_llm_provider(model, api_base=None, api_key=None, custom_llm_provider=None):
         return (
             "gpt-realtime-whisper",
             "azure",
@@ -470,9 +512,14 @@ async def test_async_realtime_default_maintains_backwards_compatibility():
             return None
 
     with (
-        patch("websockets.connect", return_value=DummyAsyncContextManager(mock_backend_ws)) as mock_ws_connect,
-        patch("litellm.llms.azure.realtime.handler.RealTimeStreaming") as mock_realtime_streaming,
+        patch(
+            "websockets.connect", return_value=DummyAsyncContextManager(mock_backend_ws)
+        ) as mock_ws_connect,
+        patch(
+            "litellm.llms.azure.realtime.handler.RealTimeStreaming"
+        ) as mock_realtime_streaming,
     ):
+
         mock_streaming_instance = MagicMock()
         mock_realtime_streaming.return_value = mock_streaming_instance
         mock_streaming_instance.bidirectional_forward = AsyncMock()
@@ -491,7 +538,10 @@ async def test_async_realtime_default_maintains_backwards_compatibility():
         called_url = mock_ws_connect.call_args[0][0]
         assert "/openai/realtime?" in called_url
         assert "/openai/v1/realtime" not in called_url
-        assert mock_realtime_streaming.call_args.kwargs["backend_uses_beta_protocol"] is True
+        assert (
+            mock_realtime_streaming.call_args.kwargs["backend_uses_beta_protocol"]
+            is True
+        )
 
 
 class _DummyAsyncContextManager:
@@ -573,7 +623,7 @@ async def test_arealtime_resolves_azure_ad_token_when_no_api_key(monkeypatch):
     monkeypatch.setattr(
         realtime_main,
         "get_llm_provider",
-        lambda model, api_base=None, api_key=None, custom_llm_provider=None, litellm_params=None: (
+        lambda model, api_base=None, api_key=None, custom_llm_provider=None: (
             "gpt-realtime-whisper",
             "azure",
             None,
@@ -613,7 +663,7 @@ async def test_arealtime_does_not_resolve_azure_ad_token_when_api_key_present(mo
     monkeypatch.setattr(
         realtime_main,
         "get_llm_provider",
-        lambda model, api_base=None, api_key=None, custom_llm_provider=None, litellm_params=None: (
+        lambda model, api_base=None, api_key=None, custom_llm_provider=None: (
             "gpt-realtime-whisper",
             "azure",
             "test-key",
@@ -689,7 +739,7 @@ async def test_arealtime_forwards_deployment_azure_ad_token(monkeypatch, no_ambi
     monkeypatch.setattr(
         realtime_main,
         "get_llm_provider",
-        lambda model, api_base=None, api_key=None, custom_llm_provider=None, litellm_params=None: (
+        lambda model, api_base=None, api_key=None, custom_llm_provider=None: (
             "gpt-realtime-whisper",
             "azure",
             None,
@@ -720,3 +770,32 @@ def test_construct_url_with_a_trailing_slash_api_base_matches_the_url_without_it
         )
 
     assert url_for("https://gw.example.com/azure/") == url_for("https://gw.example.com/azure")
+
+
+@dataclass(frozen=True, slots=True)
+class _ClientWebSocketWithHeaders:
+    scope: Mapping[str, object]
+
+
+@pytest.mark.parametrize("pinned_protocol", ("GA", "ga", "v1"))
+@pytest.mark.parametrize(
+    ("client_headers", "bridges_beta_client_to_ga"),
+    (
+        pytest.param(((b"openai-beta", b"realtime=v1"),), True, id="beta-client"),
+        pytest.param((), False, id="ga-client"),
+    ),
+)
+def test_a_deployment_pinned_to_ga_bridges_only_a_beta_client(
+    pinned_protocol: str, client_headers: tuple[tuple[bytes, bytes], ...], bridges_beta_client_to_ga: bool
+) -> None:
+    from litellm.llms.azure.realtime.handler import AzureRealtimeProtocol, azure_realtime_protocol_for_client
+
+    protocol: Final = azure_realtime_protocol_for_client(
+        pinned_protocol,
+        model="my-realtime-deployment",
+        realtime_mode="realtime",
+        query_params=None,
+        websocket=_ClientWebSocketWithHeaders(scope={"headers": client_headers}),
+    )
+
+    assert protocol == AzureRealtimeProtocol(name=pinned_protocol, bridges_beta_client_to_ga=bridges_beta_client_to_ga)

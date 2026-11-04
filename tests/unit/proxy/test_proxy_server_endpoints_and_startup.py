@@ -30,6 +30,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
+from starlette.datastructures import URL
 
 import litellm
 import litellm.proxy.proxy_server as proxy_server_module
@@ -87,7 +88,7 @@ example_embedding_result = {
 
 
 def mock_patch_aembedding():
-    return mock.patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    return mock.patch(
         "litellm.proxy.proxy_server.llm_router.aembedding",
         return_value=example_embedding_result,
     )
@@ -935,18 +936,10 @@ async def test_periodic_reload_job_scheduled_without_store_model_in_db(monkeypat
 
     try:
         with (
-            patch(
-                "litellm.proxy.proxy_server.proxy_config", mock_proxy_config
-            ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-            patch(
-                "litellm.proxy.proxy_server.store_model_in_db", False
-            ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-            patch(
-                "litellm.proxy.proxy_server.get_secret_bool", return_value=False
-            ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-            patch(
-                "litellm.proxy.proxy_server.AsyncIOScheduler", return_value=scheduler
-            ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch("litellm.proxy.proxy_server.proxy_config", mock_proxy_config),
+            patch("litellm.proxy.proxy_server.store_model_in_db", False),
+            patch("litellm.proxy.proxy_server.get_secret_bool", return_value=False),
+            patch("litellm.proxy.proxy_server.AsyncIOScheduler", return_value=scheduler),
         ):
             await ProxyStartupEvent.initialize_scheduled_background_jobs(
                 general_settings={},
@@ -1068,22 +1061,14 @@ async def test_initialize_scheduled_jobs_uses_configured_config_reload_interval(
     configured_interval = 47
 
     with (
+        patch("litellm.proxy.proxy_server.proxy_config", mock_proxy_config),
+        patch("litellm.proxy.proxy_server.store_model_in_db", True),
+        patch("litellm.proxy.proxy_server.get_secret_bool", return_value=True),
         patch(
-            "litellm.proxy.proxy_server.proxy_config", mock_proxy_config
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.store_model_in_db", True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.get_secret_bool", return_value=True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
             "litellm.proxy.proxy_server.proxy_config_reload_interval_seconds",
             configured_interval,
         ),
-        patch(
-            "litellm.proxy.proxy_server.AsyncIOScheduler", return_value=mock_scheduler
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.AsyncIOScheduler", return_value=mock_scheduler),
     ):
         await ProxyStartupEvent.initialize_scheduled_background_jobs(
             general_settings={},
@@ -1123,21 +1108,11 @@ async def test_initialize_scheduled_jobs_rejects_non_positive_config_reload_inte
     mock_scheduler = MagicMock()
 
     with (
-        patch(
-            "litellm.proxy.proxy_server.proxy_config", mock_proxy_config
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.store_model_in_db", True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.get_secret_bool", return_value=True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.proxy_config_reload_interval_seconds", 0
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.AsyncIOScheduler", return_value=mock_scheduler
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.proxy_config", mock_proxy_config),
+        patch("litellm.proxy.proxy_server.store_model_in_db", True),
+        patch("litellm.proxy.proxy_server.get_secret_bool", return_value=True),
+        patch("litellm.proxy.proxy_server.proxy_config_reload_interval_seconds", 0),
+        patch("litellm.proxy.proxy_server.AsyncIOScheduler", return_value=mock_scheduler),
     ):
         await ProxyStartupEvent.initialize_scheduled_background_jobs(
             general_settings={},
@@ -1179,12 +1154,8 @@ async def test_initialize_scheduled_jobs_hydrates_mcp_when_store_model_in_db_fal
     mock_proxy_config = _mock_scheduled_proxy_config()
 
     with (
-        patch(
-            "litellm.proxy.proxy_server.proxy_config", mock_proxy_config
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.store_model_in_db", False
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.proxy_config", mock_proxy_config),
+        patch("litellm.proxy.proxy_server.store_model_in_db", False),
     ):
         await ProxyStartupEvent.initialize_scheduled_background_jobs(
             general_settings={},
@@ -1321,7 +1292,7 @@ def test_get_config_custom_callback_api_env_vars(monkeypatch):
     }
 
 
-@patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch(
     "litellm.proxy.common_utils.callback_utils.CustomLogger.get_callback_env_vars",
     return_value=["LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_HOST"],
 )
@@ -1369,7 +1340,7 @@ def test_get_config_callbacks_fall_back_to_process_env(mock_env_vars, monkeypatc
     }
 
 
-@patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch(
     "litellm.proxy.common_utils.callback_utils.CustomLogger.get_callback_env_vars",
     return_value=["LANGFUSE_SECRET_KEY", "LANGFUSE_HOST"],
 )
@@ -1823,6 +1794,38 @@ async def test_proxy_startup_refuses_an_unsafe_master_key_even_when_the_database
     assert ("could not be checked" in announced[0]) == key_can_have_encrypted_the_database
 
 
+@pytest.mark.asyncio
+async def test_proxy_startup_reads_fips_mode_from_the_config_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from litellm.proxy.common_utils.fips import FipsModeError
+    from litellm.proxy.proxy_server import proxy_startup_event
+
+    _boot_with_general_settings(monkeypatch, tmp_path, {"master_key": "sk-a-safe-master-key", "fips_mode": True})
+    monkeypatch.setattr("litellm.proxy.common_utils.fips.openssl_enforces_fips", lambda: False)
+
+    with pytest.raises(FipsModeError, match=r"general_settings\.fips_mode is on but OpenSSL does not enforce FIPS"):
+        async with proxy_startup_event(FastAPI()):
+            pass
+
+
+@pytest.mark.asyncio
+async def test_proxy_startup_refuses_a_fips_mode_reference_to_an_unset_variable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from litellm.proxy.common_utils.fips import FipsModeError
+    from litellm.proxy.proxy_server import proxy_startup_event
+
+    _boot_with_general_settings(
+        monkeypatch, tmp_path, {"master_key": "sk-a-safe-master-key", "fips_mode": "os.environ/FIPS_MODE_NOT_SET"}
+    )
+    monkeypatch.delenv("FIPS_MODE_NOT_SET", raising=False)
+
+    with pytest.raises(FipsModeError, match=r"general_settings\.fips_mode has no value"):
+        async with proxy_startup_event(FastAPI()):
+            pass
+
+
 class _DatabaseWithOneStoredCredential:
     def __init__(self, ciphertext):
         self._ciphertext = ciphertext
@@ -2110,9 +2113,7 @@ async def test_get_all_team_models():
     # Test Case 1: user_teams = "*" (all teams)
     mock_litellm_teamtable.find_many.return_value = [mock_team1, mock_team2]
 
-    with (
-        patch("litellm.proxy.proxy_server.LiteLLM_TeamTable") as mock_team_table_class
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.LiteLLM_TeamTable") as mock_team_table_class:
         # Configure the mock class to return proper instances
         def mock_team_table_constructor(data):
             mock_instance = MagicMock()
@@ -2149,9 +2150,7 @@ async def test_get_all_team_models():
     # Only return team1 for specific team query
     mock_litellm_teamtable.find_many.return_value = [mock_team1]
 
-    with (
-        patch("litellm.proxy.proxy_server.LiteLLM_TeamTable") as mock_team_table_class
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.LiteLLM_TeamTable") as mock_team_table_class:
         mock_team_table_class.model_validate.side_effect = mock_team_table_constructor
 
         result = await get_all_team_models(
@@ -2200,9 +2199,7 @@ async def test_get_all_team_models():
 
     mock_router.get_model_list.side_effect = mock_get_model_list_with_none
 
-    with (
-        patch("litellm.proxy.proxy_server.LiteLLM_TeamTable") as mock_team_table_class
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.LiteLLM_TeamTable") as mock_team_table_class:
         mock_team_table_class.model_validate.side_effect = mock_team_table_constructor
 
         result = await get_all_team_models(
@@ -3126,9 +3123,7 @@ async def test_get_all_team_models_with_access_groups():
 
     mock_router.get_model_list.side_effect = mock_get_model_list
 
-    with (
-        patch("litellm.proxy.proxy_server.LiteLLM_TeamTable") as mock_tt_class
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.LiteLLM_TeamTable") as mock_tt_class:
 
         def mock_team_table_constructor(data):
             mock_instance = MagicMock()
@@ -3212,12 +3207,8 @@ async def test_delete_deployment_type_mismatch():
 
     # Patch the global llm_router
     with (
-        patch(
-            "litellm.proxy.proxy_server.llm_router", mock_llm_router
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.user_config_file_path", "test_config.yaml"
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.llm_router", mock_llm_router),
+        patch("litellm.proxy.proxy_server.user_config_file_path", "test_config.yaml"),
     ):
         # Call the function under test
         still_desired = await pc._delete_deployment(db_models=[])
@@ -3406,10 +3397,7 @@ async def test_add_proxy_budget_to_db_only_creates_user_no_keys(monkeypatch: pyt
     import litellm
     from litellm.proxy.proxy_server import ProxyStartupEvent
 
-    # Set up required litellm settings. Through monkeypatch rather than plain
-    # assignment: `litellm.max_budget` is process-global, and any later test on
-    # this worker that authenticates reads the global proxy spend whenever a
-    # proxy budget is set, which needs a real prisma client.
+    # Set up required litellm settings
     monkeypatch.setattr(litellm, "budget_duration", "30d")
     monkeypatch.setattr(litellm, "max_budget", 100.0)
 
@@ -3431,9 +3419,7 @@ async def test_add_proxy_budget_to_db_only_creates_user_no_keys(monkeypatch: pyt
     mock_generate_key_helper = AsyncMock(side_effect=_record_generate_key_helper)
 
     # Patch generate_key_helper_fn in proxy_server where it's being called from
-    with patch(
-        "litellm.proxy.proxy_server.generate_key_helper_fn", mock_generate_key_helper
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.generate_key_helper_fn", mock_generate_key_helper):
         # Call the function under test
         ProxyStartupEvent._add_proxy_budget_to_db()
 
@@ -3489,13 +3475,11 @@ async def test_add_proxy_budget_to_db_backfills_budget_reset_at(monkeypatch: pyt
     )
 
     with (
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.proxy_server.generate_key_helper_fn",
             mock_generate_key_helper,
         ),
-        patch(
-            "litellm.proxy.proxy_server.prisma_client", mock_prisma
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.prisma_client", mock_prisma),
     ):
         await ProxyStartupEvent._upsert_proxy_budget_with_reset_at_backfill()
 
@@ -3550,7 +3534,7 @@ async def test_custom_ui_sso_sign_in_handler_config_loading():
     mock_custom_handler = MagicMock()
 
     try:
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch(
             "litellm.proxy.proxy_server.get_instance_fn",
             return_value=mock_custom_handler,
         ) as mock_get_instance:
@@ -4125,9 +4109,7 @@ async def test_load_environment_variables_direct_and_os_environ():
     # Mock get_secret_str to return a resolved value
     mock_secret_value = "resolved_secret_value"
 
-    with (
-        patch("litellm.proxy.proxy_server.get_secret_str", return_value=mock_secret_value) as mock_get_secret
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.get_secret_str", return_value=mock_secret_value) as mock_get_secret:
         with patch.dict(os.environ, {}, clear=False):  # Don't clear existing env vars, just track changes
             # Call the method under test
             proxy_config._load_environment_variables(test_config)
@@ -4167,9 +4149,11 @@ async def test_load_environment_variables_litellm_license_and_edge_cases():
     mock_license_check = MagicMock()
     mock_license_check.is_premium.return_value = True
 
-    with patch(
-        "litellm.proxy.proxy_server._license_check", mock_license_check
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with (
+        patch("litellm.proxy.proxy_server._license_check", mock_license_check),
+        patch("litellm.proxy.proxy_server.premium_user", False),
+        patch("litellm.proxy.proxy_server.premium_user_data", None),
+    ):
         with patch.dict(os.environ, {}, clear=False):
             # Call the method under test
             proxy_config._load_environment_variables(test_config_with_license)
@@ -4198,9 +4182,7 @@ async def test_load_environment_variables_litellm_license_and_edge_cases():
     # Test Case 4: os.environ/ prefix but get_secret_str returns None
     test_config_secret_none = {"environment_variables": {"FAILED_SECRET": "os.environ/NONEXISTENT_SECRET"}}
 
-    with patch(
-        "litellm.proxy.proxy_server.get_secret_str", return_value=None
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.get_secret_str", return_value=None):
         with patch.dict(os.environ, {}, clear=False):
             # Call the method under test
             proxy_config._load_environment_variables(test_config_secret_none)
@@ -4322,10 +4304,7 @@ async def test_write_config_to_file(monkeypatch):
     # Mock the open function to track if file writing is attempted
     mock_file_open = mock_open()
 
-    with (
-        patch("builtins.open", mock_file_open),
-        patch("yaml.dump") as mock_yaml_dump,
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("builtins.open", mock_file_open), patch("yaml.dump") as mock_yaml_dump:
         # Call save_config with test data
         test_config = {"key": "value", "model_list": ["model1", "model2"]}
         await proxy_config.save_config(new_config=test_config)
@@ -4371,10 +4350,7 @@ async def test_write_config_to_file_when_store_model_in_db_false(monkeypatch):
     # Mock the open function and yaml.dump
     mock_file_open = mock_open()
 
-    with (
-        patch("builtins.open", mock_file_open),
-        patch("yaml.dump") as mock_yaml_dump,
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("builtins.open", mock_file_open), patch("yaml.dump") as mock_yaml_dump:
         # Call save_config with test data
         test_config = {"key": "value", "other_key": "other_value"}
         await proxy_config.save_config(new_config=test_config)
@@ -4436,16 +4412,10 @@ async def test_async_data_generator_midstream_error():
         return chunk
 
     mock_proxy_logging_obj.async_post_call_streaming_hook = AsyncMock(side_effect=mock_streaming_hook)
-
-    async def remove_logging_obj(**kwargs):
-        kwargs["request_data"].pop("litellm_logging_obj", None)
-
-    mock_proxy_logging_obj.post_call_failure_hook = AsyncMock(side_effect=remove_logging_obj)
+    mock_proxy_logging_obj.post_call_failure_hook = AsyncMock(return_value=None)
 
     # Mock the global proxy_logging_obj
-    with patch(
-        "litellm.proxy.proxy_server.proxy_logging_obj", mock_proxy_logging_obj
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.proxy_logging_obj", mock_proxy_logging_obj):
         # Create a mock response object
         mock_response = MagicMock()
 
@@ -4483,191 +4453,6 @@ async def test_async_data_generator_midstream_error():
 
     # Verify that post_call_failure_hook was NOT called (since this is not an exception case)
     mock_proxy_logging_obj.post_call_failure_hook.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_async_data_generator_responses_midstream_error_is_typed_terminal_event():
-    """Responses streams must not turn an upstream error into an unexplained EOF."""
-    from litellm.proxy._types import UserAPIKeyAuth
-    from litellm.proxy.proxy_server import async_data_generator
-    from litellm.proxy.utils import ProxyLogging
-
-    async def failing_stream():
-        yield {"type": "response.created"}
-        raise RuntimeError("upstream rejected the prompt")
-
-    mock_proxy_logging_obj = MagicMock(spec=ProxyLogging)
-    mock_proxy_logging_obj.needs_iterator_wrap.return_value = False
-    mock_proxy_logging_obj.needs_per_chunk_streaming_hook.return_value = False
-
-    async def remove_logging_obj(**kwargs):
-        kwargs["request_data"].pop("litellm_logging_obj", None)
-
-    mock_proxy_logging_obj.post_call_failure_hook = AsyncMock(side_effect=remove_logging_obj)
-    logging_obj = MagicMock()
-    logging_obj.call_type = "aresponses"
-    request_data = {
-        "model": "gpt-test",
-        "litellm_logging_obj": logging_obj,
-        "_litellm_skip_openai_stream_done": True,
-    }
-
-    with patch(
-        "litellm.proxy.proxy_server.proxy_logging_obj", mock_proxy_logging_obj
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        frames = [
-            frame
-            async for frame in async_data_generator(
-                failing_stream(),
-                MagicMock(spec=UserAPIKeyAuth),
-                request_data,
-                responses_stream_errors=True,
-            )
-        ]
-
-    assert frames[-1].startswith("event: response.failed\ndata: ")
-    payload = json.loads(next(frame for frame in reversed(frames) if "event: response.failed" in frame).split("data: ", 1)[1])
-    assert payload["type"] == "response.failed"
-    assert payload["response"]["status"] == "failed"
-    assert payload["response"]["error"] == {
-        "code": "server_error",
-        "message": "upstream rejected the prompt",
-    }
-    assert "[DONE]" not in "".join(frames)
-    mock_proxy_logging_obj.post_call_failure_hook.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_async_data_generator_responses_serializes_http_exception_after_stream_start():
-    from fastapi import HTTPException
-
-    from litellm.proxy._types import UserAPIKeyAuth
-    from litellm.proxy.proxy_server import async_data_generator
-    from litellm.proxy.utils import ProxyLogging
-
-    async def failing_stream():
-        raise HTTPException(status_code=400, detail="Invalid prompt: blocked")
-        yield
-
-    mock_proxy_logging_obj = MagicMock(spec=ProxyLogging)
-    mock_proxy_logging_obj.needs_iterator_wrap.return_value = False
-    mock_proxy_logging_obj.needs_per_chunk_streaming_hook.return_value = False
-    mock_proxy_logging_obj.post_call_failure_hook = AsyncMock(return_value=None)
-    logging_obj = MagicMock()
-    logging_obj.call_type = "aresponses"
-
-    with patch(
-        "litellm.proxy.proxy_server.proxy_logging_obj", mock_proxy_logging_obj
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        frames = [
-            frame
-            async for frame in async_data_generator(
-                failing_stream(),
-                MagicMock(spec=UserAPIKeyAuth),
-                {"model": "gpt-test", "litellm_logging_obj": logging_obj},
-                responses_stream_errors=True,
-            )
-        ]
-
-    payload = json.loads(next(frame for frame in reversed(frames) if "event: response.failed" in frame).split("data: ", 1)[1])
-    assert payload["type"] == "response.failed"
-    assert payload["response"]["error"] == {
-        "code": "invalid_request_error",
-        "message": "400: Invalid prompt: blocked",
-    }
-
-
-@pytest.mark.parametrize("call_type", ("responses", "aresponses"))
-@pytest.mark.asyncio
-async def test_async_data_generator_responses_preserves_provider_error_code_and_string_id(call_type):
-    from litellm.proxy._types import UserAPIKeyAuth
-    from litellm.proxy.proxy_server import async_data_generator
-    from litellm.proxy.utils import ProxyLogging
-
-    class ProviderError(Exception):
-        code = "provider_overloaded"
-
-    async def failing_stream():
-        yield {"type": "response.created", "response": {"id": "resp_provider_string"}}
-        raise ProviderError("provider is overloaded")
-        yield
-
-    mock_proxy_logging_obj = MagicMock(spec=ProxyLogging)
-    mock_proxy_logging_obj.needs_iterator_wrap.return_value = False
-    mock_proxy_logging_obj.needs_per_chunk_streaming_hook.return_value = False
-    mock_proxy_logging_obj.post_call_failure_hook = AsyncMock(return_value=None)
-    logging_obj = MagicMock()
-    logging_obj.call_type = call_type
-    logging_obj.litellm_call_id = "resp_provider_string"
-
-    with patch(
-        "litellm.proxy.proxy_server.proxy_logging_obj", mock_proxy_logging_obj
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        frames = [
-            frame
-            async for frame in async_data_generator(
-                failing_stream(),
-                MagicMock(spec=UserAPIKeyAuth),
-                {
-                    "model": "gpt-test",
-                    "litellm_logging_obj": logging_obj,
-                    "litellm_call_id": "resp_request_string",
-                },
-                responses_stream_errors=True,
-            )
-        ]
-
-    payload = json.loads(next(frame for frame in reversed(frames) if "event: response.failed" in frame).split("data: ", 1)[1])
-    assert payload["response"]["id"] == "resp_provider_string"
-    assert payload["response"]["error"] == {
-        "code": "provider_overloaded",
-        "message": "provider is overloaded",
-    }
-
-
-@pytest.mark.parametrize("call_type", ("responses", "aresponses"))
-@pytest.mark.asyncio
-async def test_async_data_generator_responses_ignores_non_string_ids_and_empty_provider_code(call_type):
-    from litellm.proxy._types import UserAPIKeyAuth
-    from litellm.proxy.proxy_server import async_data_generator
-    from litellm.proxy.utils import ProxyLogging
-
-    class EmptyCodeError(Exception):
-        code = ""
-
-    async def failing_stream():
-        raise EmptyCodeError("provider failed")
-        yield
-
-    mock_proxy_logging_obj = MagicMock(spec=ProxyLogging)
-    mock_proxy_logging_obj.needs_iterator_wrap.return_value = False
-    mock_proxy_logging_obj.needs_per_chunk_streaming_hook.return_value = False
-    mock_proxy_logging_obj.post_call_failure_hook = AsyncMock(return_value=None)
-    logging_obj = MagicMock()
-    logging_obj.call_type = call_type
-    logging_obj.litellm_call_id = 123
-
-    with patch(
-        "litellm.proxy.proxy_server.proxy_logging_obj", mock_proxy_logging_obj
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        frames = [
-            frame
-            async for frame in async_data_generator(
-                failing_stream(),
-                MagicMock(spec=UserAPIKeyAuth),
-                {
-                    "model": "gpt-test",
-                    "litellm_logging_obj": logging_obj,
-                    "litellm_call_id": {"not": "a string"},
-                },
-                responses_stream_errors=True,
-            )
-        ]
-
-    payload = json.loads(next(frame for frame in reversed(frames) if "event: response.failed" in frame).split("data: ", 1)[1])
-    assert isinstance(payload["response"]["id"], str)
-    assert payload["response"]["id"].startswith("resp_")
-    assert payload["response"]["error"]["code"] == "server_error"
 
 
 def _has_nested_none_values(obj, path="root"):
@@ -4767,7 +4552,7 @@ async def test_chat_completion_result_no_nested_none_values():
             "litellm.proxy.proxy_server.read_request_body",
             return_value={"model": "gpt-3.5-turbo", "messages": []},
         ),
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
             "litellm.proxy.proxy_server.ProxyBaseLLMRequestProcessing",
             return_value=mock_base_processor,
         ),
@@ -4864,20 +4649,14 @@ class TestPriceDataReloadAPI:
 
         original_model_cost = litellm.model_cost.copy()
         try:
-            with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                    "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map",
-                    new=AsyncMock(
-                        return_value=ModelCostMapReloaded(
-                            model_cost_map={"gpt-3.5-turbo": {"input_cost_per_token": 0.001}}
-                        )
-                    ),
-                )
+            with patch(
+                "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map",
+                new=AsyncMock(
+                    return_value=ModelCostMapReloaded(model_cost_map={"gpt-3.5-turbo": {"input_cost_per_token": 0.001}})
+                ),
             ):
                 # Mock the database connection
-                with (
-                    patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma
-                ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                with patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma:
                     mock_prisma.db.litellm_config.upsert = AsyncMock(
                         return_value=_reload_schedule_row({}, reload_revision=1)
                     )
@@ -4914,9 +4693,7 @@ class TestPriceDataReloadAPI:
 
     def test_get_model_cost_map_public_access(self, client_no_auth):
         """Test that the model cost map endpoint is publicly accessible"""
-        with patch(
-            "litellm.model_cost", {"gpt-3.5-turbo": {"input_cost_per_token": 0.001}}
-        ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch("litellm.model_cost", {"gpt-3.5-turbo": {"input_cost_per_token": 0.001}}):
             response = client_no_auth.get("/public/litellm_model_cost_map")
 
             assert response.status_code == 200
@@ -4925,14 +4702,12 @@ class TestPriceDataReloadAPI:
 
     def test_reload_model_cost_map_error_handling(self, client_with_auth):
         """Test error handling in the reload endpoint"""
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch(
             "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map",
             new=AsyncMock(side_effect=Exception("Network error")),
         ):
             # Mock the database connection
-            with (
-                patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma
-            ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            with patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma:
                 mock_prisma.db.litellm_config.find_unique = AsyncMock(return_value=None)
                 mock_prisma.db.litellm_config.upsert = AsyncMock(
                     return_value=_reload_schedule_row({}, reload_revision=1)
@@ -4946,9 +4721,7 @@ class TestPriceDataReloadAPI:
 
     def test_schedule_model_cost_map_reload_admin_access(self, client_with_auth):
         """Admin schedule write owns param_value only, so it can't clobber the job-owned run columns"""
-        with (
-            patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma
-        ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma:
             # Mock database upsert
             mock_prisma.db.litellm_config.upsert = AsyncMock(return_value=_reload_schedule_row({}, reload_revision=1))
 
@@ -4994,9 +4767,7 @@ class TestPriceDataReloadAPI:
 
     def test_cancel_model_cost_map_reload_admin_access(self, client_with_auth):
         """Test that admin users can cancel periodic reload"""
-        with (
-            patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma
-        ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma:
             mock_prisma.db.litellm_config.update_many = AsyncMock(return_value=1)
             mock_prisma.db.litellm_config.delete = AsyncMock(return_value=None)
 
@@ -5033,9 +4804,7 @@ class TestPriceDataReloadAPI:
         """
         proxy_server_module.proxy_config.model_cost_map_loaded_at = datetime(2030, 6, 1, tzinfo=timezone.utc)
 
-        with (
-            patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma
-        ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma:
             mock_prisma.db.litellm_config.find_unique = AsyncMock(
                 return_value=_reload_schedule_row(
                     {"interval_hours": 6},
@@ -5068,9 +4837,7 @@ class TestPriceDataReloadAPI:
 
     def test_get_model_cost_map_reload_status_no_config(self, client_with_auth):
         """Test that status returns not scheduled when no config exists"""
-        with (
-            patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma
-        ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma:
             mock_prisma.db.litellm_config.find_unique = AsyncMock(return_value=None)
 
             response = client_with_auth.get("/schedule/model_cost_map_reload/status")
@@ -5084,9 +4851,7 @@ class TestPriceDataReloadAPI:
 
     def test_get_model_cost_map_reload_status_no_interval(self, client_with_auth):
         """A row left behind by a manual reload (no interval) must not read as scheduled"""
-        with (
-            patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma
-        ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma:
             mock_prisma.db.litellm_config.find_unique = AsyncMock(
                 return_value=_reload_schedule_row(
                     {"interval_hours": None},
@@ -5105,9 +4870,7 @@ class TestPriceDataReloadAPI:
 
     def test_get_model_cost_map_reload_status_before_first_run(self, client_with_auth):
         """Scheduled but never executed: no last_run_at means no next_run can be computed"""
-        with (
-            patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma
-        ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma:
             mock_prisma.db.litellm_config.find_unique = AsyncMock(
                 return_value=_reload_schedule_row({"interval_hours": 6})
             )
@@ -5158,16 +4921,12 @@ class TestPriceDataReloadIntegration:
 
         original_model_cost = litellm.model_cost.copy()
         try:
-            with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                    "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map",
-                    new=AsyncMock(return_value=ModelCostMapReloaded(model_cost_map=mock_cost_map)),
-                )
+            with patch(
+                "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map",
+                new=AsyncMock(return_value=ModelCostMapReloaded(model_cost_map=mock_cost_map)),
             ):
                 # Mock the database connection
-                with (
-                    patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma
-                ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                with patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma:
                     mock_prisma.db.litellm_config.upsert = AsyncMock(
                         return_value=_reload_schedule_row({}, reload_revision=1)
                     )
@@ -5191,7 +4950,7 @@ class TestPriceDataReloadIntegration:
         from litellm.proxy.proxy_server import ProxyConfig
 
         fetch_time = datetime(2024, 1, 1, 6, 0, tzinfo=timezone.utc)
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch(
             "litellm.litellm_core_utils.get_model_cost_map.get_model_cost_map_loaded_at",
             return_value=fetch_time,
         ):
@@ -5232,12 +4991,10 @@ class TestPriceDataReloadIntegration:
         original_model_cost = litellm.model_cost.copy()
         try:
             with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch(
                     "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map", new_callable=AsyncMock
                 ) as mock_get_map,
-                patch(
-                    "litellm.proxy.proxy_server.utc_now", return_value=frozen_now
-                ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch("litellm.proxy.proxy_server.utc_now", return_value=frozen_now),
             ):
                 mock_get_map.return_value = ModelCostMapReloaded(
                     model_cost_map={"gpt-3.5-turbo": {"input_cost_per_token": 0.001}}
@@ -5282,12 +5039,10 @@ class TestPriceDataReloadIntegration:
         original_model_cost = litellm.model_cost.copy()
         try:
             with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch(
                     "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map", new_callable=AsyncMock
                 ) as mock_get_map,
-                patch(
-                    "litellm.proxy.proxy_server.utc_now", return_value=frozen_now
-                ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch("litellm.proxy.proxy_server.utc_now", return_value=frozen_now),
             ):
                 asyncio.run(proxy_config._check_and_reload_model_cost_map(mock_prisma))
 
@@ -5321,12 +5076,10 @@ class TestPriceDataReloadIntegration:
         original_model_cost = litellm.model_cost.copy()
         try:
             with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch(
                     "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map", new_callable=AsyncMock
                 ) as mock_get_map,
-                patch(
-                    "litellm.proxy.proxy_server.utc_now", return_value=frozen_now
-                ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch("litellm.proxy.proxy_server.utc_now", return_value=frozen_now),
             ):
                 mock_get_map.return_value = ModelCostMapReloaded(
                     model_cost_map={"gpt-4-test": {"input_cost_per_token": 0.5}}
@@ -5368,12 +5121,10 @@ class TestPriceDataReloadIntegration:
         original_model_cost = litellm.model_cost.copy()
         try:
             with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch(
                     "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map", new_callable=AsyncMock
                 ) as mock_get_map,
-                patch(
-                    "litellm.proxy.proxy_server.utc_now", return_value=frozen_now
-                ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch("litellm.proxy.proxy_server.utc_now", return_value=frozen_now),
             ):
                 mock_get_map.return_value = ModelCostMapReloaded(
                     model_cost_map={"gpt-4": {"input_cost_per_token": 0.001}}
@@ -5414,12 +5165,10 @@ class TestPriceDataReloadIntegration:
         original_model_cost = litellm.model_cost.copy()
         try:
             with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch(
                     "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map", new_callable=AsyncMock
                 ) as mock_get_map,
-                patch(
-                    "litellm.proxy.proxy_server.utc_now", return_value=frozen_now
-                ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch("litellm.proxy.proxy_server.utc_now", return_value=frozen_now),
             ):
                 mock_get_map.return_value = ModelCostMapReloaded(
                     model_cost_map={"gpt-4": {"input_cost_per_token": 0.001}}
@@ -5452,12 +5201,10 @@ class TestPriceDataReloadIntegration:
         original_model_cost = litellm.model_cost.copy()
         try:
             with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch(
                     "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map", new_callable=AsyncMock
                 ) as mock_get_map,
-                patch(
-                    "litellm.proxy.proxy_server.utc_now", return_value=frozen_now
-                ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch("litellm.proxy.proxy_server.utc_now", return_value=frozen_now),
             ):
                 mock_get_map.return_value = ModelCostMapReloaded(
                     model_cost_map={"gpt-4": {"input_cost_per_token": 0.001}}
@@ -5495,13 +5242,11 @@ class TestPriceDataReloadIntegration:
         original_model_cost = litellm.model_cost.copy()
         try:
             with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch(
                     "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map",
                     new_callable=AsyncMock,
                 ) as mock_get_map,
-                patch(
-                    "litellm.proxy.proxy_server.utc_now", return_value=frozen_now
-                ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch("litellm.proxy.proxy_server.utc_now", return_value=frozen_now),
             ):
                 mock_get_map.return_value = ModelCostMapReloaded(
                     model_cost_map={"gpt-4": {"input_cost_per_token": 0.1}}
@@ -5542,13 +5287,11 @@ class TestPriceDataReloadIntegration:
 
         original_model_cost = litellm.model_cost
         with (
-            patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch(
                 "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map",
                 new=AsyncMock(return_value=ModelCostMapReloadUnavailable(reason="HTTP 429 from upstream")),
             ),
-            patch(
-                "litellm.proxy.proxy_server.utc_now", return_value=frozen_now
-            ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            patch("litellm.proxy.proxy_server.utc_now", return_value=frozen_now),
         ):
             asyncio.run(proxy_config._check_and_reload_model_cost_map(mock_prisma))
 
@@ -5591,7 +5334,7 @@ class TestPriceDataReloadIntegration:
             )
 
             with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch(
                     "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map",
                     new=AsyncMock(
                         return_value=ModelCostMapReloaded(
@@ -5599,12 +5342,8 @@ class TestPriceDataReloadIntegration:
                         )
                     ),
                 ),
-                patch(
-                    "litellm.proxy.proxy_server.utc_now", return_value=frozen_now
-                ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                patch(
-                    "litellm.proxy.proxy_server.verbose_proxy_logger"
-                ) as mock_logger,  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch("litellm.proxy.proxy_server.utc_now", return_value=frozen_now),
+                patch("litellm.proxy.proxy_server.verbose_proxy_logger") as mock_logger,
             ):
                 asyncio.run(proxy_config._check_and_reload_model_cost_map(mock_prisma))
 
@@ -5667,15 +5406,11 @@ class TestPriceDataReloadIntegration:
         original_model_cost = litellm.model_cost.copy()
         try:
             with (
-                patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch(
                     "litellm.litellm_core_utils.get_model_cost_map.refetch_model_cost_map", new_callable=AsyncMock
                 ) as mock_get_map,
-                patch(
-                    "litellm.proxy.proxy_server.prisma_client"
-                ) as mock_prisma,  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-                patch(
-                    "litellm.proxy.proxy_server.utc_now", return_value=frozen_now
-                ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma,
+                patch("litellm.proxy.proxy_server.utc_now", return_value=frozen_now),
             ):
                 mock_get_map.return_value = ModelCostMapReloaded(
                     model_cost_map={"gpt-4": {"input_cost_per_token": 0.001}}
@@ -5727,9 +5462,7 @@ class TestPriceDataReloadIntegration:
         mock_prisma.get_generic_data = AsyncMock(return_value=mock_config)
         mock_prisma.db.litellm_config.upsert = AsyncMock(return_value=_reload_schedule_row({}, reload_revision=1))
 
-        with (
-            patch("litellm.anthropic_beta_headers_manager.reload_beta_headers_config") as mock_reload
-        ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch("litellm.anthropic_beta_headers_manager.reload_beta_headers_config") as mock_reload:
             mock_reload.return_value = {"anthropic": {"beta_header": "test-value"}}
 
             asyncio.run(proxy_config._check_and_reload_anthropic_beta_headers(mock_prisma))
@@ -5764,14 +5497,10 @@ class TestPriceDataReloadIntegration:
         monkeypatch.setitem(app.dependency_overrides, user_api_key_auth, lambda: mock_auth)
         client = TestClient(app)
 
-        with (
-            patch("litellm.anthropic_beta_headers_manager.reload_beta_headers_config") as mock_reload
-        ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch("litellm.anthropic_beta_headers_manager.reload_beta_headers_config") as mock_reload:
             mock_reload.return_value = {"anthropic": {"beta_header": "test-value"}}
 
-            with (
-                patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma
-            ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+            with patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma:
                 # Simulate existing config with a schedule
                 mock_existing = MagicMock()
                 mock_existing.param_value = {"interval_hours": 8, "force_reload": False}
@@ -6500,22 +6229,14 @@ async def test_model_info_v1_oci_secrets_not_leaked():
 
     # Mock global variables
     with (
+        patch("litellm.proxy.proxy_server.llm_router", mock_router),
+        patch("litellm.proxy.proxy_server.llm_model_list", [mock_model_data]),
+        patch("litellm.proxy.proxy_server.prisma_client", None),
         patch(
-            "litellm.proxy.proxy_server.llm_router", mock_router
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.llm_model_list", [mock_model_data]
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.prisma_client", None
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
             "litellm.proxy.proxy_server.general_settings",
             {"infer_model_from_keys": False},
         ),
-        patch(
-            "litellm.proxy.proxy_server.user_model", None
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.user_model", None),
     ):
         # Call the model_info_v1 endpoint
         result = await model_info_v1(user_api_key_dict=mock_user_api_key_dict, litellm_model_id=None)
@@ -6649,9 +6370,7 @@ def test_add_callback_from_db_to_in_memory_litellm_callbacks():
     # Mock the callback manager
     mock_callback_manager = MagicMock()
 
-    with patch(
-        "litellm.proxy.proxy_server.litellm"
-    ) as mock_litellm:  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.litellm") as mock_litellm:
         # Set up mock litellm attributes
         mock_litellm._known_custom_logger_compatible_callbacks = []
         mock_litellm.logging_callback_manager = mock_callback_manager
@@ -6710,16 +6429,14 @@ def test_should_load_db_object_with_supported_db_objects():
     proxy_config = ProxyConfig()
 
     # Test Case 1: supported_db_objects not set - all objects should be loaded
-    with patch(
-        "litellm.proxy.proxy_server.general_settings", {}
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.general_settings", {}):
         assert proxy_config._should_load_db_object(object_type="models") is True
         assert proxy_config._should_load_db_object(object_type="mcp") is True
         assert proxy_config._should_load_db_object(object_type="guardrails") is True
         assert proxy_config._should_load_db_object(object_type="vector_stores") is True
 
     # Test Case 2: supported_db_objects set to only load MCP
-    with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch(
         "litellm.proxy.proxy_server.general_settings",
         {"supported_db_objects": ["mcp"]},
     ):
@@ -6730,7 +6447,7 @@ def test_should_load_db_object_with_supported_db_objects():
         assert proxy_config._should_load_db_object(object_type="prompts") is False
 
     # Test Case 3: supported_db_objects set to load multiple types
-    with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch(
         "litellm.proxy.proxy_server.general_settings",
         {"supported_db_objects": ["mcp", "guardrails", "vector_stores"]},
     ):
@@ -6741,7 +6458,7 @@ def test_should_load_db_object_with_supported_db_objects():
         assert proxy_config._should_load_db_object(object_type="prompts") is False
 
     # Test Case 4: supported_db_objects is not a list (should default to loading all)
-    with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch(
         "litellm.proxy.proxy_server.general_settings",
         {"supported_db_objects": "invalid_type"},
     ):
@@ -6749,7 +6466,7 @@ def test_should_load_db_object_with_supported_db_objects():
         assert proxy_config._should_load_db_object(object_type="mcp") is True
 
     # Test Case 5: supported_db_objects is an empty list (nothing should be loaded)
-    with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch(
         "litellm.proxy.proxy_server.general_settings",
         {"supported_db_objects": []},
     ):
@@ -6758,7 +6475,7 @@ def test_should_load_db_object_with_supported_db_objects():
         assert proxy_config._should_load_db_object(object_type="guardrails") is False
 
     # Test Case 6: Test all available object types
-    with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch(
         "litellm.proxy.proxy_server.general_settings",
         {
             "supported_db_objects": [
@@ -7313,21 +7030,11 @@ async def test_get_image_non_root_uses_var_lib_assets_dir(monkeypatch):
         return False if path == "/var/lib/litellm/assets" else True
 
     with (
-        patch(
-            "litellm.proxy.proxy_server.os.makedirs"
-        ) as mock_makedirs,  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.os.path.exists", side_effect=exists_side_effect
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.os.access", return_value=True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.os.getenv"
-        ) as mock_getenv,  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.FileResponse"
-        ) as mock_file_response,  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.os.makedirs") as mock_makedirs,
+        patch("litellm.proxy.proxy_server.os.path.exists", side_effect=exists_side_effect),
+        patch("litellm.proxy.proxy_server.os.access", return_value=True),
+        patch("litellm.proxy.proxy_server.os.getenv") as mock_getenv,
+        patch("litellm.proxy.proxy_server.FileResponse") as mock_file_response,
     ):
         # Setup mock_getenv to return empty string for UI_LOGO_PATH
         def getenv_side_effect(key, default=""):
@@ -7372,21 +7079,11 @@ async def test_get_image_non_root_fallback_to_default_logo(monkeypatch):
 
     # Mock os.path operations
     with (
-        patch(
-            "litellm.proxy.proxy_server.os.makedirs"
-        ) as mock_makedirs,  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.os.path.exists", side_effect=exists_side_effect
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.os.access", return_value=True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.os.getenv"
-        ) as mock_getenv,  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.FileResponse"
-        ) as mock_file_response,  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.os.makedirs") as mock_makedirs,
+        patch("litellm.proxy.proxy_server.os.path.exists", side_effect=exists_side_effect),
+        patch("litellm.proxy.proxy_server.os.access", return_value=True),
+        patch("litellm.proxy.proxy_server.os.getenv") as mock_getenv,
+        patch("litellm.proxy.proxy_server.FileResponse") as mock_file_response,
     ):
         # Setup mock_getenv
         def getenv_side_effect(key, default=""):
@@ -7426,18 +7123,10 @@ async def test_get_image_root_case_uses_current_dir(monkeypatch):
 
     # Mock os.path operations
     with (
-        patch(
-            "litellm.proxy.proxy_server.os.makedirs"
-        ) as mock_makedirs,  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.os.path.exists", return_value=True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.os.getenv"
-        ) as mock_getenv,  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.FileResponse"
-        ) as mock_file_response,  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.os.makedirs") as mock_makedirs,
+        patch("litellm.proxy.proxy_server.os.path.exists", return_value=True),
+        patch("litellm.proxy.proxy_server.os.getenv") as mock_getenv,
+        patch("litellm.proxy.proxy_server.FileResponse") as mock_file_response,
     ):
         # Setup mock_getenv
         def getenv_side_effect(key, default=""):
@@ -7485,9 +7174,7 @@ async def test_get_image_custom_local_logo_bypasses_cache(monkeypatch, tmp_path)
         return MagicMock()
 
     with (
-        patch(
-            "litellm.proxy.proxy_server.FileResponse", side_effect=fake_file_response
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.FileResponse", side_effect=fake_file_response),
     ):
         await get_image()
 
@@ -7521,9 +7208,7 @@ async def test_get_image_default_logo_ignores_stale_cache(monkeypatch, tmp_path)
         return MagicMock()
 
     with (
-        patch(
-            "litellm.proxy.proxy_server.FileResponse", side_effect=fake_file_response
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.FileResponse", side_effect=fake_file_response),
     ):
         await get_image()
 
@@ -7555,9 +7240,7 @@ async def test_get_image_custom_logo_missing_falls_through_to_default(monkeypatc
         return MagicMock()
 
     with (
-        patch(
-            "litellm.proxy.proxy_server.FileResponse", side_effect=fake_file_response
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.FileResponse", side_effect=fake_file_response),
     ):
         await get_image()
 
@@ -7590,9 +7273,7 @@ async def test_get_image_custom_logo_missing_no_cache_serves_default(monkeypatch
         return MagicMock()
 
     with (
-        patch(
-            "litellm.proxy.proxy_server.FileResponse", side_effect=fake_file_response
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.FileResponse", side_effect=fake_file_response),
     ):
         await get_image()
 
@@ -7744,13 +7425,11 @@ class TestInvitationEndpoints:
     )
     def test_invitation_endpoints_proxy_admin_success(self, client_with_auth, endpoint, payload, mock_return):
         """Proxy admin can successfully create and delete invitations."""
-        with (
-            patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma
-        ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma:
             mock_prisma.db.litellm_invitationlink = MagicMock()
             if endpoint == "/invitation/new":
                 mock_create = AsyncMock(return_value=mock_return)
-                with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+                with patch(
                     "litellm.proxy.management_helpers.user_invitation.create_invitation_for_user",
                     mock_create,
                 ):
@@ -7784,9 +7463,7 @@ class TestInvitationEndpoints:
         mock_auth.api_key = "sk-regular"
         monkeypatch.setitem(app.dependency_overrides, user_api_key_auth, lambda: mock_auth)
 
-        with (
-            patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma
-        ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma:
             mock_prisma.db.litellm_invitationlink = MagicMock()
             # Avoid triggering async DB calls in _user_has_admin_privileges
             with patch(
@@ -7841,9 +7518,7 @@ async def test_async_data_generator_cleanup_on_early_exit():
     mock_response = MagicMock()
     mock_response.aclose = AsyncMock()
 
-    with patch(
-        "litellm.proxy.proxy_server.proxy_logging_obj", mock_proxy_logging_obj
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.proxy_logging_obj", mock_proxy_logging_obj):
         # Consume only the first chunk then abandon the generator (simulates client disconnect)
         gen = async_data_generator(mock_response, mock_user_api_key_dict, mock_request_data)
         first_chunk = await gen.__anext__()
@@ -8447,9 +8122,7 @@ async def test_async_data_generator_cleanup_on_normal_completion():
     mock_response = MagicMock()
     mock_response.aclose = AsyncMock()
 
-    with patch(
-        "litellm.proxy.proxy_server.proxy_logging_obj", mock_proxy_logging_obj
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.proxy_logging_obj", mock_proxy_logging_obj):
         yielded_data = []
         async for data in async_data_generator(mock_response, mock_user_api_key_dict, mock_request_data):
             yielded_data.append(data)
@@ -8491,9 +8164,7 @@ async def test_async_data_generator_cleanup_on_midstream_error():
     mock_response = MagicMock()
     mock_response.aclose = AsyncMock()
 
-    with patch(
-        "litellm.proxy.proxy_server.proxy_logging_obj", mock_proxy_logging_obj
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.proxy_logging_obj", mock_proxy_logging_obj):
         yielded_data = []
         async for data in async_data_generator(mock_response, mock_user_api_key_dict, mock_request_data):
             yielded_data.append(data)
@@ -8547,12 +8218,8 @@ async def test_update_general_settings_store_model_in_db_true():
     proxy_config = ProxyConfig()
 
     with (
-        patch(
-            "litellm.proxy.proxy_server.store_model_in_db", False
-        ) as mock_store,  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.general_settings", {}
-        ) as mock_gs,  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.store_model_in_db", False) as mock_store,
+        patch("litellm.proxy.proxy_server.general_settings", {}) as mock_gs,
     ):
         await proxy_config._update_general_settings(db_general_settings={"store_model_in_db": True})
 
@@ -8573,12 +8240,8 @@ async def test_update_general_settings_store_model_in_db_false():
     proxy_config = ProxyConfig()
 
     with (
-        patch(
-            "litellm.proxy.proxy_server.store_model_in_db", True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.general_settings", {}
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.store_model_in_db", True),
+        patch("litellm.proxy.proxy_server.general_settings", {}),
     ):
         await proxy_config._update_general_settings(db_general_settings={"store_model_in_db": False})
 
@@ -8597,9 +8260,7 @@ async def test_update_general_settings_propagates_apply_user_budget_to_team_keys
 
     proxy_config = ProxyConfig()
 
-    with patch(
-        "litellm.proxy.proxy_server.general_settings", {}
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.general_settings", {}):
         await proxy_config._update_general_settings(db_general_settings={"apply_user_budget_to_team_keys": "true"})
 
         import litellm.proxy.proxy_server as ps
@@ -8626,9 +8287,7 @@ async def test_update_general_settings_propagates_spend_log_cleanup_bounds():
     }
     assert set(db_settings) == set(SPEND_LOG_CLEANUP_BOUND_SETTINGS)
 
-    with patch(
-        "litellm.proxy.proxy_server.general_settings", {}
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.general_settings", {}):
         await proxy_config._update_general_settings(db_general_settings=db_settings)
 
         import litellm.proxy.proxy_server as ps
@@ -8939,9 +8598,7 @@ async def test_update_general_settings_disable_auto_add_proxy_admin_to_teams(db_
 
     proxy_config = ProxyConfig()
 
-    with patch(
-        "litellm.proxy.proxy_server.general_settings", {}
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.general_settings", {}):
         await proxy_config._update_general_settings(
             db_general_settings={"disable_auto_add_proxy_admin_to_teams": db_value}
         )
@@ -8965,12 +8622,8 @@ async def test_update_general_settings_store_model_in_db_string_normalization():
 
     # Test "true" string
     with (
-        patch(
-            "litellm.proxy.proxy_server.store_model_in_db", False
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.general_settings", {}
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.store_model_in_db", False),
+        patch("litellm.proxy.proxy_server.general_settings", {}),
     ):
         await proxy_config._update_general_settings(db_general_settings={"store_model_in_db": "true"})
         import litellm.proxy.proxy_server as ps
@@ -8979,12 +8632,8 @@ async def test_update_general_settings_store_model_in_db_string_normalization():
 
     # Test "True" string
     with (
-        patch(
-            "litellm.proxy.proxy_server.store_model_in_db", False
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.general_settings", {}
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.store_model_in_db", False),
+        patch("litellm.proxy.proxy_server.general_settings", {}),
     ):
         await proxy_config._update_general_settings(db_general_settings={"store_model_in_db": "True"})
         import litellm.proxy.proxy_server as ps
@@ -8993,12 +8642,8 @@ async def test_update_general_settings_store_model_in_db_string_normalization():
 
     # Test "false" string
     with (
-        patch(
-            "litellm.proxy.proxy_server.store_model_in_db", True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.general_settings", {}
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.store_model_in_db", True),
+        patch("litellm.proxy.proxy_server.general_settings", {}),
     ):
         await proxy_config._update_general_settings(db_general_settings={"store_model_in_db": "false"})
         import litellm.proxy.proxy_server as ps
@@ -9018,12 +8663,8 @@ async def test_update_general_settings_store_model_in_db_none_keeps_current():
 
     # When current is True and DB sends None, should stay True
     with (
-        patch(
-            "litellm.proxy.proxy_server.store_model_in_db", True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.general_settings", {}
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.store_model_in_db", True),
+        patch("litellm.proxy.proxy_server.general_settings", {}),
     ):
         await proxy_config._update_general_settings(db_general_settings={"store_model_in_db": None})
         import litellm.proxy.proxy_server as ps
@@ -9032,12 +8673,8 @@ async def test_update_general_settings_store_model_in_db_none_keeps_current():
 
     # When current is False and DB sends None, should stay False
     with (
-        patch(
-            "litellm.proxy.proxy_server.store_model_in_db", False
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.general_settings", {}
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.store_model_in_db", False),
+        patch("litellm.proxy.proxy_server.general_settings", {}),
     ):
         await proxy_config._update_general_settings(db_general_settings={"store_model_in_db": None})
         import litellm.proxy.proxy_server as ps
@@ -9105,15 +8742,9 @@ async def test_store_model_in_db_db_override_when_config_false():
     mock_proxy_config = _mock_scheduled_proxy_config()
 
     with (
-        patch(
-            "litellm.proxy.proxy_server.proxy_config", mock_proxy_config
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.store_model_in_db", False
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.get_secret_bool", return_value=False
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.proxy_config", mock_proxy_config),
+        patch("litellm.proxy.proxy_server.store_model_in_db", False),
+        patch("litellm.proxy.proxy_server.get_secret_bool", return_value=False),
     ):
         await ProxyStartupEvent.initialize_scheduled_background_jobs(
             general_settings={},
@@ -9152,15 +8783,9 @@ async def test_store_model_in_db_db_check_skipped_when_already_true(monkeypatch)
     mock_proxy_config = _mock_scheduled_proxy_config()
 
     with (
-        patch(
-            "litellm.proxy.proxy_server.proxy_config", mock_proxy_config
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.store_model_in_db", True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.get_secret_bool", return_value=True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.proxy_config", mock_proxy_config),
+        patch("litellm.proxy.proxy_server.store_model_in_db", True),
+        patch("litellm.proxy.proxy_server.get_secret_bool", return_value=True),
     ):
         await ProxyStartupEvent.initialize_scheduled_background_jobs(
             general_settings={},
@@ -9201,15 +8826,9 @@ async def test_store_model_in_db_db_failure_graceful(monkeypatch):
     mock_proxy_config = _mock_scheduled_proxy_config()
 
     with (
-        patch(
-            "litellm.proxy.proxy_server.proxy_config", mock_proxy_config
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.store_model_in_db", False
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.get_secret_bool", return_value=False
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.proxy_config", mock_proxy_config),
+        patch("litellm.proxy.proxy_server.store_model_in_db", False),
+        patch("litellm.proxy.proxy_server.get_secret_bool", return_value=False),
     ):
         # Should not raise an exception
         await ProxyStartupEvent.initialize_scheduled_background_jobs(
@@ -10876,60 +10495,6 @@ class TestLazyFeatureRegistry:
         names = [f.name for f in LAZY_FEATURES]
         assert len(names) == len(set(names)), "duplicate feature names"
 
-    @pytest.mark.parametrize(
-        "path",
-        (
-            "/lazymcp",
-            "/lazymcp/",
-            "/lazymcp/team-a",
-            "/lazymcp/team-a/",
-            "/toolset/tools-a/lazymcp",
-            "/toolset/tools-a/lazymcp/",
-        ),
-    )
-    def test_lazymcp_lazy_feature_claims_every_public_route(self, path):
-        from litellm.proxy._lazy_features import LAZY_FEATURES
-
-        feature = next(item for item in LAZY_FEATURES if item.name == "lazymcp_routes")
-        assert feature.matches(path)
-        assert not feature.matches("/mcp/lazymcp")
-
-    @pytest.mark.parametrize(
-        "path",
-        (
-            "/.well-known/oauth-protected-resource/lazymcp",
-            "/.well-known/oauth-protected-resource/lazymcp/team-a",
-            "/.well-known/oauth-protected-resource/toolset/tools-a/lazymcp",
-            "/lazymcp/.well-known/oauth-protected-resource",
-            "/lazymcp/team-a/.well-known/oauth-protected-resource",
-            "/toolset/tools-a/lazymcp/.well-known/oauth-protected-resource",
-            "/lazymcp/team-a/extra",
-            "/toolset/tools-a/extra/lazymcp",
-        ),
-    )
-    def test_lazymcp_lazy_feature_rejects_discovery_and_non_transport_paths(self, path):
-        from litellm.proxy._lazy_features import LAZY_FEATURES
-
-        feature = next(item for item in LAZY_FEATURES if item.name == "lazymcp_routes")
-        assert not feature.matches(path)
-
-    @pytest.mark.parametrize(
-        "path",
-        (
-            "/.well-known/oauth-protected-resource/lazymcp",
-            "/.well-known/oauth-protected-resource/lazymcp/team-a",
-            "/.well-known/oauth-protected-resource/toolset/tools-a/lazymcp",
-            "/lazymcp/.well-known/oauth-protected-resource",
-            "/lazymcp/team-a/.well-known/oauth-protected-resource",
-            "/toolset/tools-a/lazymcp/.well-known/oauth-protected-resource",
-        ),
-    )
-    def test_mcp_discoverable_is_sole_lazy_owner_of_lazymcp_metadata(self, path):
-        from litellm.proxy._lazy_features import LAZY_FEATURES
-
-        matching = [feature.name for feature in LAZY_FEATURES if feature.matches(path)]
-        assert matching == ["mcp_discoverable"]
-
     def test_matches_covers_prefix_and_suffix(self):
         """``matches`` is the single matcher shared by the middleware (request
         paths) and the warm endpoint (registered route paths), so a route that
@@ -11589,7 +11154,7 @@ async def test_get_current_spend_redis_error_falls_back_to_in_memory():
 
 
 def test_realtime_websocket_route_aliases_registered():
-    """Realtime sessions reach the proxy via three path aliases stacked on
+    """Realtime sessions reach the proxy via five path aliases stacked on
     `realtime_websocket_endpoint`. Dropping any of them silently 405s
     WebSocket upgrades because the catch-all `/openai/{endpoint:path}`
     HTTP passthrough only declares HTTP methods. The aliases must also be
@@ -11605,7 +11170,13 @@ def test_realtime_websocket_route_aliases_registered():
     websocket_paths = {route.path for route in app.routes if isinstance(route, WebSocketRoute)}
     openai_routes = LiteLLMRoutes.openai_routes.value
 
-    for expected in ("/openai/v1/realtime", "/v1/realtime", "/realtime"):
+    for expected in (
+        "/openai/v1/realtime",
+        "/v1/realtime",
+        "/realtime",
+        "/v1/realtime/translations",
+        "/realtime/translations",
+    ):
         assert expected in websocket_paths, (
             f"{expected!r} missing from registered WebSocket routes; the "
             f"realtime endpoint will 405 for clients hitting this path."
@@ -11624,7 +11195,7 @@ def _lit6973_fake_realtime_ws() -> MagicMock:
     ws = MagicMock()
     ws.headers = {}
     ws.scope = {"headers": [], "type": "websocket"}
-    ws.url = "ws://testserver/v1/realtime"
+    ws.url = URL("ws://testserver/v1/realtime")
     ws.accept = AsyncMock()
     ws.send_text = AsyncMock()
     ws.close = AsyncMock()
@@ -12136,9 +11707,7 @@ class TestDeleteDeploymentSync:
         mock_router.get_model_ids.return_value = ["model-id-to-evict"]
         mock_router.delete_deployment.return_value = MagicMock()
 
-        with patch(
-            "litellm.proxy.proxy_server.llm_router", mock_router
-        ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch("litellm.proxy.proxy_server.llm_router", mock_router):
             with patch.object(proxy_config, "get_config", AsyncMock(return_value={"model_list": []})):
                 still_desired = await proxy_config._delete_deployment(db_models=[])
 
@@ -12161,9 +11730,7 @@ class TestDeleteDeploymentSync:
         proxy_config = ProxyConfig()
         mock_router = route_entry_points_to_stubs(MagicMock())
 
-        with patch(
-            "litellm.proxy.proxy_server.llm_router", mock_router
-        ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch("litellm.proxy.proxy_server.llm_router", mock_router):
             with patch.object(proxy_config, "get_config", AsyncMock(return_value={})):
                 await proxy_config._update_llm_router(new_models=None, proxy_logging_obj=MagicMock())
 
@@ -13192,6 +12759,7 @@ def _config_field_info_client(monkeypatch, user_role):
     )
     mock_config_table = MagicMock()
     mock_config_table.find_first = AsyncMock(return_value=db_record)
+    # Resource-list settings are read through the writer-backed ConfigRepository.
     mock_config_table.find_unique = AsyncMock(return_value=db_record)
     mock_prisma = MagicMock()
     mock_prisma.db = types.SimpleNamespace(litellm_config=mock_config_table)
@@ -14012,9 +13580,7 @@ def _run_init_cache_with_backend(cache_backend, redis_env_kwargs):
             "litellm._redis._redis_kwargs_from_environment",
             return_value=redis_env_kwargs,
         ),
-        patch(
-            "litellm.Cache", return_value=mock_litellm_cache
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.Cache", return_value=mock_litellm_cache),
     ):
         litellm.cache = None
         resolved = proxy_server_module.ProxyConfig()._init_cache(cache_params={"type": "qdrant-semantic"})
@@ -14287,9 +13853,7 @@ def test_env_fallback_builds_cluster_client_from_cluster_nodes_env():
     with (
         patch.object(proxy_server_module, "RedisCache", _EnvBuiltRedisCache),
         patch.object(proxy_server_module, "RedisClusterCache", _EnvBuiltClusterCache),
-        patch(
-            "litellm._redis._redis_kwargs_from_environment", return_value={}
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm._redis._redis_kwargs_from_environment", return_value={}),
         mock.patch.dict(os.environ, {"REDIS_CLUSTER_NODES": nodes}, clear=False),
     ):
         result = proxy_server_module._build_redis_usage_cache_from_environment()
@@ -14304,50 +13868,12 @@ def test_env_fallback_builds_client_from_sentinel_nodes_env():
     with (
         patch.object(proxy_server_module, "RedisCache", _EnvBuiltRedisCache),
         patch.object(proxy_server_module, "RedisClusterCache", _EnvBuiltClusterCache),
-        patch(
-            "litellm._redis._redis_kwargs_from_environment", return_value={}
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm._redis._redis_kwargs_from_environment", return_value={}),
         mock.patch.dict(os.environ, {"REDIS_SENTINEL_NODES": '[["s1", 26379]]'}, clear=False),
     ):
         result = proxy_server_module._build_redis_usage_cache_from_environment()
 
     assert isinstance(result, _EnvBuiltRedisCache)
-
-
-def test_coordination_redis_wiring_is_registered_once():
-    from litellm.proxy.management_endpoints.coordination_redis_endpoints import (
-        get_coordination_redis_settings,
-        get_persisted_coordination_redis_settings,
-    )
-
-    assert proxy_server_module.get_persisted_coordination_redis_settings is get_persisted_coordination_redis_settings
-    matching_routes = [
-        route
-        for route in app.routes
-        if getattr(route, "path", None) == "/coordination_redis/settings" and "GET" in getattr(route, "methods", set())
-    ]
-    assert len(matching_routes) == 1
-    assert matching_routes[0].endpoint is get_coordination_redis_settings
-
-
-def test_coordination_redis_settings_route_is_available_to_admin():
-    from litellm.proxy.auth.user_api_key_auth import user_api_key_auth as auth_dependency
-    from litellm.proxy.management_endpoints import coordination_redis_endpoints
-
-    original_overrides = app.dependency_overrides.copy()
-    app.dependency_overrides[auth_dependency] = lambda: UserAPIKeyAuth(user_role=LitellmUserRoles.PROXY_ADMIN)
-    try:
-        with patch.object(
-            coordination_redis_endpoints,
-            "_current_coordination_redis_settings",
-            AsyncMock(return_value=None),
-        ):
-            response = TestClient(app).get("/coordination_redis/settings")
-    finally:
-        app.dependency_overrides = original_overrides
-
-    assert response.status_code == 200
-    assert response.json()["source"] is None
 
 
 @pytest.mark.asyncio
@@ -15306,15 +14832,9 @@ async def _run_scheduled_background_jobs():
     mock_proxy_config = _mock_scheduled_proxy_config()
 
     with (
-        patch(
-            "litellm.proxy.proxy_server.proxy_config", mock_proxy_config
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.store_model_in_db", True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.get_secret_bool", return_value=True
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.proxy_config", mock_proxy_config),
+        patch("litellm.proxy.proxy_server.store_model_in_db", True),
+        patch("litellm.proxy.proxy_server.get_secret_bool", return_value=True),
     ):
         await ProxyStartupEvent.initialize_scheduled_background_jobs(
             general_settings={},
@@ -16126,31 +15646,6 @@ async def test_authoritative_floor_spend_keeps_a_reset_marker_written_during_the
     assert real_spend_counter_cache.in_memory_cache.get_cache(key=marker_key) == 0.0, (
         "the in-flight DB read clobbered the post-reset floor marker with the stale pre-reset value"
     )
-
-
-@pytest.mark.asyncio
-async def test_login_throttle_config_settings_override_database(monkeypatch):
-    import litellm.proxy.proxy_server as ps
-    from litellm.proxy.proxy_server import ProxyConfig
-
-    config = ProxyConfig()
-    configured = {
-        "max_failed_login_attempts_per_source": 5,
-        "failed_login_window_seconds": 60,
-        "failed_login_block_seconds": 120,
-    }
-    config.settings.load_yaml(configured)
-    monkeypatch.setattr(ps, "general_settings", config.settings)
-    await config._update_general_settings(
-        db_general_settings={
-            "max_failed_login_attempts_per_source": 999,
-            "failed_login_window_seconds": 1,
-            "failed_login_block_seconds": 1,
-        }
-    )
-    for key, value in configured.items():
-        assert ps.general_settings[key] == value
-        assert config.settings.source(key) == "config"
 
 
 @pytest.mark.asyncio

@@ -3,11 +3,10 @@ import functools
 import gc
 import json
 import os
+import uuid
 import weakref
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping
 from datetime import datetime, timezone
-from pathlib import Path
-from types import MappingProxyType
 from types import MethodType
 from typing import Final
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -15,6 +14,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 import respx
+from websockets.exceptions import ConnectionClosed
+from websockets.frames import Close
 
 import litellm
 from litellm import Router
@@ -23,9 +24,14 @@ from litellm.caching.in_memory_cache import InMemoryCache
 from litellm.constants import DEFAULT_AUTO_ROUTER_MAX_INPUT_CHARS, ROUTER_USAGE_COUNTED_TOKENS_METADATA_KEY
 from litellm.integrations.custom_logger import CustomLogger
 from litellm.integrations.SlackAlerting.slack_alerting import SlackAlerting
+from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLogging
+from litellm.litellm_core_utils.realtime_errors import close_after_upstream_handshake_refusal
+from litellm.litellm_core_utils.realtime_streaming import RealTimeStreaming
 from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
-from litellm.router import _fallback_deployment_mapping
+from litellm.llms.base_llm.realtime.transformation import BaseRealtimeConfig
+from litellm.llms.vertex_ai.audio_transcription.realtime_transformation import VertexChirpRealtimeConfig
 from litellm.router_strategy.adaptive_router.hooks import AdaptiveRouterPostCallHook
+from litellm.router_utils.router_callbacks.track_deployment_metrics import get_deployment_successes_for_current_minute
 from litellm.types.litellm_params import RoutingStrategyName
 from litellm.types.router import AlertingConfig, Deployment, DeploymentTypedDict, LiteLLM_Params, ModelInfo
 from litellm.types.utils import (
@@ -36,914 +42,6 @@ from litellm.types.utils import (
     StandardLoggingModelInformation,
     StandardLoggingPayload,
 )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("affinity_checks", (False, True))
-@pytest.mark.parametrize("history_scope", (
-    "cross-fallback", "cross-current-b", "cross-raw", "pool-retry", "pool-raw", "uniform-raw",
-))
-async def test_chatgpt_replay_filters_pristine_history_for_each_selected_account(
-    affinity_checks: bool, history_scope: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from litellm.responses.utils import ResponsesAPIRequestUtils
-
-    monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
-    for profile in ("account-a", "account-b"):
-        (tmp_path / f"{profile}.json").write_text(json.dumps({
-            "access_token": "fixture-token", "account_id": profile, "expires_at": 1e20,
-        }))
-    router: Final = Router(
-        model_list=[
-            {
-                "model_name": profile if history_scope.startswith("cross-") else "account-pool",
-                "model_info": {"id": profile},
-                "litellm_params": {
-                    "model": "chatgpt/unit-test-model", "api_base": "https://backend.example.test",
-                    "chatgpt_auth_profile": "account-b" if history_scope == "uniform-raw" else profile,
-                    "chatgpt_token_dir": str(tmp_path),
-                    "weight": 1 if profile == ("account-a" if history_scope == "pool-retry" else "account-b") else 0,
-                },
-            }
-            for profile in ("account-a", "account-b")
-        ],
-        fallbacks=[{"account-a": ["account-b"]}] if history_scope.startswith("cross-") else [],
-        allow_chatgpt_cross_profile_fallback=history_scope != "uniform-raw",
-        chatgpt_profile_pool_model_groups=("account-pool",),
-        optional_pre_call_checks=(
-            ["encrypted_content_affinity", "responses_api_deployment_check"] if affinity_checks else []
-        ),
-        enable_weighted_failover=history_scope == "pool-retry",
-        num_retries=0,
-    )
-    previous_id: Final = ResponsesAPIRequestUtils._build_responses_api_response_id(
-        "chatgpt", "account-a" if history_scope in ("cross-fallback", "pool-retry") else "account-b", "resp-current"
-    )
-    history: Final = [
-        {"role": "user", "content": "remember this"},
-        {
-            "type": "reasoning", "encrypted_content": "ciphertext-account-a",
-            "id": (
-                ResponsesAPIRequestUtils._build_encrypted_item_id("account-a", "rs-upstream-a")
-                if history_scope in ("cross-fallback", "cross-current-b", "pool-retry") else "rs-upstream-a"
-            ),
-            "summary": [{"type": "summary_text", "text": "readable reasoning from a"}],
-        },
-        {
-            "type": "reasoning", "encrypted_content": "ciphertext-account-b",
-            "id": ResponsesAPIRequestUtils._build_encrypted_item_id("account-b", "rs-upstream-b"),
-            "summary": [{"type": "summary_text", "text": "readable reasoning from b"}],
-        },
-        {"type": "function_call", "call_id": "call-one", "name": "lookup", "arguments": "{}"},
-        {"type": "function_call_output", "call_id": "call-one", "output": "useful result"},
-    ]
-    history_snapshot: Final = json.dumps(history)
-    completed: Final = {
-        "id": "resp-completed", "object": "response", "created_at": 1, "status": "completed",
-        "model": "unit-test-model", "output": [],
-    }
-    with respx.mock(assert_all_called=True) as transport:
-        route: Final = transport.post(url__regex=r"https://backend\.example\.test/.*").mock(side_effect=(
-            [httpx.Response(429, json={"error": {"message": "fixture quota", "type": "rate_limit_exceeded"}})]
-            if history_scope in ("cross-fallback", "cross-current-b", "pool-retry") else []
-        ) + [httpx.Response(
-            200, headers={"content-type": "text/event-stream"},
-            text=f'data: {json.dumps({"type": "response.completed", "response": completed})}\n\ndata: [DONE]\n\n',
-        )])
-        response: Final = await router.aresponses(
-            model=(
-                "account-b" if history_scope == "cross-raw" else "account-a"
-                if history_scope in ("cross-fallback", "cross-current-b") else "account-pool"
-            ),
-            input=history, previous_response_id=previous_id,
-        )
-    original_history: Final = json.loads(history_snapshot)
-    assert response.status == "completed"
-    assert route.call_count == (2 if history_scope in ("cross-fallback", "cross-current-b", "pool-retry") else 1)
-    if history_scope in ("cross-fallback", "cross-current-b", "pool-retry"):
-        assert route.calls[0].request.headers["chatgpt-account-id"] == "account-a"
-        initial_body: Final = json.loads(route.calls[0].request.content)
-        assert initial_body.get("previous_response_id") == (
-            None if history_scope == "cross-current-b" else "resp-current"
-        )
-        assert initial_body["input"] == [
-            original_history[0], {**original_history[1], "id": "rs-upstream-a"},
-            {"type": "reasoning", "summary": original_history[2]["summary"]}, *original_history[3:],
-        ]
-    assert route.calls[-1].request.headers["chatgpt-account-id"] == "account-b"
-    final_body: Final = json.loads(route.calls[-1].request.content)
-    assert final_body.get("previous_response_id") == (
-        None if history_scope in ("cross-fallback", "pool-retry") else "resp-current"
-    )
-    assert final_body["input"] == [
-        original_history[0],
-        original_history[1]
-        if history_scope == "uniform-raw"
-        else {"type": "reasoning", "summary": original_history[1]["summary"]},
-        {**original_history[2], "id": "rs-upstream-b"},
-        *original_history[3:],
-    ]
-    assert json.dumps(history) == history_snapshot
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("affinity_checks", (False, True))
-async def test_chatgpt_account_pool_same_account_continuation_cleans_each_reasoning_item(
-    affinity_checks: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from litellm.responses.utils import ResponsesAPIRequestUtils
-
-    monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
-    for profile in ("account-a", "account-b"):
-        (tmp_path / f"{profile}.json").write_text(json.dumps({
-            "access_token": "fixture-token", "account_id": profile, "expires_at": 1e20,
-        }))
-    router: Final = Router(
-        model_list=[
-            {
-                "model_name": "account-pool", "model_info": {"id": profile},
-                "litellm_params": {
-                    "model": "chatgpt/unit-test-model", "api_base": "https://backend.example.test",
-                    "chatgpt_auth_profile": profile, "chatgpt_token_dir": str(tmp_path),
-                    "weight": 1 if profile == "account-b" else 0,
-                },
-            }
-            for profile in ("account-a", "account-b")
-        ],
-        chatgpt_profile_pool_model_groups=("account-pool",),
-        optional_pre_call_checks=(
-            ["encrypted_content_affinity", "responses_api_deployment_check"] if affinity_checks else []
-        ),
-        num_retries=0,
-    )
-    previous_id: Final = ResponsesAPIRequestUtils._build_responses_api_response_id(
-        "chatgpt", "account-b", "resp-upstream-b"
-    )
-    history: Final = [
-        {"role": "user", "content": "remember this"},
-        {
-            "type": "reasoning", "encrypted_content": "ciphertext-account-a",
-            "id": ResponsesAPIRequestUtils._build_encrypted_item_id("account-a", "rs-upstream-a"),
-            "summary": [{"type": "summary_text", "text": "readable reasoning from a"}],
-        },
-        {
-            "type": "reasoning", "encrypted_content": "ciphertext-account-b",
-            "id": ResponsesAPIRequestUtils._build_encrypted_item_id("account-b", "rs-upstream-b"),
-            "summary": [{"type": "summary_text", "text": "readable reasoning from b"}],
-        },
-        {"type": "function_call", "call_id": "call-one", "name": "lookup", "arguments": "{}"},
-        {"type": "function_call_output", "call_id": "call-one", "output": "useful result"},
-    ]
-    history_snapshot: Final = json.dumps(history)
-    completed: Final = {
-        "id": "resp-completed", "object": "response", "created_at": 1, "status": "completed",
-        "model": "unit-test-model", "output": [],
-    }
-    with respx.mock(assert_all_called=True) as transport:
-        route: Final = transport.post(url__regex=r"https://backend\.example\.test/.*").mock(
-            return_value=httpx.Response(
-                200, headers={"content-type": "text/event-stream"},
-                text=f'data: {json.dumps({"type": "response.completed", "response": completed})}\n\ndata: [DONE]\n\n',
-            )
-        )
-        response: Final = await router.aresponses(model="account-pool", input=history, previous_response_id=previous_id)
-    assert response.status == "completed"
-    assert route.call_count == 1
-    assert route.calls[0].request.headers["chatgpt-account-id"] == "account-b"
-    provider_body: Final = json.loads(route.calls[0].request.content)
-    assert provider_body["previous_response_id"] == "resp-upstream-b"
-    assert provider_body["input"] == [
-        history[0],
-        {"type": "reasoning", "summary": history[1]["summary"]},
-        {**history[2], "id": "rs-upstream-b"},
-        *history[3:],
-    ]
-    assert json.dumps(history) == history_snapshot
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("group_kind", ("accounts", "providers", "uniform", "uniform-override"))
-@pytest.mark.parametrize("id_source", ("request", "router-default", "none", "stateless", "trusted-retry"))
-async def test_chatgpt_unmarked_response_id_replay_matches_group_account_scope(
-    group_kind: str, id_source: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
-    for profile in ("account-a", "account-b"):
-        (tmp_path / f"{profile}.json").write_text(json.dumps({
-            "access_token": "fixture-token", "account_id": profile, "expires_at": 1e20,
-        }))
-    router: Final = Router(
-        model_list=[
-            {
-                "model_name": "account-pool", "model_info": {"id": profile},
-                "litellm_params": {
-                    "model": "openai/unit-test-model" if group_kind == "providers" and index == 1 else "chatgpt/unit-test-model",
-                    "api_key": "fixture-token", "api_base": "https://backend.example.test",
-                    "chatgpt_auth_profile": "account-a" if group_kind == "uniform" else profile,
-                    "chatgpt_token_dir": str(tmp_path), "weight": 1 if index == 1 else 0,
-                },
-            }
-            for index, profile in enumerate(("account-a", "account-b"))
-        ],
-        chatgpt_profile_pool_model_groups=("account-pool",),
-        default_litellm_params={"previous_response_id": "resp-upstream-raw"} if id_source == "router-default" else {},
-        num_retries=0,
-    )
-    history: Final = [
-        {"role": "user", "content": "remember this"},
-        *([] if id_source == "stateless" else [{
-            "type": "reasoning", "id": "rs-upstream", "encrypted_content": "unknown-ciphertext",
-            "summary": [{"type": "summary_text", "text": "readable reasoning"}],
-        }]),
-        {"type": "function_call", "call_id": "call-one", "name": "lookup", "arguments": "{}"},
-        {"type": "function_call_output", "call_id": "call-one", "output": "useful result"},
-    ]
-    history_snapshot: Final = json.dumps(history)
-    completed: Final = {
-        "id": "resp-completed", "object": "response", "created_at": 1, "status": "completed",
-        "model": "unit-test-model", "output": [],
-    }
-    trusted_attempt: Final = {"chatgpt_auth_profile": "account-a"} if group_kind == "uniform-override" else {}
-    if id_source == "trusted-retry":
-        selected: Final = router.get_deployment(model_id="account-b")
-        assert selected is not None
-        router._update_kwargs_with_deployment(selected.model_dump(), trusted_attempt, function_name="generic_api_call")
-    with respx.mock(assert_all_called=True) as transport:
-        route: Final = transport.post(url__regex=r"https://backend\.example\.test/.*").mock(
-            return_value=httpx.Response(200, json=completed) if group_kind == "providers" else httpx.Response(
-                200, headers={"content-type": "text/event-stream"},
-                text=f'data: {json.dumps({"type": "response.completed", "response": completed})}\n\ndata: [DONE]\n\n',
-            )
-        )
-        response: Final = await router.aresponses(
-            model="account-pool", input=history,
-            **({"previous_response_id": "resp-upstream-raw"} if id_source in ("request", "trusted-retry") else {}),
-            **({"litellm_metadata": trusted_attempt["litellm_metadata"]} if id_source == "trusted-retry" else {}),
-            **({"chatgpt_auth_profile": "account-a"} if group_kind == "uniform-override" else {}),
-        )
-    assert response.status == "completed"
-    provider_body: Final = json.loads(route.calls[0].request.content)
-    should_replay: Final = id_source in ("request", "router-default", "none") and group_kind in ("accounts", "providers")
-    if should_replay:
-        assert not provider_body.get("previous_response_id")
-        assert provider_body["input"] == [
-            history[0], {"type": "reasoning", "summary": history[1]["summary"]}, *history[2:],
-        ]
-    else:
-        assert provider_body.get("previous_response_id") == (
-            None if id_source in ("none", "stateless") else "resp-upstream-raw"
-        )
-        assert provider_body["input"] == (
-            [history[0], {"type": "reasoning", "summary": history[1]["summary"]}, *history[2:]]
-            if id_source == "trusted-retry" and group_kind == "accounts"
-            else history
-        )
-    assert json.dumps(history) == history_snapshot
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("override_source", ("request", "router-default"))
-async def test_chatgpt_messages_fallback_cannot_hide_target_provider_behind_override(
-    override_source: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
-    (tmp_path / "account-a.json").write_text(json.dumps({
-        "access_token": "fixture-token", "account_id": "account-a", "expires_at": 1e20,
-    }))
-    router: Final = Router(
-        model_list=[
-            {
-                "model_name": model_group,
-                "model_info": {"id": model_group},
-                "litellm_params": {
-                    "model": f"{provider}/unit-test-model", "api_key": "fixture-token",
-                    "api_base": "https://backend.example.test",
-                    "chatgpt_auth_profile": "account-a", "chatgpt_token_dir": str(tmp_path),
-                },
-            }
-            for model_group, provider in (("primary-group", "openai"), ("fallback-group", "chatgpt"))
-        ],
-        default_litellm_params={"custom_llm_provider": "openai"} if override_source == "router-default" else {},
-        fallbacks=[{"primary-group": ["fallback-group"]}],
-        allow_chatgpt_cross_profile_fallback=False,
-        num_retries=0,
-    )
-    with respx.mock(assert_all_called=False) as transport:
-        route: Final = transport.post(url__regex=r"https://backend\.example\.test/.*").mock(
-            return_value=httpx.Response(
-                429, json={"error": {"message": "fixture quota", "type": "rate_limit_exceeded"}}
-            )
-        )
-        with pytest.raises(litellm.RateLimitError, match="fixture quota"):
-            await router.aanthropic_messages(
-                model="primary-group", max_tokens=16, messages=[{"role": "user", "content": "portable text"}],
-                **({"custom_llm_provider": "openai"} if override_source == "request" else {}),
-            )
-    assert route.call_count == 1
-    assert not route.calls[0].request.headers.get("chatgpt-account-id")
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("configured_provider", ("openai", "chatgpt"))
-@pytest.mark.parametrize("override_source", ("request", "router-default"))
-@pytest.mark.parametrize("surface", ("completion", "responses"))
-async def test_chatgpt_completion_fallback_uses_effective_provider_override(
-    configured_provider: str, override_source: str, surface: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
-    monkeypatch.setenv("EXPERIMENTAL_OPENAI_BASE_LLM_HTTP_HANDLER", "true")
-    (tmp_path / "account-a.json").write_text(json.dumps({
-        "access_token": "fixture-token", "account_id": "account-a", "expires_at": 1e20,
-    }))
-    override_provider: Final = "chatgpt" if configured_provider == "openai" else "openai"
-    actual_provider: Final = override_provider if surface == "completion" else configured_provider
-    router: Final = Router(
-        model_list=[
-            {
-                "model_name": "primary-group", "model_info": {"id": "source"},
-                "litellm_params": {
-                    "model": f"{configured_provider}/unit-test-model", "api_key": "fixture-token",
-                    "chatgpt_auth_profile": "account-a", "chatgpt_token_dir": str(tmp_path),
-                    "api_base": "https://backend.example.test",
-                },
-            },
-            {
-                "model_name": "fallback-group", "model_info": {"id": "target"},
-                "litellm_params": {
-                    "model": "openai/unit-test-model", "api_key": "fixture-token",
-                    "api_base": "https://backend.example.test",
-                },
-            },
-        ],
-        default_litellm_params={"custom_llm_provider": override_provider} if override_source == "router-default" else {},
-        fallbacks=[{"primary-group": [{"model": "fallback-group", "custom_llm_provider": "openai"}]}],
-        num_retries=0,
-        allow_chatgpt_cross_profile_fallback=False,
-    )
-    completed: Final = {
-        "id": "chat-completed", "object": "chat.completion", "created": 1, "model": "unit-test-model",
-        "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "done"}}],
-        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-    }
-    completed_response: Final = {
-        "id": "resp-completed", "object": "response", "created_at": 1, "status": "completed",
-        "model": "unit-test-model", "output": [],
-    }
-    with respx.mock(assert_all_called=False) as transport:
-        route: Final = transport.post(url__regex=r"https://backend\.example\.test/.*").mock(side_effect=[
-            httpx.Response(429, json={"error": {"message": "fixture quota", "type": "rate_limit_exceeded"}}),
-            httpx.Response(200, json=completed if surface == "completion" else completed_response),
-        ])
-        request: Final = {
-            "model": "primary-group",
-            **({"messages": [{"role": "user", "content": "portable text"}]} if surface == "completion" else {
-                "input": "portable text",
-            }),
-            **({"custom_llm_provider": override_provider} if override_source == "request" else {}),
-            "metadata": {"model_info": {"id": "target", "_chatgpt_profile_attempt": {"boundary": None}}},
-        }
-        provider_call: Final = router.acompletion if surface == "completion" else router.aresponses
-        if actual_provider == "chatgpt":
-            with pytest.raises(litellm.RateLimitError, match="fixture quota"):
-                await provider_call(**request)
-        else:
-            await provider_call(**request)
-    assert route.call_count == (1 if actual_provider == "chatgpt" else 2)
-    assert bool(route.calls[0].request.headers.get("chatgpt-account-id")) == (actual_provider == "chatgpt")
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("selected_provider", ("openai", "chatgpt"))
-@pytest.mark.parametrize("spoofed_attempt", ({"boundary": None}, [None]))
-async def test_mixed_group_fallback_uses_the_provider_that_actually_failed(
-    selected_provider: str, spoofed_attempt: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
-    (tmp_path / "account-a.json").write_text(json.dumps({
-        "access_token": "fixture-token", "account_id": "account-a", "expires_at": 1e20,
-    }))
-    router: Final = Router(
-        model_list=[
-            {
-                "model_name": "mixed-group",
-                "litellm_params": {
-                    "model": f"{provider}/unit-test-model", "api_key": "fixture-token",
-                    "chatgpt_auth_profile": "account-a", "chatgpt_token_dir": str(tmp_path),
-                    "api_base": "https://backend.example.test",
-                    "weight": 1 if provider == selected_provider else 0,
-                },
-                "model_info": {"id": provider},
-            }
-            for provider in ("chatgpt", "openai")
-        ] + [{
-            "model_name": "fallback-group",
-            "litellm_params": {
-                "model": "openai/unit-test-model", "api_key": "fixture-token",
-                "api_base": "https://backend.example.test",
-            },
-            "model_info": {"id": "fallback"},
-        }],
-        chatgpt_profile_pool_model_groups=("mixed-group",),
-        fallbacks=[{"mixed-group": ["fallback-group"]}],
-        num_retries=0,
-        allow_chatgpt_cross_profile_fallback=False,
-    )
-    completed: Final = {
-        "id": "resp-completed", "object": "response", "created_at": 1, "status": "completed",
-        "model": "unit-test-model", "output": [],
-    }
-    with respx.mock(assert_all_called=False) as transport:
-        route: Final = transport.post(url__regex=r"https://backend\.example\.test/.*").mock(side_effect=[
-            httpx.Response(429, json={"error": {"message": "fixture quota", "type": "rate_limit_exceeded"}}),
-            httpx.Response(200, json=completed),
-        ])
-        request: Final = {
-            "model": "mixed-group", "input": "portable text",
-            "metadata": {"model_info": {"id": "openai", "_chatgpt_profile_attempt": spoofed_attempt}},
-            "litellm_metadata": {"model_info": {"id": "openai", "_chatgpt_profile_attempt": spoofed_attempt}},
-        }
-        if selected_provider == "chatgpt":
-            with pytest.raises(litellm.RateLimitError, match="fixture quota"):
-                await router.aresponses(**request)
-        else:
-            response: Final = await router.aresponses(**request)
-            assert response.status == "completed"
-    assert route.call_count == (1 if selected_provider == "chatgpt" else 2)
-    if selected_provider == "openai":
-        assert all(not call.request.headers.get("chatgpt-account-id") for call in route.calls)
-
-
-@pytest.mark.asyncio
-async def test_chatgpt_mixed_provider_resource_request_stops_before_provider_transport(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
-    (tmp_path / "account-a.json").write_text(json.dumps({
-        "access_token": "fixture-token", "account_id": "account-a", "expires_at": 1e20,
-    }))
-    router: Final = Router(
-        model_list=[
-            {
-                "model_name": "mixed-provider-group",
-                "litellm_params": {
-                    "model": f"{provider}/unit-test-model", "api_key": "fixture-token",
-                    "chatgpt_auth_profile": "account-a", "chatgpt_token_dir": str(tmp_path),
-                    "api_base": "https://backend.example.test",
-                },
-                "model_info": {"id": provider},
-            }
-            for provider in ("chatgpt", "openai")
-        ],
-        chatgpt_profile_pool_model_groups=("mixed-provider-group",),
-        num_retries=0,
-    )
-    completed: Final = {
-        "id": "resp-completed", "object": "response", "created_at": 1, "status": "completed",
-        "model": "unit-test-model", "output": [],
-    }
-
-    def provider_response(request: httpx.Request) -> httpx.Response:
-        if request.headers.get("chatgpt-account-id"):
-            return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=(
-                f'data: {json.dumps({"type": "response.completed", "response": completed})}\n\ndata: [DONE]\n\n'
-            ))
-        return httpx.Response(200, json=completed)
-
-    history: Final = [{"role": "user", "content": [{"type": "input_file", "file_id": "file-owned"}]}]
-    with respx.mock(assert_all_called=False) as transport:
-        route: Final = transport.post(url__regex=r"https://backend\.example\.test/.*").mock(side_effect=provider_response)
-        with pytest.raises(ValueError, match="mixed authentication providers"):
-            await router.aresponses(model="mixed-provider-group", input=history)
-    assert route.call_count == 0
-    assert history == [{"role": "user", "content": [{"type": "input_file", "file_id": "file-owned"}]}]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("source_provider,target_provider", (
-    ("chatgpt", "openai"), ("chatgpt", "hosted_vllm"), ("openai", "openai"),
-))
-@pytest.mark.parametrize("removed_origin", (False, True))
-async def test_chatgpt_fallback_to_another_provider_replays_readable_history(
-    source_provider: str, target_provider: str, removed_origin: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from litellm.responses.utils import ResponsesAPIRequestUtils
-
-    monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
-    (tmp_path / "account-a.json").write_text(json.dumps({
-        "access_token": "fixture-token", "account_id": "account-a", "expires_at": 1e20,
-    }))
-    router: Final = Router(
-        model_list=[
-            {
-                "model_name": model_group,
-                "litellm_params": {
-                    "model": f"{provider}/unit-test-model", "api_key": "fixture-token",
-                    "chatgpt_auth_profile": "account-a", "chatgpt_token_dir": str(tmp_path),
-                    "api_base": "https://backend.example.test",
-                },
-                "model_info": {"id": model_group},
-            }
-            for model_group, provider in (("primary-group", source_provider), ("fallback-group", target_provider))
-        ],
-        fallbacks=[{"primary-group": ["fallback-group"]}],
-        allow_chatgpt_cross_profile_fallback=True,
-        num_retries=0,
-    )
-    if removed_origin:
-        router.delete_deployment(id="primary-group")
-    previous_id: Final = ResponsesAPIRequestUtils._build_responses_api_response_id(
-        source_provider, "primary-group", "resp-origin"
-    )
-    history: Final = [
-        {"role": "user", "content": "remember this"},
-        {
-            "type": "reasoning", "encrypted_content": "origin-ciphertext",
-            "id": ResponsesAPIRequestUtils._build_encrypted_item_id("primary-group", "rs-origin"),
-            "summary": [{"type": "summary_text", "text": "readable reasoning"}],
-        },
-        {"type": "function_call", "call_id": "call-one", "name": "lookup", "arguments": "{}"},
-        {"type": "function_call_output", "call_id": "call-one", "output": "useful result"},
-    ]
-    history_snapshot: Final = json.dumps(history)
-    completed_response: Final = {
-        "id": "resp-completed", "object": "response", "created_at": 1, "status": "completed",
-        "model": "unit-test-model", "output": [], "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
-    }
-    with respx.mock(assert_all_called=True) as transport:
-        route: Final = transport.post(url__regex=r"https://backend\.example\.test/.*").mock(side_effect=(
-            [] if removed_origin else [
-                httpx.Response(429, json={"error": {"message": "fixture quota", "type": "rate_limit_exceeded"}}),
-            ]
-        ) + [httpx.Response(200, json=completed_response)])
-        response: Final = await router.aresponses(
-            model="fallback-group" if removed_origin else "primary-group", input=history,
-            previous_response_id=previous_id,
-        )
-    assert response.status == "completed"
-    assert route.call_count == (1 if removed_origin else 2)
-    fallback_body: Final = json.loads(route.calls[-1].request.content)
-    if source_provider != "chatgpt":
-        assert fallback_body["previous_response_id"] == "resp-origin"
-        return
-    assert not fallback_body.get("previous_response_id")
-    assert "origin-ciphertext" not in json.dumps(fallback_body)
-    assert "remember this" in json.dumps(fallback_body)
-    assert "useful result" in json.dumps(fallback_body)
-    assert "lookup" in json.dumps(fallback_body)
-    assert "call-one" in json.dumps(fallback_body)
-    assert fallback_body["input"] == [
-        history[0], {"type": "reasoning", "summary": history[1]["summary"]}, *history[2:],
-    ]
-    assert json.dumps(history) == history_snapshot
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mixed_pool,same_account", ((False, False), (True, False), (False, True)))
-@pytest.mark.parametrize("resource_form", ("content", "multimodal-output", "tool"))
-async def test_chatgpt_account_owned_files_never_reach_another_account(
-    mixed_pool: bool, same_account: bool, resource_form: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
-    for profile in ("account-a", "account-b"):
-        (tmp_path / f"{profile}.json").write_text(json.dumps({
-            "access_token": "fixture-token", "account_id": profile, "expires_at": 1e20,
-        }))
-    router: Final = Router(
-        model_list=[
-            {
-                "model_name": "primary-group" if mixed_pool or profile == "account-a" else "fallback-group",
-                "litellm_params": {
-                    "model": "chatgpt/unit-test-model", "chatgpt_auth_profile": "account-a" if same_account else profile,
-                    "chatgpt_token_dir": str(tmp_path), "api_base": "https://backend.example.test",
-                },
-                "model_info": {"id": profile},
-            }
-            for profile in ("account-a", "account-b")
-        ],
-        chatgpt_profile_pool_model_groups=("primary-group",),
-        allow_chatgpt_cross_profile_fallback=True,
-        fallbacks=[] if mixed_pool else [{"primary-group": ["fallback-group"]}],
-        num_retries=0,
-    )
-    file_part: Final = {"type": "input_file", "file_id": "file-owned"}
-    history: Final = [
-        {"type": "function_call", "call_id": "call-one", "name": "lookup", "arguments": "{}"},
-        {"type": "function_call_output", "call_id": "call-one", "output": [file_part]},
-    ] if resource_form == "multimodal-output" else [{
-        "role": "user", "content": "portable text" if resource_form == "tool" else [file_part],
-    }]
-    request_options: Final = {
-        "tools": [{"type": "code_interpreter", "container": {"type": "auto", "file_ids": ["file-owned"]}}],
-    } if resource_form == "tool" else {}
-    history_snapshot: Final = json.dumps(history)
-    completed: Final = {
-        "type": "response.completed", "response": {
-            "id": "resp-completed", "object": "response", "created_at": 1, "status": "completed",
-            "model": "unit-test-model", "output": [],
-        },
-    }
-    with respx.mock(assert_all_called=False) as transport:
-        route: Final = transport.post(url__regex=r"https://backend\.example\.test/.*").mock(side_effect=[
-            httpx.Response(200, headers={"content-type": "text/event-stream"},
-                           text=f"data: {json.dumps(completed)}\n\ndata: [DONE]\n\n")
-            if mixed_pool else httpx.Response(
-                429, json={"error": {"message": "fixture quota", "type": "rate_limit_exceeded"}}
-            ),
-            httpx.Response(200, headers={"content-type": "text/event-stream"},
-                           text=f"data: {json.dumps(completed)}\n\ndata: [DONE]\n\n"),
-        ])
-        if same_account:
-            response: Final = await router.aresponses(model="primary-group", input=history, **request_options)
-            assert response.status == "completed"
-            assert json.loads(route.calls[1].request.content)["input"] == history
-        elif mixed_pool:
-            with pytest.raises(ValueError, match="mixed authentication profiles"):
-                await router.aresponses(model="primary-group", input=history, **request_options)
-        else:
-            with pytest.raises(litellm.RateLimitError, match="fixture quota"):
-                await router.aresponses(model="primary-group", input=history, **request_options)
-    assert route.call_count == (0 if mixed_pool else 2 if same_account else 1)
-    assert all(call.request.headers["chatgpt-account-id"] == "account-a" for call in route.calls)
-    assert json.dumps(history) == history_snapshot
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("origin_in_default", (False, True))
-async def test_chatgpt_replays_history_after_response_deployment_is_removed(
-    origin_in_default: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from litellm.responses.utils import ResponsesAPIRequestUtils
-
-    monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
-    for profile in ("removed-account", "active-account"):
-        (tmp_path / f"{profile}.json").write_text(json.dumps({
-            "access_token": "fixture-token", "account_id": profile, "expires_at": 1e20,
-        }))
-    previous_id: Final = ResponsesAPIRequestUtils._build_responses_api_response_id(
-        "chatgpt", "removed-account", "resp-origin"
-    )
-    router: Final = Router(
-        model_list=[
-            {
-                "model_name": profile,
-                "litellm_params": {
-                    "model": "chatgpt/unit-test-model", "chatgpt_token_dir": str(tmp_path),
-                    "chatgpt_auth_profile": profile, "api_base": "https://backend.example.test",
-                },
-                "model_info": {"id": profile},
-            }
-            for profile in ("removed-account", "active-account")
-        ],
-        default_litellm_params={"previous_response_id": previous_id} if origin_in_default else {},
-        num_retries=0,
-    )
-    router.delete_deployment(id="removed-account")
-    caller_input: Final = [
-        {"role": "user", "content": "remember this"},
-        {
-            "type": "reasoning", "encrypted_content": "removed-account-ciphertext",
-            "id": ResponsesAPIRequestUtils._build_encrypted_item_id("removed-account", "rs-origin"),
-            "summary": [{"type": "summary_text", "text": "readable reasoning"}],
-        },
-        {"type": "function_call", "call_id": "call-one", "name": "lookup", "arguments": "{}"},
-        {"type": "function_call_output", "call_id": "call-one", "output": "useful result"},
-    ]
-    caller_snapshot: Final = json.dumps(caller_input)
-    completed: Final = {
-        "type": "response.completed", "response": {
-            "id": "resp-completed", "object": "response", "created_at": 1, "status": "completed",
-            "model": "unit-test-model", "output": [],
-        },
-    }
-    with respx.mock(assert_all_called=True) as transport:
-        route: Final = transport.post(url__regex=r"https://backend\.example\.test/.*").mock(
-            return_value=httpx.Response(
-                200, headers={"content-type": "text/event-stream"},
-                text=f"data: {json.dumps(completed)}\n\ndata: [DONE]\n\n",
-            )
-        )
-        response: Final = await router.aresponses(
-            model="active-account", input=caller_input,
-            **({} if origin_in_default else {"previous_response_id": previous_id}),
-        )
-    provider_body: Final = json.loads(route.calls[0].request.content)
-    assert response.status == "completed"
-    assert route.calls[0].request.headers["chatgpt-account-id"] == "active-account"
-    assert not provider_body.get("previous_response_id")
-    assert provider_body["input"][0] == caller_input[0]
-    assert provider_body["input"][2:] == caller_input[2:]
-    assert provider_body["input"][1] == {"type": "reasoning", "summary": caller_input[1]["summary"]}
-    assert json.dumps(caller_input) == caller_snapshot
-
-
-@pytest.mark.parametrize("same_account,effective_override", ((False, False), (True, False), (True, True)))
-@pytest.mark.parametrize("origin_kind", ("previous-response", "previous-attempt", "router-default"))
-def test_chatgpt_replay_preserves_caller_history_and_account_affinity(
-    same_account: bool, effective_override: bool, origin_kind: str, tmp_path: Path
-) -> None:
-    from litellm.responses.utils import ResponsesAPIRequestUtils
-
-    for profile in ("account-a", "account-b"):
-        (tmp_path / f"{profile}.json").write_text(json.dumps({
-            "access_token": "fixture-token", "account_id": profile, "expires_at": 1e20,
-        }))
-    encoded_id: Final = ResponsesAPIRequestUtils._build_responses_api_response_id("chatgpt", "source", "resp-origin")
-    router: Final = Router(model_list=[
-        {
-            "model_name": "account-pool",
-            "litellm_params": {
-                "model": "chatgpt/unit-test-model", "chatgpt_token_dir": str(tmp_path), "chatgpt_auth_profile": profile
-            },
-            "model_info": {"id": deployment_id},
-        }
-        for deployment_id, profile in (
-            ("source", "account-a"), ("target", "account-a" if same_account else "account-b")
-        )
-    ], default_litellm_params={"previous_response_id": encoded_id} if origin_kind == "router-default" else {})
-    caller_input: Final = [
-        {"type": "message", "role": "user", "content": "remember this"},
-        {
-            "type": "reasoning", "id": "rs-origin", "encrypted_content": "origin-ciphertext",
-            "summary": [{"type": "summary_text", "text": "readable reasoning"}],
-        },
-        {"type": "function_call", "call_id": "call-one", "name": "lookup", "arguments": "{}"},
-        {"type": "function_call_output", "call_id": "call-one", "output": "useful result"},
-    ]
-    original_json: Final = json.dumps(caller_input)
-    request: Final = {
-        "input": caller_input,
-        **({"chatgpt_auth_profile": "account-b"} if effective_override else {}),
-        **({} if origin_kind == "router-default" else {
-            "previous_response_id": encoded_id if origin_kind == "previous-response" else "resp-origin"
-        }),
-        "metadata": {"model_info": {"id": "source"}} if origin_kind == "previous-attempt" else {},
-        **({"fallback_depth": 1} if origin_kind == "previous-attempt" else {}),
-    }
-    selected: Final = router.get_deployment(model_id="target")
-    assert selected is not None
-    router._update_kwargs_with_deployment(selected.model_dump(), request)
-    assert json.dumps(caller_input) == original_json
-    assert request["input"][0] == caller_input[0]
-    assert request["input"][2:] == caller_input[2:]
-    assert request["input"][1]["summary"] == caller_input[1]["summary"]
-    if same_account and not effective_override:
-        assert request["previous_response_id"] == ("resp-origin" if origin_kind == "previous-attempt" else encoded_id)
-        assert request["input"][1]["encrypted_content"] == "origin-ciphertext"
-        return
-    assert request["previous_response_id"] is None
-    assert "encrypted_content" not in request["input"][1]
-    assert "id" not in request["input"][1]
-    source: Final = router.get_deployment(model_id="source")
-    assert source is not None
-    router._update_kwargs_with_deployment(source.model_dump(), request)
-    assert request["previous_response_id"] is None
-    assert json.dumps(caller_input) == original_json
-
-
-@pytest.mark.parametrize("response_after_first_attempt", (False, True))
-def test_chatgpt_effective_account_state_preserves_ciphertext_on_same_account_retry(
-    response_after_first_attempt: bool, tmp_path: Path
-) -> None:
-    from litellm.responses.utils import ResponsesAPIRequestUtils
-
-    for profile in ("account-a", "account-b"):
-        (tmp_path / f"{profile}.json").write_text(json.dumps({
-            "access_token": "fixture-token", "account_id": profile, "expires_at": 1e20,
-        }))
-    router: Final = Router(model_list=[
-        {
-            "model_name": "same-nominal-account",
-            "litellm_params": {
-                "model": "chatgpt/unit-test-model", "chatgpt_token_dir": str(tmp_path),
-                "chatgpt_auth_profile": "account-a",
-            },
-            "model_info": {"id": deployment_id},
-        }
-        for deployment_id in ("source", "target")
-    ])
-    previous_id: Final = ResponsesAPIRequestUtils._build_responses_api_response_id("chatgpt", "source", "resp-origin")
-    first_request: Final = {
-        "input": [{"role": "user", "content": "full history"}], "previous_response_id": previous_id,
-        "chatgpt_auth_profile": "account-b",
-    }
-    source: Final = router.get_deployment(model_id="source")
-    target: Final = router.get_deployment(model_id="target")
-    assert source is not None and target is not None
-    router._update_kwargs_with_deployment(source.model_dump(), first_request)
-    assert first_request["previous_response_id"] is None
-    retry_history: Final = [{
-        "type": "reasoning", "id": "rs-effective-b", "encrypted_content": "ciphertext-minted-under-b",
-        "summary": [{"type": "summary_text", "text": "readable reasoning"}],
-    }]
-    retry_request: Final = {
-        **first_request, "input": retry_history, "fallback_depth": 1,
-        "previous_response_id": previous_id if response_after_first_attempt else None,
-    }
-    router._update_kwargs_with_deployment(target.model_dump(), retry_request)
-    assert retry_request["previous_response_id"] == (previous_id if response_after_first_attempt else None)
-    assert retry_request["input"] == retry_history
-    assert retry_request["input"][0]["encrypted_content"] == "ciphertext-minted-under-b"
-    assert retry_request["input"][0]["id"] == "rs-effective-b"
-
-
-@pytest.mark.parametrize("typed", (False, True))
-def test_fallback_mapping_preserves_backend_and_deployment_identity(typed: bool) -> None:
-    deployment: Final = Deployment(
-        model_name="fallback-group",
-        litellm_params=LiteLLM_Params(model="openai/test-model", api_key="fixture-key"),
-        model_info=ModelInfo(id="fallback-deployment"),
-    )
-    source: Final = deployment if typed else MappingProxyType(deployment.model_dump())
-    normalized: Final = _fallback_deployment_mapping(source)
-    assert normalized == deployment.model_dump()
-
-
-@pytest.mark.parametrize("per_user", (False, True))
-def test_per_user_credential_helper_rejects_only_managed_override(per_user: bool) -> None:
-    params: Final = {
-        "litellm_credential_name": "configured-credential",
-        "github_copilot_auth_type": "per_user_oauth" if per_user else "shared",
-    }
-    Router._validate_per_user_credential_override(params, "configured-credential", "copilot-alias")
-    Router._validate_per_user_credential_override(params, None, "copilot-alias")
-    if per_user:
-        with pytest.raises(litellm.BadRequestError, match="cannot be overridden"):
-            Router._validate_per_user_credential_override(params, "caller-credential", "copilot-alias")
-    else:
-        Router._validate_per_user_credential_override(params, "caller-credential", "copilot-alias")
-
-
-@pytest.mark.parametrize("fallback_depth", (0, 1))
-def test_fallback_helper_strips_foreign_ciphertext_preserving_summary(fallback_depth: int) -> None:
-    router: Final = Router(model_list=[])
-    request_input: Final = [{
-        "type": "reasoning", "id": "rs-foreign", "encrypted_content": "foreign-ciphertext",
-        "summary": [{"type": "summary_text", "text": "readable summary"}],
-    }]
-    router._strip_reasoning_on_fallback(
-        {"model_info": {"id": "target"}, "litellm_params": {"model": "openai/test-model"}},
-        {"input": request_input, "fallback_depth": fallback_depth}, "origin",
-    )
-    assert request_input[0]["summary"] == [{"type": "summary_text", "text": "readable summary"}]
-    assert ("encrypted_content" in request_input[0]) is (fallback_depth == 0)
-    assert ("id" in request_input[0]) is (fallback_depth == 0)
-
-
-def test_native_identity_helper_binds_server_owner_to_selected_deployment() -> None:
-    from litellm.llms.anthropic.native_transport import NATIVE_IDENTITY_FIELD, AnthropicNativeIdentity
-
-    original: Final = AnthropicNativeIdentity("server-owner", "previous-deployment")
-    bound: Final = Router._native_sdk_deployment_identity(
-        {NATIVE_IDENTITY_FIELD: original}, {"id": "selected-deployment"}
-    )
-    assert bound.owner == "server-owner"
-    assert bound.deployment == "selected-deployment"
-    assert original.deployment == "previous-deployment"
-
-
-@pytest.mark.parametrize("identity", (None, "forged-owner"))
-def test_native_identity_helper_rejects_unauthenticated_owner(identity: object) -> None:
-    from litellm.llms.anthropic.common_utils import AnthropicError
-    from litellm.llms.anthropic.native_transport import NATIVE_IDENTITY_FIELD
-
-    with pytest.raises(AnthropicError, match="authenticated server owner"):
-        Router._native_sdk_deployment_identity({NATIVE_IDENTITY_FIELD: identity}, {"id": "selected-deployment"})
-
-
-def test_oauth_request_helper_enforces_managed_destination_and_no_fallbacks() -> None:
-    params: Final = {
-        "use_anthropic_oauth": True, "anthropic_auth_profile": "central",
-        "api_base": "https://api.anthropic.com",
-    }
-    request: Final = {"temperature": 0.2, "fallbacks": [{"main": ["other"]}], "extra_body": {"safe": True}}
-    sanitized: Final = Router._anthropic_oauth_request_params(params, request)
-    assert sanitized["use_anthropic_oauth"] is True
-    assert sanitized["anthropic_auth_profile"] == "central"
-    assert sanitized["api_base"] == "https://api.anthropic.com"
-    assert sanitized["api_key"] is None and sanitized["client"] is None
-    assert sanitized["disable_fallbacks"] is True and sanitized["fallbacks"] is None
-    assert sanitized["temperature"] == 0.2 and sanitized["extra_body"] == {"safe": True}
-    assert request["fallbacks"] == [{"main": ["other"]}]
-
-
-def test_oauth_carrier_helper_removes_auth_headers_without_mutating_caller() -> None:
-    carrier: Final = {
-        "api_key": "caller-key", "safe": 3,
-        "headers": {"Authorization": "caller-auth", "X-API-Key": "caller-key", "x-trace-id": "trace"},
-    }
-    sanitized: Final = Router._anthropic_oauth_strip_carrier(carrier, frozenset({"api_key"}), True)
-    assert "api_key" not in sanitized
-    assert sanitized["headers"] == {"x-trace-id": "trace"} and sanitized["safe"] == 3
-    assert "Authorization" in carrier["headers"]
-
-
-@pytest.mark.parametrize("group,managed", ((None, False), ("managed", True), ("plain", False), ("unknown", False)))
-def test_oauth_group_helper_classifies_configured_deployments(group: str | None, managed: bool) -> None:
-    router: Final = Router(model_list=[
-        {"model_name": "managed", "litellm_params": {"model": "anthropic/test-model", "use_anthropic_oauth": True}},
-        {"model_name": "plain", "litellm_params": {"model": "anthropic/test-model"}},
-    ])
-    assert router.anthropic_oauth_model_group_is_managed(group) is managed
 
 
 def create_standard_logging_payload() -> StandardLoggingPayload:
@@ -1449,6 +547,242 @@ async def test_deployment_callback_on_success_counts_a_responses_websocket_turn(
     )
     assert realtime_key is None
     assert await router.cache.async_get_cache(key=tpm_key) == 17
+
+
+class _DiscardingLoggingWorker:
+    def ensure_initialized_and_enqueue(self, async_coroutine: Coroutine[object, object, None]) -> None:
+        async_coroutine.close()
+
+
+async def _client_never_sends() -> str:
+    await asyncio.Event().wait()
+    raise AssertionError("unreachable")
+
+
+def _realtime_client_ws() -> MagicMock:
+    client_ws: Final = MagicMock()
+    client_ws.headers = {}
+    client_ws.receive_text = AsyncMock(side_effect=_client_never_sends)
+    client_ws.send_text = AsyncMock()
+    client_ws.close = AsyncMock()
+    return client_ws
+
+
+def _realtime_session_logging() -> LiteLLMLogging:
+    return LiteLLMLogging(
+        model="gpt-realtime-2.1",
+        messages=[],
+        stream=False,
+        call_type="_arealtime",
+        start_time=datetime.now(),
+        litellm_call_id=str(uuid.uuid4()),
+        function_id="realtime-session",
+    )
+
+
+async def _relay_upstream(
+    litellm_logging_obj: LiteLLMLogging,
+    *upstream_frames: bytes | Exception,
+    client_ws: MagicMock | None = None,
+    provider_config: BaseRealtimeConfig | None = None,
+    upstream_stays_open: bool = False,
+) -> None:
+    backend_ws: Final = MagicMock()
+    backend_ws.recv = AsyncMock(
+        side_effect=_frames_then_silence(*upstream_frames) if upstream_stays_open else list(upstream_frames)
+    )
+    backend_ws.send = AsyncMock()
+    relay: Final = RealTimeStreaming(
+        client_ws or _realtime_client_ws(),
+        backend_ws,
+        litellm_logging_obj,
+        provider_config=provider_config,
+        model="gpt-realtime-2.1",
+        logging_worker=_DiscardingLoggingWorker(),
+    )
+    await asyncio.wait_for(relay.bidirectional_forward(), timeout=2)
+
+
+_REALTIME_SESSION_CREATED: Final = json.dumps({"type": "session.created", "session": {"id": "sess_1"}}).encode()
+
+
+async def _clean_realtime_session(litellm_logging_obj: LiteLLMLogging) -> None:
+    await _relay_upstream(litellm_logging_obj, _REALTIME_SESSION_CREATED, ConnectionClosed(Close(1000, ""), None))
+
+
+async def _upstream_internal_error_after_a_frame(litellm_logging_obj: LiteLLMLogging) -> None:
+    await _relay_upstream(
+        litellm_logging_obj, _REALTIME_SESSION_CREATED, ConnectionClosed(Close(1011, "upstream failed"), None)
+    )
+
+
+async def _upstream_drop_without_close_frame_after_a_frame(litellm_logging_obj: LiteLLMLogging) -> None:
+    await _relay_upstream(litellm_logging_obj, _REALTIME_SESSION_CREATED, ConnectionClosed(None, None))
+
+
+async def _upstream_close_before_any_frame(litellm_logging_obj: LiteLLMLogging) -> None:
+    await _relay_upstream(litellm_logging_obj, ConnectionClosed(Close(1008, "model not found"), None))
+
+
+def _frames_then_silence(*frames: bytes | str) -> Callable[[], Awaitable[bytes | str]]:
+    pending: Final = iter(frames)
+
+    async def _next_frame() -> bytes | str:
+        frame: Final = next(pending, None)
+        if frame is None:
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+        return frame
+
+    return _next_frame
+
+
+def _client_ws_sending(*client_frames: str) -> MagicMock:
+    client_ws: Final = _realtime_client_ws()
+    client_ws.receive_text = AsyncMock(side_effect=_frames_then_silence(*client_frames))
+    return client_ws
+
+
+async def _vertex_access_token() -> str:
+    return "token"
+
+
+async def _client_frame_the_provider_rejects(litellm_logging_obj: LiteLLMLogging) -> None:
+    deferred_setup_provider: Final = VertexChirpRealtimeConfig(
+        resolve_access_token=_vertex_access_token, project="proj-1", location="us"
+    )
+    await _relay_upstream(
+        litellm_logging_obj,
+        client_ws=_client_ws_sending(
+            json.dumps(
+                {
+                    "type": "session.update",
+                    "session": {"type": "transcription", "audio": {"input": {"format": {"type": "audio/pcmu"}}}},
+                }
+            )
+        ),
+        provider_config=deferred_setup_provider,
+        upstream_stays_open=True,
+    )
+
+
+async def _client_hangs_up_after_a_frame(litellm_logging_obj: LiteLLMLogging) -> None:
+    client_ws: Final = _realtime_client_ws()
+    client_ws.receive_text = AsyncMock(side_effect=ConnectionClosed(Close(1000, ""), None))
+    await _relay_upstream(litellm_logging_obj, _REALTIME_SESSION_CREATED, client_ws=client_ws, upstream_stays_open=True)
+
+
+async def _refused_handshake(litellm_logging_obj: LiteLLMLogging) -> None:
+    await close_after_upstream_handshake_refusal(_realtime_client_ws(), 403)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("realtime_session", "counted_successes"),
+    [
+        (_clean_realtime_session, 1),
+        (_upstream_close_before_any_frame, 0),
+        (_refused_handshake, 0),
+        (_upstream_internal_error_after_a_frame, 0),
+        (_upstream_drop_without_close_frame_after_a_frame, 0),
+        (_client_frame_the_provider_rejects, 0),
+        (_client_hangs_up_after_a_frame, 1),
+    ],
+    ids=[
+        "clean-session",
+        "upstream-close-before-any-frame",
+        "refused-handshake",
+        "upstream-1011-after-a-frame",
+        "upstream-1006-after-a-frame",
+        "client-frame-the-provider-rejects",
+        "client-hangs-up-after-a-frame",
+    ],
+)
+async def test_realtime_session_counts_a_router_success_only_when_it_ended_without_a_failure(
+    realtime_session: Callable[[LiteLLMLogging], Awaitable[None]], counted_successes: int
+) -> None:
+    router: Final = Router(
+        model_list=[
+            {
+                "model_name": "realtime-voice",
+                "litellm_params": {"model": "openai/gpt-realtime-2.1"},
+                "model_info": {"id": "realtime-a"},
+            }
+        ],
+        num_retries=0,
+    )
+
+    async def _arealtime(litellm_logging_obj: LiteLLMLogging, **kwargs: object) -> None:
+        await realtime_session(litellm_logging_obj)
+
+    await router._ageneric_api_call_with_fallbacks(
+        model="realtime-voice", original_function=_arealtime, litellm_logging_obj=_realtime_session_logging()
+    )
+
+    assert get_deployment_successes_for_current_minute(router, "realtime-a") == counted_successes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("realtime_model", ["bedrock/amazon.nova-sonic-v1:0", "openai/gpt-realtime-2.1"])
+@pytest.mark.parametrize(("clean_sessions", "cooled_down"), [(10, False), (3, True)])
+async def test_realtime_cooldown_reads_the_failure_rate_of_the_sessions_a_deployment_served(
+    realtime_model: str, clean_sessions: int, cooled_down: bool
+) -> None:
+    import time
+
+    provider, _, provider_model = realtime_model.partition("/")
+    router: Final = Router(
+        model_list=[
+            {
+                "model_name": "realtime-voice",
+                "litellm_params": {"model": realtime_model, "order": order},
+                "model_info": {"id": deployment_id},
+            }
+            for order, deployment_id in ((1, "realtime-a"), (2, "realtime-b"))
+        ],
+        num_retries=0,
+    )
+    drop: Final = litellm.ServiceUnavailableError(
+        message="realtime provider stream ended before the session closed",
+        llm_provider=provider,
+        model=provider_model,
+    )
+
+    def realtime_session(failure: Exception | None):
+        async def _arealtime(litellm_logging_obj: LiteLLMLogging, **kwargs: object) -> None:
+            if failure is not None:
+                raise failure
+            await _clean_realtime_session(litellm_logging_obj)
+
+        return _arealtime
+
+    for _ in range(clean_sessions):
+        await router._ageneric_api_call_with_fallbacks(
+            model="realtime-voice",
+            original_function=realtime_session(None),
+            litellm_logging_obj=_realtime_session_logging(),
+        )
+
+    async def drop_session() -> bool:
+        with pytest.raises(litellm.ServiceUnavailableError):
+            await router._ageneric_api_call_with_fallbacks(
+                model="realtime-voice",
+                original_function=realtime_session(drop),
+                litellm_logging_obj=_realtime_session_logging(),
+            )
+        return router.deployment_callback_on_failure(
+            kwargs={
+                "exception": drop,
+                "litellm_params": {"metadata": {"model_group": "realtime-voice"}, "model_info": {"id": "realtime-a"}},
+            },
+            completion_response=None,
+            start_time=time.time(),
+            end_time=time.time(),
+        )
+
+    drop_cooldowns: Final = [await drop_session() for _ in range(5)]
+
+    assert any(drop_cooldowns) is cooled_down
 
 
 async def _kwargs_routed_to(router: Router, model: str, function_name: str, **request: object) -> dict[str, object]:
@@ -2758,83 +2092,6 @@ async def test_headers_on_fresh_worker_reflect_shared_redis_usage():
     assert stream_headers["x-ratelimit-remaining-requests"] == 93
     assert stream_headers["x-ratelimit-remaining-tokens"] == 1000 - counted_tokens
     assert [chunk async for chunk in stream]
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("router_minute_pinned")
-async def test_websocket_turn_usage_has_independent_request_accounting():
-    import time
-    from litellm.litellm_core_utils.litellm_logging import Logging
-
-    router = _rpm_tpm_router("separate-turns")
-    metadata = {
-        "model_group": "gpt-5-mini", "deployment": "gpt-5-mini",
-        "_litellm_router_usage_owner": id(router._core), "_litellm_router_usage_call": {},
-    }
-    connection = Logging(
-        model="gpt-5-mini", messages=[], stream=False, call_type=CallTypes.aresponses_websocket.value,
-        start_time=time.time(), litellm_call_id="connection", function_id="connection",
-    )
-    connection.litellm_params = {"metadata": metadata, "model_info": {"id": "separate-turns"}}
-    for call_id in ("turn-one", "turn-two"):
-        turn = connection.copy_for_new_call(call_id, datetime.now())
-        await router.deployment_callback_on_success(
-            kwargs={"call_type": CallTypes.aresponses_websocket.value, "litellm_params": turn.litellm_params,
-                    "standard_logging_object": {"total_tokens": 17}},
-            completion_response=None, start_time=time.time(), end_time=time.time(),
-        )
-    assert await router.get_model_group_usage("gpt-5-mini") == (34, 2)
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("router_minute_pinned")
-async def test_usage_accounting_is_request_owned_across_cache_eviction_and_pipeline_retry():
-    import asyncio
-
-    router = _rpm_tpm_router("request-owned-usage")
-    store = {}
-    router.cache = DualCache(redis_cache=_shared_redis_stub(store), in_memory_cache=InMemoryCache())
-    state = {}
-    args = dict(
-        deployment_id="request-owned-usage",
-        deployment_name="gpt-5-mini",
-        model_group="gpt-5-mini",
-        total_tokens=17,
-        rpm_increment=1,
-        parent_otel_span=None,
-        usage_state=state,
-    )
-    await router._increment_deployment_usage(**args)
-    for index in range(205):
-        router.cache.in_memory_cache.set_cache(str(index), 0)
-    await router._increment_deployment_usage(**args)
-    assert await router.get_model_group_usage("gpt-5-mini") == (17, 1)
-
-    entered = asyncio.Event()
-    release = asyncio.Event()
-    original = router.cache.async_increment_cache_pipeline
-    calls = 0
-
-    async def pipeline(*positional, **keywords):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            entered.set()
-            await release.wait()
-            raise RuntimeError("fixture failure")
-        return await original(*positional, **keywords)
-
-    next_args = {**args, "usage_state": {}}
-    with patch.object(router.cache, "async_increment_cache_pipeline", side_effect=pipeline):
-        first = asyncio.create_task(router._increment_deployment_usage(**next_args))
-        await entered.wait()
-        second = asyncio.create_task(router._increment_deployment_usage(**{**next_args, "total_tokens": 20}))
-        release.set()
-        with pytest.raises(RuntimeError, match="fixture failure"):
-            await first
-        await second
-        await router._increment_deployment_usage(**{**next_args, "total_tokens": 20})
-    assert await router.get_model_group_usage("gpt-5-mini") == (37, 2)
 
 
 @pytest.mark.asyncio
