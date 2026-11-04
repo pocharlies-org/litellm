@@ -670,9 +670,7 @@ async def arealtime_calls(
         provider_config.transform_realtime_calls_response(
             response,
             model_name,
-            litellm_logging_obj.get_router_model_id()
-            if hasattr(litellm_logging_obj, "get_router_model_id")
-            else None,
+            litellm_logging_obj.get_router_model_id() if hasattr(litellm_logging_obj, "get_router_model_id") else None,
             call_headers,
         )
         if provider_config is not None
