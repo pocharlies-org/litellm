@@ -136,7 +136,9 @@ from litellm.types.llms.openai import (
 from litellm.types.llms.xai import RealtimeMeteredUsage
 from litellm.types.rerank import RerankBilledUnits, RerankResponse
 from litellm.types.utils import (
+    DEPLOYMENT_SCOPED_PRICING_FIELDS,
     CallTypesLiteral,
+    CustomPricingLiteLLMParams,
     LiteLLMRealtimeStreamLoggingObject,
     LlmProviders,
     LlmProvidersSet,
@@ -2640,6 +2642,21 @@ def _video_input_image_cost(
 
 
 _LOGGED_LITELLM_PARAMS: Final = TypeAdapter(Mapping[str, object])
+_MODEL_INFO_CUSTOM_PRICING_KEYS: Final = (
+    frozenset(CustomPricingLiteLLMParams.model_fields) | DEPLOYMENT_SCOPED_PRICING_FIELDS
+)
+
+
+def _logged_deployment_model_info(params: Mapping[str, object]) -> Mapping[str, object] | None:
+    return next(
+        (
+            _LOGGED_LITELLM_PARAMS.validate_python(model_info)
+            for key in ("metadata", "litellm_metadata")
+            if isinstance(metadata := params.get(key), Mapping)
+            if isinstance(model_info := metadata.get("model_info"), Mapping)
+        ),
+        None,
+    )
 
 
 def _configured_search_cost_per_query(litellm_logging_obj: LitellmLoggingObject | None) -> float | None:
@@ -2657,21 +2674,24 @@ def _deployment_model_info(
 ) -> ModelInfo | None:
     if not custom_pricing:
         return None
+    metadata_model_info: Final = (
+        _logged_deployment_model_info(litellm_logging_obj.litellm_params)
+        if litellm_logging_obj is not None and litellm_logging_obj.litellm_params
+        else None
+    )
+    if isinstance(metadata_model_info, Mapping) and any(
+        key in metadata_model_info and metadata_model_info[key] is not None for key in _MODEL_INFO_CUSTOM_PRICING_KEYS
+    ):
+        return cast(
+            ModelInfo, metadata_model_info
+        )  # cast-ok: Router supplies deployment ModelInfo with effective prices
     registered_deployment_info: Final = _raw_cost_map_entry(router_model_id) if router_model_id is not None else None
     if registered_deployment_info is not None:
         return cast(ModelInfo, registered_deployment_info)  # cast-ok: router registers deployment prices under its id
-    if litellm_logging_obj is None:
-        return None
-    litellm_params: Final = litellm_logging_obj.litellm_params
-    if not litellm_params:
-        return None
-    return next(
-        (
-            model_info
-            for metadata_key in ("metadata", "litellm_metadata")
-            if (metadata := litellm_params.get(metadata_key)) and (model_info := metadata.get("model_info")) is not None
-        ),
-        None,
+    return (
+        cast(ModelInfo, metadata_model_info)  # cast-ok: Router metadata is the deployment ModelInfo fallback
+        if metadata_model_info is not None
+        else None
     )
 
 

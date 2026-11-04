@@ -204,6 +204,60 @@ def test_logging_success_path_recomputes_registered_deployment_cost_over_zero_st
             litellm.model_cost[deployment_id] = previous
 
 
+def test_router_pricing_metadata_wins_when_deployment_id_collides_with_zero_catalog_key() -> None:
+    """Router-provided rates must win when a deployment id aliases a zero-valued catalog row."""
+    deployment_id = "qwen3.8-flash-next"
+    previous = litellm.model_cost.get(deployment_id)
+    litellm.register_model(
+        {deployment_id: {"litellm_provider": "hosted_vllm", "input_cost_per_token": 0.0, "output_cost_per_token": 0.0}},
+        persist_across_reloads=False,
+    )
+    try:
+        logging_obj = Logging(
+            model=deployment_id,
+            messages=[{"role": "user", "content": "hello"}],
+            stream=False,
+            call_type="completion",
+            start_time=datetime.datetime.now(),
+            litellm_call_id="qwen-collision-regression",
+            function_id="qwen-collision-regression",
+        )
+        logging_obj.update_environment_variables(
+            model=deployment_id,
+            user="",
+            optional_params={},
+            custom_llm_provider="hosted_vllm",
+            litellm_params={
+                "model": "hosted_vllm/qwen3.8-flash-next",
+                "metadata": {
+                    "model_group": deployment_id,
+                    "model_info": {
+                        "id": deployment_id,
+                        "input_cost_per_token": 1.5e-7,
+                        "output_cost_per_token": 4.7e-7,
+                    },
+                },
+            },
+        )
+        response = ModelResponse(
+            model=deployment_id,
+            choices=[{"message": {"role": "assistant", "content": "ok"}}],
+            usage=Usage(prompt_tokens=14, completion_tokens=22, total_tokens=36),
+        )
+        response._hidden_params = {"response_cost": 0.0, "custom_llm_provider": "hosted_vllm"}
+
+        logging_obj._process_hidden_params_and_response_cost(
+            response, datetime.datetime.now(), datetime.datetime.now(), build_logging_payload=False
+        )
+
+        assert logging_obj.model_call_details["response_cost"] == pytest.approx(1.244e-5)
+    finally:
+        if previous is None:
+            litellm.model_cost.pop(deployment_id, None)
+        else:
+            litellm.model_cost[deployment_id] = previous
+
+
 @pytest.fixture
 def _local_model_cost_map(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
