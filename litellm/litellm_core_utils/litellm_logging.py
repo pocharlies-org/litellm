@@ -7062,6 +7062,14 @@ def _deployment_model_info(litellm_params: dict | None) -> Mapping[str, object]:
     return MappingProxyType({})
 
 
+def _registered_deployment_has_pricing(model_info: Mapping[str, object]) -> bool:
+    deployment_id: Final = model_info.get("id")
+    if not isinstance(deployment_id, str):
+        return False
+    registered: Final = litellm.model_cost.get(deployment_id)
+    return isinstance(registered, Mapping) and any(registered.get(key) is not None for key in _DEPLOYMENT_PRICING_KEYS)
+
+
 def use_custom_pricing_for_model(litellm_params: dict | None) -> bool:
     """
     Check if the model uses custom pricing
@@ -7091,13 +7099,8 @@ def use_custom_pricing_for_model(litellm_params: dict | None) -> bool:
                 if model_info.get(key) is not None:
                     return True
 
-            deployment_id: Final = model_info.get("id")
-            if isinstance(deployment_id, str):
-                registered: Final = litellm.model_cost.get(deployment_id)
-                if isinstance(registered, Mapping) and any(
-                    registered.get(key) is not None for key in _DEPLOYMENT_PRICING_KEYS
-                ):
-                    return True
+            if _registered_deployment_has_pricing(model_info):
+                return True
 
     return False
 
