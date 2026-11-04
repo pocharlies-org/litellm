@@ -109,8 +109,8 @@ class VerificationTokenRepository(BaseRepository[LiteLLM_VerificationToken]):
 
         return LiteLLM_VerificationToken.model_validate(data)
 
-    async def find_by_id(self, token: str, id_field: str = "token") -> LiteLLM_VerificationToken | None:
-        return await super().find_by_id(token, id_field)
+    async def find_by_id(self, id_value: str, id_field: str = "token") -> LiteLLM_VerificationToken | None:
+        return await super().find_by_id(id_value, id_field)
 
     async def find_by_alias(self, key_alias: str) -> LiteLLM_VerificationToken | None:
         """Find a token by key alias."""
