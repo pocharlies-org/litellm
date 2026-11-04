@@ -7067,7 +7067,9 @@ def _registered_deployment_has_pricing(model_info: Mapping[str, object]) -> bool
     if not isinstance(deployment_id, str):
         return False
     registered: Final = litellm.model_cost.get(deployment_id)
-    return isinstance(registered, Mapping) and any(registered.get(key) is not None for key in _DEPLOYMENT_PRICING_KEYS)
+    return isinstance(registered, Mapping) and any(
+        registered.get(key) is not None for key in _MODEL_INFO_CUSTOM_PRICING_KEYS
+    )
 
 
 def use_custom_pricing_for_model(litellm_params: dict | None) -> bool:

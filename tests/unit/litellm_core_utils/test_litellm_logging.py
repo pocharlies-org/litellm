@@ -597,6 +597,19 @@ def test_use_custom_pricing_not_detected_litellm_metadata_no_pricing():
     assert use_custom_pricing_for_model(litellm_params) is False
 
 
+@pytest.mark.parametrize("field", ("cost_per_second", "input_cost_per_query", "input_cost_per_pixel"))
+@pytest.mark.parametrize("metadata_key", ("metadata", "litellm_metadata"))
+def test_registered_non_token_pricing_is_detected(
+    monkeypatch: pytest.MonkeyPatch, field: str, metadata_key: str
+) -> None:
+    from litellm.litellm_core_utils.litellm_logging import use_custom_pricing_for_model
+
+    deployment_id: Final = "registered-non-token-pricing"
+    monkeypatch.setitem(litellm.model_cost, deployment_id, {field: 0.25})
+
+    assert use_custom_pricing_for_model({metadata_key: {"model_info": {"id": deployment_id}}}) is True
+
+
 def test_response_cost_calculator_uses_router_model_id_from_litellm_metadata():
     """response_cost_calculator should extract router_model_id from
     litellm_params.litellm_metadata.model_info.id when the result object
