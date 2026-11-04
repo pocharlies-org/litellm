@@ -1244,9 +1244,11 @@ class Logging(LiteLLMLoggingBaseClass):
 
     def get_router_deployment_model_info(self) -> ModelInfo | None:
         """See deployment_pricing_model_info; None means fall back to the global cost map."""
+        from litellm.litellm_core_utils.deployment_pricing import effective_deployment_pricing
+
         model_info: Final = _deployment_model_info(getattr(self, "litellm_params", None))
         if any(model_info.get(key) is not None for key in _MODEL_INFO_CUSTOM_PRICING_KEYS):
-            return cast(ModelInfo, model_info)  # cast-ok: Router metadata is the effective deployment ModelInfo
+            return effective_deployment_pricing(litellm.model_cost.get(self.get_router_model_id() or ""), model_info)
         return deployment_pricing_model_info(
             model_id=self.get_router_model_id(),
             deployment_model=self.get_deployment_model_for_cost(),

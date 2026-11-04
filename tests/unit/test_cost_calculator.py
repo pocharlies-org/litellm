@@ -258,6 +258,46 @@ def test_router_pricing_metadata_wins_when_deployment_id_collides_with_zero_cata
             litellm.model_cost[deployment_id] = previous
 
 
+@pytest.mark.parametrize("input_rate", (0.0, 1.5e-7))
+def test_partial_router_prices_preserve_registered_output_and_cache(
+    monkeypatch: pytest.MonkeyPatch, input_rate: float
+) -> None:
+    deployment_id: Final = "partial-router-price-regression"
+    monkeypatch.setitem(
+        litellm.model_cost,
+        deployment_id,
+        {
+            "litellm_provider": "hosted_vllm",
+            "input_cost_per_token": 0.0,
+            "output_cost_per_token": 4.7e-7,
+            "cache_read_input_token_cost": 1.6e-8,
+        },
+    )
+    logging_obj: Final = Logging(
+        model="qwen3.8-flash-next",
+        messages=[{"role": "user", "content": "hello"}],
+        stream=False,
+        call_type="completion",
+        start_time=datetime.datetime.now(),
+        litellm_call_id=deployment_id,
+        function_id=deployment_id,
+    )
+    logging_obj.update_environment_variables(
+        model="qwen3.8-flash-next",
+        user="",
+        optional_params={},
+        custom_llm_provider="hosted_vllm",
+        litellm_params={"metadata": {"model_info": {"id": deployment_id, "input_cost_per_token": input_rate}}},
+    )
+    response: Final = ModelResponse(
+        model="qwen3.8-flash-next",
+        choices=[{"message": {"role": "assistant", "content": "ok"}}],
+        usage=Usage(prompt_tokens=14, completion_tokens=22, prompt_tokens_details={"cached_tokens": 4}),
+    )
+
+    assert logging_obj.response_cost_calculator(response) == pytest.approx(10 * input_rate + 4 * 1.6e-8 + 22 * 4.7e-7)
+
+
 @pytest.fixture
 def _local_model_cost_map(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")

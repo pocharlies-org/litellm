@@ -4,8 +4,17 @@ from typing import Final
 
 from pydantic import TypeAdapter, ValidationError
 
+from litellm.types.utils import ModelInfo
+
 _EMPTY: Final[Mapping[str, object]] = MappingProxyType({})
 _STR_KEYED: Final = TypeAdapter(dict[str, object])
+_MODEL_INFO: Final = TypeAdapter(ModelInfo)
+
+
+def effective_deployment_pricing(registered: object, metadata: Mapping[str, object]) -> ModelInfo:
+    return _MODEL_INFO.validate_python(
+        {**str_keyed(registered), **{key: value for key, value in metadata.items() if value is not None}}
+    )
 
 
 def pricing_models(base_model: object, model: object) -> tuple[str, ...]:

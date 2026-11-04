@@ -31,6 +31,7 @@ from litellm.litellm_core_utils.decisions_pricing import (
     decisions_request_price,
     is_decisions_call_type,
 )
+from litellm.litellm_core_utils.deployment_pricing import effective_deployment_pricing
 from litellm.litellm_core_utils.hidden_params import HIDDEN_PARAMS_ATTR
 from litellm.litellm_core_utils.llm_cost_calc.tool_call_cost_tracking import (
     StandardBuiltInToolCostTracking,
@@ -2679,20 +2680,14 @@ def _deployment_model_info(
         if litellm_logging_obj is not None and litellm_logging_obj.litellm_params
         else None
     )
+    registered_deployment_info: Final = _raw_cost_map_entry(router_model_id) if router_model_id is not None else None
     if isinstance(metadata_model_info, Mapping) and any(
         key in metadata_model_info and metadata_model_info[key] is not None for key in _MODEL_INFO_CUSTOM_PRICING_KEYS
     ):
-        return cast(
-            ModelInfo, metadata_model_info
-        )  # cast-ok: Router supplies deployment ModelInfo with effective prices
-    registered_deployment_info: Final = _raw_cost_map_entry(router_model_id) if router_model_id is not None else None
+        return effective_deployment_pricing(registered_deployment_info, metadata_model_info)
     if registered_deployment_info is not None:
         return cast(ModelInfo, registered_deployment_info)  # cast-ok: router registers deployment prices under its id
-    return (
-        cast(ModelInfo, metadata_model_info)  # cast-ok: Router metadata is the deployment ModelInfo fallback
-        if metadata_model_info is not None
-        else None
-    )
+    return effective_deployment_pricing(None, metadata_model_info) if metadata_model_info is not None else None
 
 
 def _ocr_model_info(
