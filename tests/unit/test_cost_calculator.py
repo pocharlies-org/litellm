@@ -150,6 +150,60 @@ def test_logging_uses_registered_deployment_pricing_when_provider_stamps_zero_co
             litellm.model_cost[deployment_id] = previous
 
 
+def test_logging_success_path_recomputes_registered_deployment_cost_over_zero_stamp() -> None:
+    """The terminal logging wrapper must not copy a provider's zero stamp over router pricing."""
+    deployment_id = "qwen-logging-wrapper-regression"
+    previous = litellm.model_cost.get(deployment_id)
+    litellm.register_model(
+        {
+            deployment_id: {
+                "litellm_provider": "hosted_vllm",
+                "mode": "chat",
+                "input_cost_per_token": 1.5e-7,
+                "output_cost_per_token": 4.7e-7,
+            }
+        },
+        persist_across_reloads=False,
+    )
+    try:
+        logging_obj = Logging(
+            model="qwen3.8-flash-next",
+            messages=[{"role": "user", "content": "hello"}],
+            stream=False,
+            call_type="completion",
+            start_time=datetime.datetime.now(),
+            litellm_call_id="qwen-logging-wrapper-regression",
+            function_id="qwen-logging-wrapper-regression",
+        )
+        logging_obj.update_environment_variables(
+            model="qwen3.8-flash-next",
+            user="",
+            optional_params={},
+            custom_llm_provider="hosted_vllm",
+            litellm_params={
+                "model": "hosted_vllm/qwen3.8-flash-next",
+                "metadata": {"model_group": "qwen3.8-flash-next", "model_info": {"id": deployment_id}},
+            },
+        )
+        response = ModelResponse(
+            model="qwen3.8-flash-next",
+            choices=[{"message": {"role": "assistant", "content": "ok"}}],
+            usage=Usage(prompt_tokens=14, completion_tokens=22, total_tokens=36),
+        )
+        response._hidden_params = {"response_cost": 0.0, "custom_llm_provider": "hosted_vllm"}
+
+        logging_obj._process_hidden_params_and_response_cost(
+            response, datetime.datetime.now(), datetime.datetime.now(), build_logging_payload=False
+        )
+
+        assert logging_obj.model_call_details["response_cost"] == pytest.approx(1.244e-5)
+    finally:
+        if previous is None:
+            litellm.model_cost.pop(deployment_id, None)
+        else:
+            litellm.model_cost[deployment_id] = previous
+
+
 @pytest.fixture
 def _local_model_cost_map(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
@@ -1579,9 +1633,15 @@ def test_realtime_transcription_prices_each_clip_at_the_transcription_model_set_
 
     def session_frame(frame_type: str, asr_model: str | None) -> dict[str, object]:
         transcription = None if asr_model is None else {"model": asr_model}
-        return {"type": frame_type, "session": {"model": realtime_model, "audio": {"input": {"transcription": transcription}}}}
+        return {
+            "type": frame_type,
+            "session": {"model": realtime_model, "audio": {"input": {"transcription": transcription}}},
+        }
 
-    clip = {"type": "conversation.item.input_audio_transcription.completed", "usage": {"type": "duration", "seconds": 5}}
+    clip = {
+        "type": "conversation.item.input_audio_transcription.completed",
+        "usage": {"type": "duration", "seconds": 5},
+    }
     results: OpenAIRealtimeStreamList = [
         session_frame("session.created", None),
         session_frame("session.updated", first_asr),
@@ -11416,9 +11476,9 @@ def test_realtime_translation_custom_deployment_with_one_rate_bills_the_session_
     public_input_rate: Final = litellm.model_cost["gpt-realtime-translate"]["input_cost_per_second"]
 
     assert public_input_rate > 0
-    assert _translation_session_cost(
-        "custom-translate-output-priced", model="my-translator"
-    ) == pytest.approx(60 * 0.001 + 60 * public_input_rate)
+    assert _translation_session_cost("custom-translate-output-priced", model="my-translator") == pytest.approx(
+        60 * 0.001 + 60 * public_input_rate
+    )
 
 
 def test_realtime_translation_rate_ignores_a_session_model_the_deployment_does_not_run(

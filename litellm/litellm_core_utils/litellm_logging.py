@@ -3348,7 +3348,9 @@ class Logging(LiteLLMLoggingBaseClass):
             self._add_failed_attempts_spend(get_usage_object(completion_response=logging_result))
         elif self._uses_memory_luna_pricing():
             self.model_call_details["response_cost"] = self._response_cost_calculator(result=logging_result)
-        elif "response_cost" in hidden_params:
+        elif "response_cost" in hidden_params and (
+            hidden_params["response_cost"] is None or not self.custom_pricing_for(logging_result)
+        ):
             self.model_call_details["response_cost"] = hidden_params["response_cost"]
             self._record_zero_cost_diagnostic(logging_result, hidden_params["response_cost"])
             self._add_failed_attempts_spend(get_usage_object(completion_response=logging_result))
