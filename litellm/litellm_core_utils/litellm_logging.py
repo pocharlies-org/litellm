@@ -2215,6 +2215,7 @@ class Logging(LiteLLMLoggingBaseClass):
             if (
                 not ignore_stamped_cost
                 and not self._uses_memory_luna_pricing()
+                and not self.custom_pricing_for(priced_result)
                 and "response_cost" in hidden_params
                 and hidden_params["response_cost"] is not None
             ):  # use cost if already calculated
@@ -7088,6 +7089,14 @@ def use_custom_pricing_for_model(litellm_params: dict | None) -> bool:
             matching_keys = _MODEL_INFO_CUSTOM_PRICING_KEYS & model_info.keys()
             for key in matching_keys:
                 if model_info.get(key) is not None:
+                    return True
+
+            deployment_id: Final = model_info.get("id")
+            if isinstance(deployment_id, str):
+                registered: Final = litellm.model_cost.get(deployment_id)
+                if isinstance(registered, Mapping) and any(
+                    registered.get(key) is not None for key in _DEPLOYMENT_PRICING_KEYS
+                ):
                     return True
 
     return False

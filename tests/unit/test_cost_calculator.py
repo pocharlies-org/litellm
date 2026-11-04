@@ -104,6 +104,52 @@ class ResponseCostCapture(CustomLogger):
         self.failure_cost = float(kwargs["response_cost"])
 
 
+def test_logging_uses_registered_deployment_pricing_when_provider_stamps_zero_cost() -> None:
+    """A provider's zero-cost stamp must not hide pricing registered for the routed deployment."""
+    deployment_id = "qwen-deployment-pricing-regression"
+    pricing = {
+        "litellm_provider": "hosted_vllm",
+        "mode": "chat",
+        "input_cost_per_token": 1.5e-7,
+        "output_cost_per_token": 4.7e-7,
+    }
+    previous = litellm.model_cost.get(deployment_id)
+    litellm.register_model({deployment_id: pricing}, persist_across_reloads=False)
+    try:
+        logging_obj = Logging(
+            model="qwen3.8-flash-next",
+            messages=[{"role": "user", "content": "hello"}],
+            stream=False,
+            call_type="completion",
+            start_time=datetime.datetime.now(),
+            litellm_call_id="qwen-deployment-pricing-regression",
+            function_id="qwen-deployment-pricing-regression",
+        )
+        logging_obj.update_environment_variables(
+            model="qwen3.8-flash-next",
+            user="",
+            optional_params={},
+            custom_llm_provider="hosted_vllm",
+            litellm_params={
+                "model": "hosted_vllm/qwen3.8-flash-next",
+                "metadata": {"model_group": "qwen3.8-flash-next", "model_info": {"id": deployment_id}},
+            },
+        )
+        response = ModelResponse(
+            model="qwen3.8-flash-next",
+            choices=[{"message": {"role": "assistant", "content": "ok"}}],
+            usage=Usage(prompt_tokens=14, completion_tokens=21, total_tokens=35),
+        )
+        response._hidden_params = {"response_cost": 0.0, "custom_llm_provider": "hosted_vllm"}
+
+        assert logging_obj.response_cost_calculator(response) == pytest.approx(1.197e-5)
+    finally:
+        if previous is None:
+            litellm.model_cost.pop(deployment_id, None)
+        else:
+            litellm.model_cost[deployment_id] = previous
+
+
 @pytest.fixture
 def _local_model_cost_map(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
