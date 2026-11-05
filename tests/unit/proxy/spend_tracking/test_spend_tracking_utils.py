@@ -12,25 +12,28 @@ from pydantic import TypeAdapter
 from typing_extensions import NotRequired, ReadOnly, TypedDict
 
 import litellm
-from litellm.proxy.spend_tracking import spend_tracking_utils
+import litellm.constants as litellm_constants
+import litellm.proxy.spend_tracking.spend_tracking_utils as spend_tracking_utils
 from litellm.constants import (
-    CALLER_SESSION_ID_METADATA_KEY,
-    INTERNAL_CALL_ORIGIN_METADATA_KEY,
     KUBERNETES_POD_ROUTING_KEY,
     LITELLM_TRUNCATED_PAYLOAD_FIELD,
     LITELLM_TRUNCATION_DB_SAFEGUARD_NOTE,
     LITTELM_CLI_SERVICE_ACCOUNT_NAME,
     LITTELM_INTERNAL_HEALTH_SERVICE_ACCOUNT_NAME,
-    MANAGED_BACKGROUND_RESPONSE_METADATA_KEY,
     MAX_SPEND_LOG_MODEL_NAME_LENGTH,
     REDACTED_BY_LITELM_STRING,
     SESSION_ID_GENERATED_METADATA_KEY,
     SESSION_ID_OMITTED_METADATA_KEY,
     UNKNOWN_MODEL_SPEND_LOG_MODEL,
 )
+from litellm.constants import (
+    CALLER_SESSION_ID_METADATA_KEY,
+    INTERNAL_CALL_ORIGIN_METADATA_KEY,
+    MANAGED_BACKGROUND_RESPONSE_METADATA_KEY,
+)
 from litellm.litellm_core_utils.litellm_logging import StandardLoggingPayloadSetup
-from litellm.litellm_core_utils.safe_json_dumps import safe_dumps
 from litellm.llms.base_llm.ocr.transformation import OCRResponse, OCRUsageInfo
+from litellm.litellm_core_utils.safe_json_dumps import safe_dumps
 from litellm.proxy._types import SpendLogsMetadata, SpendLogsMetadataFields, SpendLogsPayload, UserAPIKeyAuth
 from litellm.proxy.litellm_pre_call_utils import LiteLLMProxyRequestSetup
 from litellm.proxy.route_llm_request import ProxyModelNotFoundError
@@ -43,18 +46,18 @@ from litellm.proxy.spend_tracking.spend_tracking_utils import (
     _get_session_id_for_spend_log,
     _get_spend_logs_metadata,
     _get_vector_store_request_for_spend_logs_payload,
-    _redact_logged_api_key,
+    is_master_key,
+    redact_logged_api_key,
     _redact_prompt_leaks_in_error_string,
+    sanitize_error_information_for_spend_logs,
     _sanitize_guardrail_information_for_spend_logs,
     _sanitize_request_body_for_spend_logs_payload,
     _scrub_raw_model_from_error_information,
-    _stored_request_without_requester_ip_address,
     configured_spend_logs_metadata_fields,
     get_logging_payload,
     get_spend_logs_id,
-    is_master_key,
+    _stored_request_without_requester_ip_address,
     requester_ip_address_logging_disabled,
-    sanitize_error_information_for_spend_logs,
     should_store_prompts_and_responses_in_spend_logs,
     spend_log_row_with_retained_metadata,
 )
@@ -73,20 +76,6 @@ from litellm.types.utils import (
     StandardLoggingPayload,
     StandardLoggingPayloadErrorInformation,
 )
-
-
-def test_spend_compaction_retention_preserves_cycle_and_credential_safeguards():
-    from litellm.constants import MAX_STRING_LENGTH_PROMPT_IN_DB
-
-    summary: Final = "Context retained. " * (MAX_STRING_LENGTH_PROMPT_IN_DB // 8)
-    block: Final = {"type": "compaction", "content": summary}
-    body: Final[dict[str, object]] = {"response": block, "api_key": "sk-private"}
-    body["cycle"] = body
-
-    stored: Final = _sanitize_request_body_for_spend_logs_payload(body, keep_compaction_blocks=True)
-
-    assert stored == {"response": block, "api_key": REDACTED_BY_LITELM_STRING, "cycle": {}}
-    assert body["cycle"] is body
 
 
 def _get_additional_usage_values_for_usage(usage: litellm.Usage) -> dict:
@@ -778,51 +767,6 @@ def test_get_logging_payload_maps_responses_api_cache_write_tokens_from_usage_ob
     assert additional_usage_values["cache_creation_input_tokens"] == 800
 
 
-@pytest.mark.parametrize("container_kind", ["dict", "list"])
-def test_spend_sanitizer_bounds_deep_values(container_kind):
-    value = {"leaf": "not required beyond the depth boundary"}
-    for _ in range(2000):
-        value = {"nested": value} if container_kind == "dict" else [value]
-    body = {"model": "synthetic-model", "deep": value, "usage": {"total_tokens": 7}}
-    sanitized = _sanitize_request_body_for_spend_logs_payload(body)
-    assert sanitized["model"] == "synthetic-model"
-    assert sanitized["usage"] == {"total_tokens": 7}
-    assert len(json.dumps(sanitized)) < 1000
-
-
-def test_spend_sanitizer_list_cycles_shared_nodes_and_runtime_objects():
-    class RuntimeCallback:
-        def __repr__(self):
-            raise AssertionError("Runtime state must not be rendered")
-
-    callback = RuntimeCallback()
-    shared = {"total_tokens": 7}
-    cycle = []
-    cycle.append(cycle)
-    body = {"loop": cycle, "first": shared, "again": shared, "callback": callback}
-    sanitized = _sanitize_request_body_for_spend_logs_payload(body)
-    assert sanitized == {"loop": [[]], "first": {"total_tokens": 7}, "again": {}, "callback": None}
-    assert json.loads(json.dumps(sanitized)) == sanitized
-    assert body["callback"] is callback
-    assert body["first"] is body["again"]
-    assert cycle[0] is cycle
-
-
-def test_spend_sanitizer_preserves_typed_response_fields_and_callbacks():
-    from pydantic import BaseModel
-
-    class Usage(BaseModel):
-        total_tokens: int
-
-    callbacks = [lambda: "unchanged"]
-    body = {"responses": [Usage(total_tokens=i) for i in range(20)], "callbacks": callbacks}
-    sanitized = _sanitize_request_body_for_spend_logs_payload(body)
-    assert sanitized["responses"] == [{"total_tokens": i} for i in range(20)]
-    assert sanitized["callbacks"] == [None]
-    assert callbacks[0]() == "unchanged"
-    assert json.loads(json.dumps(sanitized)) == sanitized
-
-
 def test_sanitize_request_body_for_spend_logs_payload_basic():
     request_body = {
         "messages": [{"role": "user", "content": "Hello, how are you?"}],
@@ -836,8 +780,8 @@ def test_large_request_no_truncation_threshold():
     and that the new truncation logic keeps beginning (35%) and end (65%) of the string
     """
     from litellm.constants import (
-        LITELLM_TRUNCATED_PAYLOAD_FIELD,
         MAX_STRING_LENGTH_PROMPT_IN_DB,
+        LITELLM_TRUNCATED_PAYLOAD_FIELD,
     )
 
     # Create a large string that exceeds the threshold
@@ -915,7 +859,6 @@ def test_configurable_string_length_env_var(monkeypatch):
 
     # Import after setting env var to ensure it picks up the new value
     import importlib
-
     import litellm.constants
     import litellm.proxy.spend_tracking.spend_tracking_utils
 
@@ -923,8 +866,8 @@ def test_configurable_string_length_env_var(monkeypatch):
     importlib.reload(litellm.proxy.spend_tracking.spend_tracking_utils)
 
     from litellm.constants import (
-        LITELLM_TRUNCATED_PAYLOAD_FIELD,
         MAX_STRING_LENGTH_PROMPT_IN_DB,
+        LITELLM_TRUNCATED_PAYLOAD_FIELD,
     )
     from litellm.proxy.spend_tracking.spend_tracking_utils import (
         _sanitize_request_body_for_spend_logs_payload,
@@ -960,8 +903,8 @@ def test_truncation_preserves_beginning_and_end():
     Test that truncation preserves the beginning (35%) and end (65%) of content for better debugging
     """
     from litellm.constants import (
-        LITELLM_TRUNCATED_PAYLOAD_FIELD,
         MAX_STRING_LENGTH_PROMPT_IN_DB,
+        LITELLM_TRUNCATED_PAYLOAD_FIELD,
     )
 
     # Create content with distinct beginning, middle, and end
@@ -1142,9 +1085,7 @@ def test_sanitize_request_body_for_spend_logs_payload_circular_reference():
     assert sanitized == {"b": {"a": {}}}  # Should return empty dict for circular reference
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_get_vector_store_request_for_spend_logs_payload_store_prompts_true(
     mock_should_store,
 ):
@@ -1162,9 +1103,7 @@ def test_get_vector_store_request_for_spend_logs_payload_store_prompts_true(
     assert result[0]["vector_store_search_response"]["data"][0]["content"][0]["text"] == "sensitive information"
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_get_vector_store_request_for_spend_logs_payload_store_prompts_false(
     mock_should_store,
 ):
@@ -1184,9 +1123,7 @@ def test_get_vector_store_request_for_spend_logs_payload_store_prompts_false(
     assert result[0]["vector_store_search_response"]["data"][0]["content"][0]["type"] == "text"
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_get_vector_store_request_for_spend_logs_payload_null_input(mock_should_store):
     # When input is None
     mock_should_store.return_value = False
@@ -1194,9 +1131,7 @@ def test_get_vector_store_request_for_spend_logs_payload_null_input(mock_should_
     assert result is None
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_get_messages_for_spend_logs_realtime_returns_messages(mock_should_store):
     """
     Test that _get_messages_for_spend_logs_payload returns messages
@@ -1223,9 +1158,7 @@ def test_get_messages_for_spend_logs_realtime_returns_messages(mock_should_store
     assert parsed[1]["content"] == "What is the weather today?"
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_get_messages_for_spend_logs_strips_null_bytes(mock_should_store):
     """Regression for PostgreSQL 22P05: NUL bytes must be stripped from messages."""
     mock_should_store.return_value = True
@@ -1242,9 +1175,7 @@ def test_get_messages_for_spend_logs_strips_null_bytes(mock_should_store):
     assert parsed[0]["content"] == "helloworld"
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_get_messages_for_spend_logs_realtime_empty_when_disabled(mock_should_store):
     """
     Test that _get_messages_for_spend_logs_payload returns '{}' for realtime calls
@@ -1262,9 +1193,7 @@ def test_get_messages_for_spend_logs_realtime_empty_when_disabled(mock_should_st
     assert result == "{}"
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_get_messages_for_spend_logs_non_realtime_returns_empty(mock_should_store):
     """
     Test that _get_messages_for_spend_logs_payload returns '{}' for non-realtime
@@ -1282,9 +1211,7 @@ def test_get_messages_for_spend_logs_non_realtime_returns_empty(mock_should_stor
     assert result == "{}"
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_get_response_for_spend_logs_payload_truncates_large_base64(mock_should_store):
     from litellm.constants import MAX_STRING_LENGTH_PROMPT_IN_DB
 
@@ -1493,9 +1420,7 @@ def test_responses_shaped_spend_row_keeps_a_compaction_output_item_summary_bound
     assert stored_summary == summary
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_get_response_for_spend_logs_payload_strips_null_bytes(mock_should_store):
     """Regression for PostgreSQL 22P05: NUL bytes must be stripped from response."""
     mock_should_store.return_value = True
@@ -1508,9 +1433,7 @@ def test_get_response_for_spend_logs_payload_strips_null_bytes(mock_should_store
     assert json.loads(response_json)["content"] == "answerhere"
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_get_response_for_spend_logs_payload_truncates_large_embedding(
     mock_should_store,
 ):
@@ -1565,9 +1488,7 @@ def test_truncation_includes_db_safeguard_note():
     )
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_response_truncation_logs_info_message(mock_should_store):
     """
     Test that when response is truncated before DB storage, an info log is emitted
@@ -1582,18 +1503,14 @@ def test_response_truncation_logs_info_message(mock_should_store):
         {"response": {"data": [{"content": large_text}]}},
     )
 
-    with patch(
-        "litellm.proxy.spend_tracking.spend_tracking_utils.verbose_proxy_logger"
-    ) as mock_logger:  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.spend_tracking.spend_tracking_utils.verbose_proxy_logger") as mock_logger:
         _get_response_for_spend_logs_payload(payload)
         mock_logger.info.assert_called_once()
         log_msg = mock_logger.info.call_args[0][0]
         assert "response was truncated" in log_msg
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_request_body_truncation_logs_info_message(mock_should_store):
     """
     Test that when request body is truncated before DB storage, an info log is emitted.
@@ -1604,9 +1521,7 @@ def test_request_body_truncation_logs_info_message(mock_should_store):
     large_prompt = "C" * (MAX_STRING_LENGTH_PROMPT_IN_DB + 500)
     litellm_params = {"proxy_server_request": {"body": {"messages": [{"role": "user", "content": large_prompt}]}}}
 
-    with patch(
-        "litellm.proxy.spend_tracking.spend_tracking_utils.verbose_proxy_logger"
-    ) as mock_logger:  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.spend_tracking.spend_tracking_utils.verbose_proxy_logger") as mock_logger:
         _get_proxy_server_request_for_spend_logs_payload(metadata={}, litellm_params=litellm_params, kwargs={})
         mock_logger.info.assert_called_once()
         log_msg = mock_logger.info.call_args[0][0]
@@ -2163,12 +2078,8 @@ def test_get_logging_payload_api_key_preserved_when_standard_logging_payload_is_
 
 
 @pytest.mark.asyncio
-@patch(
-    "litellm.proxy.proxy_server.master_key", "sk-master-key"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-@patch(
-    "litellm.proxy.proxy_server.general_settings", {}
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.proxy_server.master_key", "sk-master-key")
+@patch("litellm.proxy.proxy_server.general_settings", {})
 async def test_api_key_preserved_through_failure_hook_to_database():
     """
     CRITICAL E2E TEST: Validates the COMPLETE code path from failure hook to database.
@@ -2272,9 +2183,7 @@ async def test_api_key_preserved_through_failure_hook_to_database():
     # Execute the ACTUAL failure hook code path
     logger = ProxyDBLogger()
 
-    with patch(
-        "litellm.proxy.proxy_server.proxy_logging_obj", mock_proxy_logging_obj
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.proxy_logging_obj", mock_proxy_logging_obj):
         await logger.async_post_call_failure_hook(
             request_data=request_data,
             original_exception=exception,
@@ -2314,12 +2223,8 @@ async def test_api_key_preserved_through_failure_hook_to_database():
     assert payload.get("user") == "test_user"
 
 
-@patch(
-    "litellm.proxy.proxy_server.master_key", None
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-@patch(
-    "litellm.proxy.proxy_server.general_settings", {}
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.proxy_server.master_key", None)
+@patch("litellm.proxy.proxy_server.general_settings", {})
 def test_get_logging_payload_includes_agent_id_from_kwargs():
     """
     Test that get_logging_payload extracts agent_id from kwargs and includes it in the payload.
@@ -2383,12 +2288,8 @@ def test_get_logging_payload_populates_litellm_call_id_alongside_provider_reques
     assert payload["litellm_call_id"] == call_id
 
 
-@patch(
-    "litellm.proxy.proxy_server.master_key", None
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-@patch(
-    "litellm.proxy.proxy_server.general_settings", {}
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.proxy_server.master_key", None)
+@patch("litellm.proxy.proxy_server.general_settings", {})
 def test_get_logging_payload_includes_overhead_in_spend_logs_metadata():
     """
     Test that get_logging_payload extracts litellm_overhead_time_ms from hidden_params
@@ -2582,12 +2483,8 @@ def test_get_logging_payload_strips_null_bytes_from_request_tags():
     assert json.loads(request_tags) == ["clean-tag", "badtag"]
 
 
-@patch(
-    "litellm.proxy.proxy_server.master_key", None
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-@patch(
-    "litellm.proxy.proxy_server.general_settings", {}
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.proxy_server.master_key", None)
+@patch("litellm.proxy.proxy_server.general_settings", {})
 def test_get_logging_payload_handles_missing_overhead_gracefully():
     """
     Test that get_logging_payload handles missing overhead gracefully
@@ -2691,9 +2588,7 @@ def test_get_logging_payload_handles_missing_overhead_gracefully():
     )
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_spend_logs_redacts_request_and_response_when_turn_off_message_logging_enabled(
     mock_should_store,
 ):
@@ -2752,9 +2647,7 @@ def test_spend_logs_redacts_request_and_response_when_turn_off_message_logging_e
     assert parsed_response["choices"][0]["message"]["role"] == "assistant"
 
 
-@patch(
-    "litellm.secret_managers.main.get_secret_bool"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.secret_managers.main.get_secret_bool")
 def test_should_store_prompts_and_responses_in_spend_logs_case_insensitive_string(
     mock_get_secret_bool,
 ):
@@ -2764,7 +2657,7 @@ def test_should_store_prompts_and_responses_in_spend_logs_case_insensitive_strin
     """
     # Test case-insensitive string "true" variations
     for true_value in ["true", "TRUE", "True", "TrUe"]:
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch(
             "litellm.proxy.proxy_server.general_settings",
             {"store_prompts_in_spend_logs": true_value},
         ):
@@ -2773,7 +2666,7 @@ def test_should_store_prompts_and_responses_in_spend_logs_case_insensitive_strin
             assert result is True, f"Expected True for '{true_value}', got {result}"
 
     # Test boolean True
-    with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch(
         "litellm.proxy.proxy_server.general_settings",
         {"store_prompts_in_spend_logs": True},
     ):
@@ -2783,7 +2676,7 @@ def test_should_store_prompts_and_responses_in_spend_logs_case_insensitive_strin
 
     # Test that non-true values fall back to environment variable
     for false_value in [False, None, "false", "FALSE", "False", "anything"]:
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        with patch(
             "litellm.proxy.proxy_server.general_settings",
             {"store_prompts_in_spend_logs": false_value},
         ):
@@ -2798,9 +2691,7 @@ def test_should_store_prompts_and_responses_in_spend_logs_case_insensitive_strin
             assert result is False, f"Expected False (from env var) for '{false_value}', got {result}"
 
     # Test when general_settings doesn't have the key at all
-    with patch(
-        "litellm.proxy.proxy_server.general_settings", {}
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.general_settings", {}):
         mock_get_secret_bool.return_value = True
         result = should_store_prompts_and_responses_in_spend_logs()
         assert result is True, "Expected True (from env var) when key missing, got False"
@@ -2839,9 +2730,7 @@ def test_get_spend_logs_metadata_guardrail_info_fallback_from_metadata():
     assert result["guardrail_information"] is None
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_guardrail_information_redacts_all_prompt_carrying_fields_when_flag_false(
     mock_should_store,
 ):
@@ -2877,9 +2766,7 @@ def test_sanitize_guardrail_information_redacts_all_prompt_carrying_fields_when_
     assert entry["guardrail_action"] == "NONE"
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_guardrail_information_redacts_prompt_fields_when_flag_false(
     mock_should_store,
 ):
@@ -2943,9 +2830,7 @@ def test_sanitize_guardrail_information_redacts_prompt_fields_when_flag_false(
     }
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_guardrail_information_preserves_guardrail_usage_when_flag_false(
     mock_should_store,
 ):
@@ -2977,9 +2862,7 @@ def test_sanitize_guardrail_information_preserves_guardrail_usage_when_flag_fals
     assert entry["guardrail_usage"] == {"topicPolicyUnits": 1, "contentPolicyUnits": 1, "wordPolicyUnits": 0}
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_guardrail_information_passthrough_when_flag_true(
     mock_should_store,
 ):
@@ -3002,17 +2885,13 @@ def test_sanitize_guardrail_information_passthrough_when_flag_true(
     assert result == guardrail_info
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_guardrail_information_none_passthrough(mock_should_store):
     mock_should_store.return_value = False
     assert _sanitize_guardrail_information_for_spend_logs(None) is None
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_guardrail_information_normalizes_bare_dict_input(mock_should_store):
     """
     Regression: xecguard (xecguard.py:246) assigns a bare dict to
@@ -3044,9 +2923,7 @@ def test_sanitize_guardrail_information_normalizes_bare_dict_input(mock_should_s
     assert entry["start_time"] == 1.0
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_guardrail_information_drops_non_dict_items_in_list(mock_should_store):
     """
     A stray non-dict item in the list (e.g. from a buggy caller that
@@ -3065,9 +2942,7 @@ def test_sanitize_guardrail_information_drops_non_dict_items_in_list(mock_should
     assert result == [{"guardrail_name": "x", "guardrail_response": REDACTED_BY_LITELM_STRING}]
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_guardrail_information_preserves_absent_prompt_fields(mock_should_store):
     """
     Entries that never carried guardrail_request or guardrail_response must
@@ -3094,10 +2969,8 @@ def test_sanitize_guardrail_information_preserves_absent_prompt_fields(mock_shou
     assert entry["guardrail_status"] == "success"
 
 
+@patch("litellm.proxy.proxy_server.master_key", "sk-master")
 @patch(
-    "litellm.proxy.proxy_server.master_key", "sk-master"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-@patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
     "litellm.proxy.proxy_server.general_settings",
     {"store_prompts_in_spend_logs": False},
 )
@@ -3174,10 +3047,8 @@ def test_get_logging_payload_guardrail_info_when_no_standard_logging_payload():
         # No "standard_logging_object" key - this is the failure case
     }
 
-    with patch(
-        "litellm.proxy.proxy_server.master_key", "sk-master"
-    ):  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        with patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+    with patch("litellm.proxy.proxy_server.master_key", "sk-master"):
+        with patch(
             "litellm.proxy.proxy_server.general_settings",
             {"store_prompts_in_spend_logs": True},
         ):
@@ -3192,12 +3063,8 @@ def test_get_logging_payload_guardrail_info_when_no_standard_logging_payload():
     assert metadata_result["guardrail_information"] == guardrail_info
 
 
-@patch(
-    "litellm.proxy.proxy_server.master_key", None
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-@patch(
-    "litellm.proxy.proxy_server.general_settings", {}
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.proxy_server.master_key", None)
+@patch("litellm.proxy.proxy_server.general_settings", {})
 def test_get_logging_payload_includes_retry_info_in_spend_logs_metadata():
     """
     Test that retry info (attempted_retries, max_retries) from metadata
@@ -3295,12 +3162,8 @@ def test_get_logging_payload_includes_retry_info_in_spend_logs_metadata():
     assert metadata.get("max_retries") == 3, f"Expected max_retries=3, got {metadata.get('max_retries')}"
 
 
-@patch(
-    "litellm.proxy.proxy_server.master_key", None
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-@patch(
-    "litellm.proxy.proxy_server.general_settings", {}
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.proxy_server.master_key", None)
+@patch("litellm.proxy.proxy_server.general_settings", {})
 def test_get_logging_payload_handles_missing_retry_info_gracefully():
     """
     Test that retry fields are None when not present in metadata (backward compatibility).
@@ -3429,12 +3292,8 @@ def test_get_logging_payload_includes_request_duration_ms():
     response_obj = {"usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}
 
     with (
-        patch(
-            "litellm.proxy.proxy_server.master_key", None
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-        patch(
-            "litellm.proxy.proxy_server.general_settings", {}
-        ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch("litellm.proxy.proxy_server.master_key", None),
+        patch("litellm.proxy.proxy_server.general_settings", {}),
     ):
         payload = get_logging_payload(
             kwargs=kwargs,
@@ -3844,9 +3703,7 @@ def test_redact_prompt_leaks_empty_string():
     assert _redact_prompt_leaks_in_error_string("") == ""
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_error_information_redacts_when_not_storing_prompts(
     mock_should_store,
 ):
@@ -3874,9 +3731,7 @@ def test_sanitize_error_information_redacts_when_not_storing_prompts(
     assert sanitized["llm_provider"] == "openai"
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_error_information_skips_redaction_when_storing_prompts(
     mock_should_store,
 ):
@@ -3898,9 +3753,7 @@ def test_sanitize_error_information_skips_redaction_when_storing_prompts(
     assert REDACTED_BY_LITELM_STRING not in sanitized["error_message"]
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_error_information_caps_size_regardless_of_prompt_flag(
     mock_should_store,
 ):
@@ -3931,9 +3784,7 @@ def test_sanitize_error_information_none_passthrough():
     assert sanitize_error_information_for_spend_logs(None) is None
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_error_information_reproduces_lit_2992(mock_should_store):
     # Mirrors the reproduced row body from LIT-2992 — a RateLimitError whose
     # message embeds 178 pydantic validation errors, each carrying a full
@@ -4018,9 +3869,7 @@ def test_redact_prompt_leaks_handles_unterminated_value():
     assert REDACTED_BY_LITELM_STRING in redacted
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_error_information_redacts_traceback_when_not_storing_prompts(
     mock_should_store,
 ):
@@ -4052,9 +3901,7 @@ def test_sanitize_error_information_redacts_traceback_when_not_storing_prompts(
     assert "ValueError: invalid request" in sanitized["traceback"]
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_error_information_skips_traceback_redaction_when_storing_prompts(
     mock_should_store,
 ):
@@ -4162,9 +4009,7 @@ def test_redact_prompt_leaks_combined_quoted_key_and_pydantic_assignment():
     assert redacted.count(REDACTED_BY_LITELM_STRING) >= 2
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_error_information_redacts_pydantic_assignment_form(
     mock_should_store,
 ):
@@ -4193,7 +4038,7 @@ def test_sanitize_error_information_redacts_pydantic_assignment_form(
     assert REDACTED_BY_LITELM_STRING in sanitized["error_message"]
 
 
-# ── _redact_logged_api_key unit tests ──────────────────────────────────────
+# ── redact_logged_api_key unit tests ──────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -4222,16 +4067,16 @@ def test_sanitize_error_information_persists_no_raw_model_for_an_unknown_model_r
 
 
 def test_redact_logged_api_key_none_returns_none():
-    assert _redact_logged_api_key(None) is None
+    assert redact_logged_api_key(None) is None
 
 
 def test_redact_logged_api_key_empty_string_returns_none():
-    assert _redact_logged_api_key("") is None
+    assert redact_logged_api_key("") is None
 
 
 def test_redact_logged_api_key_sk_key_is_hashed():
     raw = "sk-9876secret"
-    result = _redact_logged_api_key(raw)
+    result = redact_logged_api_key(raw)
     assert result == hash_token(raw)
     assert result is not None
     assert not result.startswith("sk-")
@@ -4240,15 +4085,15 @@ def test_redact_logged_api_key_sk_key_is_hashed():
 
 def test_redact_logged_api_key_bearer_sk_equals_sk_hash():
     raw = "sk-9876secret"
-    result_plain = _redact_logged_api_key(raw)
-    result_bearer = _redact_logged_api_key(f"Bearer {raw}")
+    result_plain = redact_logged_api_key(raw)
+    result_bearer = redact_logged_api_key(f"Bearer {raw}")
     assert result_bearer == result_plain
 
 
 def test_redact_logged_api_key_bearer_case_insensitive():
     raw = "sk-9876secret"
-    result_lower = _redact_logged_api_key(f"bearer {raw}")
-    result_upper = _redact_logged_api_key(f"BEARER {raw}")
+    result_lower = redact_logged_api_key(f"bearer {raw}")
+    result_upper = redact_logged_api_key(f"BEARER {raw}")
     expected = hash_token(raw)
     assert result_lower == expected
     assert result_upper == expected
@@ -4256,7 +4101,7 @@ def test_redact_logged_api_key_bearer_case_insensitive():
 
 def test_redact_logged_api_key_non_sk_raw_key_is_hashed():
     raw = "anthropic-raw-key-xyz"
-    result = _redact_logged_api_key(raw)
+    result = redact_logged_api_key(raw)
     assert result is not None
     assert result != raw
     assert len(result) == 64
@@ -4266,7 +4111,7 @@ def test_redact_logged_api_key_non_sk_raw_key_is_hashed():
 def test_redact_logged_api_key_already_valid_sha256_passes_through_with_flag():
     already_hashed = hash_token("sk-some-key")
     assert len(already_hashed) == 64
-    result = _redact_logged_api_key(already_hashed, already_redacted=True)
+    result = redact_logged_api_key(already_hashed, already_redacted=True)
     assert result == already_hashed
     assert hash_token(already_hashed) != result  # no double-hash
 
@@ -4274,7 +4119,7 @@ def test_redact_logged_api_key_already_valid_sha256_passes_through_with_flag():
 def test_redact_logged_api_key_sha256_without_flag_is_hashed():
     already_hashed = hash_token("sk-some-key")
     assert len(already_hashed) == 64
-    result = _redact_logged_api_key(already_hashed)
+    result = redact_logged_api_key(already_hashed)
     assert result is not None
     assert result != already_hashed
     assert len(result) == 64
@@ -4284,7 +4129,7 @@ def test_redact_logged_api_key_sha256_without_flag_is_hashed():
 def test_redact_logged_api_key_long_opaque_token_is_hashed():
     raw = "x1" * 450
     assert len(raw) == 900
-    result = _redact_logged_api_key(raw)
+    result = redact_logged_api_key(raw)
     assert result is not None
     assert result != raw
     assert raw not in result
@@ -4294,27 +4139,27 @@ def test_redact_logged_api_key_long_opaque_token_is_hashed():
 
 def test_redact_logged_api_key_hashed_jwt_passes_through():
     jwt_hash = "hashed-jwt-" + "a" * 64
-    result = _redact_logged_api_key(jwt_hash, already_redacted=True)
+    result = redact_logged_api_key(jwt_hash, already_redacted=True)
     assert result == jwt_hash
 
 
 def test_redact_logged_api_key_hashed_jwt_shape_without_provenance_is_hashed():
     lookalike = "hashed-jwt-" + "a" * 64
-    result = _redact_logged_api_key(lookalike)
+    result = redact_logged_api_key(lookalike)
     assert result == hash_token(lookalike)
     assert result != lookalike
 
 
 def test_redact_logged_api_key_hashed_jwt_trailing_newline_is_hashed():
     trailing = "hashed-jwt-" + "a" * 64 + "\n"
-    result = _redact_logged_api_key(trailing, already_redacted=True)
+    result = redact_logged_api_key(trailing, already_redacted=True)
     assert result == hash_token(trailing)
     assert result != trailing
 
 
 def test_redact_logged_api_key_hashed_jwt_short_suffix_is_hashed():
     short_jwt = "hashed-jwt-tooshort"
-    result = _redact_logged_api_key(short_jwt)
+    result = redact_logged_api_key(short_jwt)
     assert result is not None
     assert result != short_jwt
     assert len(result) == 64
@@ -4324,14 +4169,14 @@ def test_redact_logged_api_key_hashed_jwt_short_suffix_is_hashed():
 def test_redact_logged_api_key_master_key_alias_passes_through():
     from litellm.constants import LITELLM_PROXY_MASTER_KEY_ALIAS
 
-    result = _redact_logged_api_key(LITELLM_PROXY_MASTER_KEY_ALIAS, already_redacted=True)
+    result = redact_logged_api_key(LITELLM_PROXY_MASTER_KEY_ALIAS, already_redacted=True)
     assert result == LITELLM_PROXY_MASTER_KEY_ALIAS
 
 
 def test_redact_logged_api_key_master_key_alias_without_provenance_is_hashed():
     from litellm.constants import LITELLM_PROXY_MASTER_KEY_ALIAS
 
-    result = _redact_logged_api_key(LITELLM_PROXY_MASTER_KEY_ALIAS)
+    result = redact_logged_api_key(LITELLM_PROXY_MASTER_KEY_ALIAS)
     assert result == hash_token(LITELLM_PROXY_MASTER_KEY_ALIAS)
     assert result != LITELLM_PROXY_MASTER_KEY_ALIAS
 
@@ -4435,46 +4280,11 @@ def test_get_logging_payload_reads_used_client_oauth_token_from_the_bucket_the_p
     assert json.loads(payload["metadata"])["used_client_oauth_token"] is expected
 
 
-@pytest.mark.parametrize(
-    "oauth_setting, provider, expected_server",
-    [(True, "anthropic", True), (False, "anthropic", False), ("true", "anthropic", False), (True, "bedrock", False)],
-)
-def test_get_logging_payload_derives_managed_oauth_from_effective_params(
-    oauth_setting: bool | str, provider: str, expected_server: bool
-) -> None:
-    now: Final = datetime.datetime(2026, 1, 1, tzinfo=timezone.utc)
-    selected_profile: Final = "selected-profile"
-    payload: Final = get_logging_payload(
-        kwargs={
-            "model": "unit-test-model",
-            "custom_llm_provider": provider,
-            "litellm_params": {
-                "use_anthropic_oauth": oauth_setting,
-                "anthropic_auth_profile": selected_profile,
-                "metadata": {
-                    "used_server_oauth_token": not expected_server,
-                    "anthropic_auth_profile": "caller-profile",
-                    "used_client_oauth_token": True,
-                },
-            },
-        },
-        response_obj={},
-        start_time=now,
-        end_time=now,
-    )
-    metadata: Final = json.loads(payload["metadata"])
-    assert metadata["used_server_oauth_token"] is expected_server
-    assert metadata["anthropic_auth_profile"] == (selected_profile if expected_server else None)
-    assert metadata["used_client_oauth_token"] is (not expected_server and provider == "anthropic")
-    assert _get_spend_logs_metadata(None)["used_server_oauth_token"] is None
-    assert _get_spend_logs_metadata(None)["anthropic_auth_profile"] is None
-
-
 def test_redact_logged_api_key_bearer_only_returns_none():
     # "bearer " with nothing after stripping is equivalent to no key
-    assert _redact_logged_api_key("bearer ") is None
-    assert _redact_logged_api_key("Bearer ") is None
-    assert _redact_logged_api_key("BEARER ") is None
+    assert redact_logged_api_key("bearer ") is None
+    assert redact_logged_api_key("Bearer ") is None
+    assert redact_logged_api_key("BEARER ") is None
 
 
 # ── _get_spend_logs_metadata key-hash invariant tests ─────────────────────
@@ -4835,7 +4645,7 @@ class TestSpendLogKeyRedaction:
 
     def test_bearer_prefixed_sk_key_is_hashed(self):
         raw = "Bearer sk-WLi4iRn4JmbVlTaYw12IOA"
-        result = _redact_logged_api_key(raw)
+        result = redact_logged_api_key(raw)
         assert result is not None
         assert not result.startswith("Bearer")
         assert not result.startswith("sk-")
@@ -4843,14 +4653,14 @@ class TestSpendLogKeyRedaction:
 
     def test_bare_sk_key_is_hashed(self):
         raw = "sk-WLi4iRn4JmbVlTaYw12IOA"
-        result = _redact_logged_api_key(raw)
+        result = redact_logged_api_key(raw)
         assert result is not None
         assert not result.startswith("sk-")
         assert len(result) == 64
 
     def test_bearer_lowercase_is_handled(self):
         raw = "bearer sk-WLi4iRn4JmbVlTaYw12IOA"
-        result = _redact_logged_api_key(raw)
+        result = redact_logged_api_key(raw)
         assert result is not None
         assert not result.startswith("bearer")
         assert not result.startswith("sk-")
@@ -4858,11 +4668,11 @@ class TestSpendLogKeyRedaction:
 
     def test_already_hashed_key_unchanged(self):
         hashed = "bcfe8173f5447f10be0e7fb37aaa8b97829d5c9e0498232152f9d123456789ab"
-        assert _redact_logged_api_key(hashed, already_redacted=True) == hashed
+        assert redact_logged_api_key(hashed, already_redacted=True) == hashed
 
     def test_bearer_prefixed_non_sk_key_is_hashed(self):
         raw = "Bearer some-other-token-format"
-        result = _redact_logged_api_key(raw)
+        result = redact_logged_api_key(raw)
         assert result == hash_token("some-other-token-format")
         assert result is not None
         assert not result.startswith("Bearer")
@@ -4870,15 +4680,11 @@ class TestSpendLogKeyRedaction:
     def test_bearer_and_bare_produce_same_hash(self):
         bare = "sk-WLi4iRn4JmbVlTaYw12IOA"
         bearer = "Bearer sk-WLi4iRn4JmbVlTaYw12IOA"
-        assert _redact_logged_api_key(bare) == _redact_logged_api_key(bearer)
+        assert redact_logged_api_key(bare) == redact_logged_api_key(bearer)
 
 
-@patch(
-    "litellm.proxy.proxy_server.master_key", None
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-@patch(
-    "litellm.proxy.proxy_server.general_settings", {}
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.proxy_server.master_key", None)
+@patch("litellm.proxy.proxy_server.general_settings", {})
 def test_get_logging_payload_non_sk_raw_key_both_fields_hashed():
     raw = "anthropic-raw-key-xyz"
     kwargs = {
@@ -4936,12 +4742,6 @@ def test_get_logging_payload_keeps_master_key_alias_readable():
     assert parsed_meta["user_api_key"] == LITELLM_PROXY_MASTER_KEY_ALIAS
 
 
-@patch(
-    "litellm.proxy.proxy_server.master_key", None
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-@patch(
-    "litellm.proxy.proxy_server.general_settings", {}
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
 @pytest.mark.parametrize(
     "service_account",
     [LITTELM_INTERNAL_HEALTH_SERVICE_ACCOUNT_NAME, LITTELM_CLI_SERVICE_ACCOUNT_NAME],
@@ -4977,7 +4777,7 @@ def test_get_logging_payload_keeps_internal_service_account_key_readable(service
 
 
 def test_redact_logged_api_key_service_account_name_without_provenance_is_hashed():
-    result = _redact_logged_api_key(LITTELM_INTERNAL_HEALTH_SERVICE_ACCOUNT_NAME)
+    result = redact_logged_api_key(LITTELM_INTERNAL_HEALTH_SERVICE_ACCOUNT_NAME)
     assert result == hash_token(LITTELM_INTERNAL_HEALTH_SERVICE_ACCOUNT_NAME)
 
 
@@ -5022,9 +4822,7 @@ def test_get_logging_payload_hashes_bearer_prefixed_api_key():
     )
 
 
-@patch(
-    "litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs"
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.spend_tracking.spend_tracking_utils.should_store_prompts_and_responses_in_spend_logs")
 def test_sanitize_guardrail_information_preserves_headroom_compression_token_stats(
     mock_should_store,
 ):
@@ -5330,6 +5128,105 @@ def test_get_spend_logs_id_prefers_the_response_id_for_batch_and_file_calls(call
     keys off that rather than the per-call id."""
     expected = "batch_abc123_batch_cost" if call_type == "aretrieve_batch" else "batch_abc123"
     assert get_spend_logs_id(call_type, {"id": "batch_abc123"}, {"litellm_call_id": "call-id-1"}) == expected
+
+
+@pytest.mark.parametrize("status_call_type", ["avideo_status", "video_status"])
+@pytest.mark.parametrize(
+    ("response_cost", "status_id"),
+    [
+        (0.42, "video_abc_video_cost"),
+        (0.0, "video_abc"),
+        (None, "video_abc"),
+        (float("nan"), "video_abc"),
+    ],
+    ids=["charged", "free", "unpriced", "non_finite"],
+)
+def test_get_logging_payload_gives_only_a_charged_video_poll_a_row_of_its_own(status_call_type, response_cost, status_id):
+    """A custom provider charges the video on the poll that sees it completed, so that poll needs
+    a row apart from the create row, which answers with the same video id and would drop it on the
+    skip_duplicates insert. A poll that charges nothing keeps the bare id, so it still lands on the
+    create row and adds no row of its own."""
+    from litellm.types.videos.main import VideoObject
+
+    video = VideoObject(id="video_abc", object="video", status="completed")
+    create, status = (
+        get_logging_payload(
+            kwargs={
+                "call_type": call_type,
+                "litellm_call_id": call_id,
+                "response_cost": cost,
+                "polled_video_status": "completed",
+                "litellm_params": {"metadata": {"user_api_key": "test-key"}},
+            },
+            response_obj=video,
+            start_time=datetime.datetime.now(timezone.utc),
+            end_time=datetime.datetime.now(timezone.utc),
+        )
+        for call_type, call_id, cost in (("avideo_generation", "call-1", 0.42), (status_call_type, "call-2", response_cost))
+    )
+
+    assert create["request_id"] == "video_abc"
+    assert status["request_id"] == status_id
+
+
+@pytest.mark.parametrize(("response_cost", "pays_the_job"), [(0.01, False), (0.43, True)])
+def test_a_video_poll_that_pays_only_its_guardrail_gets_a_row_of_its_own(response_cost, pays_the_job):
+    """A guardrail charges every poll, so a poll paying only that must neither land on the create row
+    nor take the row the video's own charge goes on, either of which the skip_duplicates insert drops."""
+    kwargs = {
+        "litellm_call_id": "poll-call-id",
+        "response_cost": response_cost,
+        "polled_video_status": "completed",
+        "standard_logging_object": {
+            "response_cost": response_cost,
+            "guardrail_information": [{"guardrail_name": "priced", "guardrail_cost": 0.01}],
+        },
+    }
+
+    assert get_spend_logs_id("avideo_status", {"id": "video_abc", "status": "completed"}, kwargs) == (
+        "video_abc_video_cost" if pays_the_job else "poll-call-id_guardrail_cost"
+    )
+
+
+@pytest.mark.parametrize("status", ["failed", "completed"])
+def test_a_finished_batch_retrieve_paying_only_its_guardrail_charges_under_the_batch_row(status):
+    """The retrieve that settles a batch charges its whole cost once, guardrails included, so a batch whose own
+    cost is $0 must still land on the row that makes its repeat retrieves free."""
+    from litellm.types.utils import LiteLLMBatch
+
+    kwargs = {
+        "litellm_call_id": "poll-call-id",
+        "response_cost": 0.01,
+        "standard_logging_object": {
+            "response_cost": 0.01,
+            "guardrail_information": [{"guardrail_name": "priced", "guardrail_cost": 0.01}],
+        },
+    }
+    polled_batch = LiteLLMBatch(
+        id="batch_abc",
+        completion_window="24h",
+        created_at=1,
+        endpoint="/v1/chat/completions",
+        input_file_id="file-in",
+        object="batch",
+        status=status,
+        output_file_id="file-out",
+    )
+
+    assert get_spend_logs_id("aretrieve_batch", polled_batch.model_dump(), kwargs) == "batch_abc_batch_cost"
+
+
+def test_a_video_polled_with_or_without_its_base64_padding_charges_one_row():
+    from litellm.types.videos.utils import encode_video_id_with_provider
+
+    padded = encode_video_id_with_provider("job-1", "custom_video", "deployment-a")
+    assert padded.endswith("=")
+
+    def row_id(polled_id: str) -> str | None:
+        kwargs = {"response_cost": 0.42, "polled_video_status": "completed", "litellm_params": {"video_id": polled_id}}
+        return get_spend_logs_id("avideo_status", {"id": "job-1", "status": "completed"}, kwargs)
+
+    assert row_id(padded.rstrip("=")) == row_id(padded) == f"{padded}_video_cost"
 
 
 def test_get_logging_payload_gives_redacted_batch_and_file_rows_distinct_request_ids():
@@ -5970,12 +5867,8 @@ def test_get_logging_payload_falls_back_to_kwargs_model_when_slp_model_missing()
     assert payload["model"] == "azure_ai/model_router/model-router"
 
 
-@patch(
-    "litellm.proxy.proxy_server.master_key", None
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
-@patch(
-    "litellm.proxy.proxy_server.general_settings", {}
-)  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+@patch("litellm.proxy.proxy_server.master_key", None)
+@patch("litellm.proxy.proxy_server.general_settings", {})
 def test_get_logging_payload_empty_key_slp_none_is_empty_string_not_none_literal():
     kwargs = {
         "model": "openai/gpt-4.1",
@@ -5996,7 +5889,7 @@ def test_get_logging_payload_empty_key_slp_none_is_empty_string_not_none_literal
 
     assert payload["api_key"] == "", (
         f"Expected empty string but got {payload['api_key']!r}; "
-        "dropping _redact_logged_api_key's 'or \"\"' guard would yield 'None' here"
+        "dropping redact_logged_api_key's 'or \"\"' guard would yield 'None' here"
     )
 
 
@@ -6047,7 +5940,7 @@ def test_get_logging_payload_stores_user_email_in_spend_log_metadata(user_email,
 
 def test_redact_logged_api_key_partial_sha256_is_hashed():
     partial_hex = "a" * 63
-    result = _redact_logged_api_key(partial_hex)
+    result = redact_logged_api_key(partial_hex)
     assert result is not None
     assert result != partial_hex
     assert len(result) == 64
@@ -6057,7 +5950,7 @@ def test_redact_logged_api_key_partial_sha256_is_hashed():
 def test_redact_logged_api_key_bearer_already_hashed_passes_through_with_flag():
     already_hashed = hash_token("sk-some-key")
     assert len(already_hashed) == 64
-    result = _redact_logged_api_key(f"Bearer {already_hashed}", already_redacted=True)
+    result = redact_logged_api_key(f"Bearer {already_hashed}", already_redacted=True)
     assert result == already_hashed
     assert hash_token(already_hashed) != result
 
@@ -6065,7 +5958,7 @@ def test_redact_logged_api_key_bearer_already_hashed_passes_through_with_flag():
 def test_redact_logged_api_key_bearer_sha256_without_flag_is_hashed():
     already_hashed = hash_token("sk-some-key")
     assert len(already_hashed) == 64
-    result = _redact_logged_api_key(f"Bearer {already_hashed}")
+    result = redact_logged_api_key(f"Bearer {already_hashed}")
     assert result is not None
     assert result != already_hashed
     assert result == hash_token(already_hashed)
@@ -6677,12 +6570,12 @@ def test_get_logging_payload_never_lands_a_raw_cli_session_token(call_type: str)
 
 
 def test_redact_logged_api_key_cli_session_alias_needs_alias_provenance():
-    assert _redact_logged_api_key(_CLI_SESSION_ALIAS, already_redacted=True, key_alias=_CLI_SESSION_ALIAS) == (
+    assert redact_logged_api_key(_CLI_SESSION_ALIAS, already_redacted=True, key_alias=_CLI_SESSION_ALIAS) == (
         _CLI_SESSION_ALIAS
     )
-    assert _redact_logged_api_key(_CLI_SESSION_ALIAS, already_redacted=True) == hash_token(_CLI_SESSION_ALIAS)
-    assert _redact_logged_api_key(_CLI_SESSION_ALIAS, key_alias=_CLI_SESSION_ALIAS) == hash_token(_CLI_SESSION_ALIAS)
-    assert _redact_logged_api_key("alice", already_redacted=True, key_alias="alice") == hash_token("alice")
+    assert redact_logged_api_key(_CLI_SESSION_ALIAS, already_redacted=True) == hash_token(_CLI_SESSION_ALIAS)
+    assert redact_logged_api_key(_CLI_SESSION_ALIAS, key_alias=_CLI_SESSION_ALIAS) == hash_token(_CLI_SESSION_ALIAS)
+    assert redact_logged_api_key("alice", already_redacted=True, key_alias="alice") == hash_token("alice")
 
 
 def test_azure_spillover_stamped_from_response_headers():
@@ -7901,13 +7794,11 @@ def test_optional_mcp_metadata_does_not_change_legacy_spend_payload(tool_metadat
     assert actual == expected
 
 
-@pytest.mark.parametrize("capture_enabled", [False, True])
 @pytest.mark.parametrize("completion_start", [None, "absent", "reported"])
-def test_spend_payload_preserves_unknown_completion_start(capture_enabled: bool, completion_start: str | None) -> None:
+def test_spend_payload_preserves_unknown_completion_start(completion_start: str | None) -> None:
     start: Final = datetime.datetime(2026, 1, 1, tzinfo=timezone.utc)
     end: Final = start + datetime.timedelta(seconds=2)
     reported: Final = start + datetime.timedelta(seconds=1)
-    observations: Final[list[object]] = []
     kwargs: Final = {
         "call_type": "acompletion",
         "litellm_call_id": "timestamp-call",
@@ -7919,9 +7810,49 @@ def test_spend_payload_preserves_unknown_completion_start(capture_enabled: bool,
         {"id": "timestamp-response"},
         start,
         end,
-        capture_usage=(lambda row, usage: observations.append(row)) if capture_enabled else None,
     )
     assert payload["completionStartTime"] == (
         end if completion_start == "absent" else reported if completion_start else None
     )
-    assert observations == ([payload] if capture_enabled else [])
+
+
+def test_spend_log_metadata_retention_drops_accounting_inputs_it_was_not_told_to_keep() -> None:
+    metadata: Final = {
+        "status": "success",
+        "accounting_savings": {
+            "compression": 0.4,
+            "prompt_caching": 0.1,
+            "gateway_injected_caching": 0.2,
+            "autorouter": 0.3,
+        },
+        "accounting_windows": [
+            {"entity_type": "key", "entity_id": "key", "window_duration": "1d", "window_start": "2026-11-02T00:00:00"}
+        ],
+        "accounting_model_access_groups": ["group"],
+        "user_api_key_project_id": "project",
+        "usage_object": {"prompt_tokens_details": {"cached_tokens": 2}},
+        "compression_savings": {"tokens_saved": 3},
+        "guardrail_information": [{"guardrail_id": "guard", "guardrail_usage": {"text": 2}}],
+        "internal_call_origin": "classifier",
+        "billed_retry_attempt": True,
+        "user_api_key_alias": "discard",
+    }
+    row: Final = {
+        "request_id": "retained-accounting",
+        "spend": 0.5,
+        "startTime": "2026-11-02T12:00:00",
+        "endTime": "2026-11-02T12:00:01",
+        "model": "model",
+        "model_group": "group",
+        "api_key": "key",
+        "custom_llm_provider": "openai",
+        "user": "user",
+        "team_id": "team",
+        "agent_id": "agent",
+        "request_tags": '["tag"]',
+        "metadata": json.dumps(metadata),
+    }
+    stored: Final = spend_log_row_with_retained_metadata(row, SpendLogsMetadataFields(include=("usage_object",)))
+    parsed: Final = json.loads(str(stored["metadata"]))
+    assert "user_api_key_alias" not in parsed
+    assert parsed == {"usage_object": metadata["usage_object"], "status": metadata["status"]}

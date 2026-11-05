@@ -291,7 +291,11 @@ async def test_chatgpt_call_keeps_profile_and_frameless_session(profile, chatgpt
     assert requests[0].headers["x-gateway-route"] == "voice"
     assert json.loads(requests[0].content) == {
         "sdp": "v=0\r\n",
-        "session": {"model": "gpt-live-1-codex", "audio": {"output": {"voice": "sol"}}},
+        "session": {
+            "model": "gpt-live-1-codex",
+            "audio": {"output": {"voice": "sol"}},
+            "type": "realtime",
+        },
     }
     await client.client.aclose()
 

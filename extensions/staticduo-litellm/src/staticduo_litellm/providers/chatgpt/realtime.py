@@ -179,7 +179,7 @@ class ChatGPTRealtime(OpenAIRealtime):
             **self._profile_headers,
         }
 
-    def _construct_url(self, api_base: str, query_params: RealtimeQueryParams) -> str:
+    def _construct_url(self, api_base: str, query_params: RealtimeQueryParams, realtime_mode: str = "realtime") -> str:
         base: Final = URL(api_base)
         endpoint: Final = realtime_endpoint(query_params.get("model", ""))
         if self._call_id:

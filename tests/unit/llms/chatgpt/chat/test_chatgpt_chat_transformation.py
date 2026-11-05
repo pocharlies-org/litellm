@@ -27,7 +27,7 @@ def _client_token(account_id: str) -> str:
 
 
 @patch(
-    "litellm.llms.chatgpt.chat.transformation.get_cached_authenticator"
+    "litellm.llms.chatgpt.chat.transformation.resolve_chatgpt_authenticator"
 )  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
 def test_chatgpt_chat_auth_uses_litellm_params_for_token_and_account(mock_authenticator_class):
     mock_auth_instance = MagicMock()
@@ -65,8 +65,7 @@ def test_chatgpt_chat_auth_uses_litellm_params_for_token_and_account(mock_authen
     assert headers["Authorization"] == "Bearer access-123"
     assert headers["ChatGPT-Account-Id"] == "acct-123"
     assert headers["session_id"] == "session-123"
-    assert mock_authenticator_class.call_args_list[0].args == (get_chatgpt_auth_file(litellm_params),)
-    assert mock_authenticator_class.call_args_list[1].args == (get_chatgpt_auth_file(litellm_params),)
+    assert mock_authenticator_class.call_args_list[0].args[0] == litellm_params
 
 
 def test_chatgpt_chat_provider_forwards_client_subscription_without_gateway_login():
@@ -153,10 +152,10 @@ class TestChatGPTChatProviderInfo:
     "litellm.responses.main.base_llm_http_handler.response_api_handler"
 )  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
 @patch(
-    "litellm.llms.chatgpt.responses.transformation.get_cached_authenticator"
+    "litellm.llms.chatgpt.responses.transformation.resolve_chatgpt_authenticator"
 )  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
 @patch(
-    "litellm.llms.chatgpt.chat.transformation.get_cached_authenticator"
+    "litellm.llms.chatgpt.chat.transformation.resolve_chatgpt_authenticator"
 )  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
 def test_litellm_completion_preserves_chatgpt_auth_params_into_provider(
     mock_chat_authenticator_class, mock_responses_authenticator_class, mock_response_api_handler, tmp_path
@@ -208,8 +207,12 @@ def test_litellm_completion_preserves_chatgpt_auth_params_into_provider(
 
     assert mock_response_api_handler.call_count == 1
     litellm_params = mock_response_api_handler.call_args.kwargs["litellm_params"]
-    assert mock_chat_authenticator_class.call_args.args == (get_chatgpt_auth_file(litellm_params),)
-    assert mock_responses_authenticator_class.call_args.args == (get_chatgpt_auth_file(litellm_params),)
+    assert get_chatgpt_auth_file(mock_chat_authenticator_class.call_args.args[0]) == get_chatgpt_auth_file(
+        litellm_params
+    )
+    assert get_chatgpt_auth_file(mock_responses_authenticator_class.call_args.args[0]) == get_chatgpt_auth_file(
+        litellm_params
+    )
 
 
 def test_validate_environment_uses_resolved_oauth_token_without_auth_file():
@@ -225,10 +228,10 @@ def test_validate_environment_uses_resolved_oauth_token_without_auth_file():
     "litellm.responses.main.base_llm_http_handler.response_api_handler"
 )  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
 @patch(
-    "litellm.llms.chatgpt.responses.transformation.get_cached_authenticator"
+    "litellm.llms.chatgpt.responses.transformation.resolve_chatgpt_authenticator"
 )  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
 @patch(
-    "litellm.llms.chatgpt.chat.transformation.get_cached_authenticator"
+    "litellm.llms.chatgpt.chat.transformation.resolve_chatgpt_authenticator"
 )  # test-quality-ok: isolates router deployment resolution during initialization
 def test_router_deployment_chatgpt_auth_params_survive_into_provider(
     mock_chat_authenticator_class, mock_responses_authenticator_class, mock_response_api_handler, tmp_path
@@ -290,15 +293,19 @@ def test_router_deployment_chatgpt_auth_params_survive_into_provider(
 
     assert mock_response_api_handler.call_count == 1
     litellm_params = mock_response_api_handler.call_args.kwargs["litellm_params"]
-    assert mock_chat_authenticator_class.call_args.args == (get_chatgpt_auth_file(litellm_params),)
-    assert mock_responses_authenticator_class.call_args.args == (get_chatgpt_auth_file(litellm_params),)
+    assert get_chatgpt_auth_file(mock_chat_authenticator_class.call_args.args[0]) == get_chatgpt_auth_file(
+        litellm_params
+    )
+    assert get_chatgpt_auth_file(mock_responses_authenticator_class.call_args.args[0]) == get_chatgpt_auth_file(
+        litellm_params
+    )
 
 
 @patch(
     "litellm.responses.main.base_llm_http_handler.response_api_handler"
 )  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
 @patch(
-    "litellm.llms.chatgpt.chat.transformation.get_cached_authenticator"
+    "litellm.llms.chatgpt.chat.transformation.resolve_chatgpt_authenticator"
 )  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
 def test_chat_completion_to_responses_bridge_preserves_chatgpt_auth_params(
     mock_authenticator_class, mock_response_api_handler, tmp_path

@@ -4,7 +4,7 @@ from litellm.exceptions import AuthenticationError
 from litellm.llms.openai.openai import OpenAIConfig
 from litellm.types.llms.openai import AllMessageValues
 
-from ..authenticator import Authenticator, get_cached_authenticator, get_chatgpt_auth_file
+from ..authenticator import Authenticator, resolve_chatgpt_authenticator
 from ..common_utils import (
     GetAccessTokenError,
     chatgpt_client_api_base,
@@ -29,10 +29,7 @@ class ChatGPTConfig(OpenAIConfig):
         self.authenticator = authenticator
 
     def _resolve_authenticator(self, litellm_params: object | None) -> Authenticator:
-        auth_file: Final = get_chatgpt_auth_file(litellm_params)
-        if auth_file:
-            return get_cached_authenticator(auth_file)
-        return self.authenticator or Authenticator(litellm_params)
+        return resolve_chatgpt_authenticator(litellm_params, self.authenticator or Authenticator(litellm_params))
 
     @staticmethod
     def _get_access_token_or_raise(authenticator: Authenticator, model: str, llm_provider: str) -> str:

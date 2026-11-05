@@ -29,7 +29,7 @@ from litellm.types.llms.openai import (
 from litellm.types.router import GenericLiteLLMParams
 from litellm.types.utils import LlmProviders
 
-from ..authenticator import Authenticator, get_cached_authenticator, get_chatgpt_auth_file
+from ..authenticator import Authenticator, get_chatgpt_auth_file, resolve_chatgpt_authenticator
 from ..common_utils import (
     CHATGPT_API_BASE,
     GetAccessTokenError,
@@ -75,8 +75,7 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
         return LlmProviders.CHATGPT
 
     def _resolve_authenticator(self, litellm_params: GenericLiteLLMParams | None) -> Authenticator:
-        auth_file: Final = get_chatgpt_auth_file(litellm_params)
-        return get_cached_authenticator(auth_file) if auth_file else self.authenticator or Authenticator(litellm_params)
+        return resolve_chatgpt_authenticator(litellm_params, self.authenticator or Authenticator(litellm_params))
 
     def validate_environment(
         self,

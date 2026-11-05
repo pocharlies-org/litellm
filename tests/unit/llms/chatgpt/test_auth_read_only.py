@@ -100,7 +100,7 @@ def test_client_parameter_cannot_disable_read_only(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("expiry", [time.time() + 3600, 1])
+@pytest.mark.parametrize("expiry", [time.time() + 3600, 1], ids=["future", "expired"])
 def test_anthropic_managed_snapshot_without_writer(tmp_path, expiry):
     path = tmp_path / "auth.json"
     path.write_text(

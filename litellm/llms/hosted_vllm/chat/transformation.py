@@ -204,9 +204,12 @@ class HostedVLLMChatConfig(OpenAIGPTConfig):
                 litellm_params.get("reasoning_content_field"), model=model, provider="hosted_vllm"
             ),
         )
-        return await super().async_transform_request(
-            model, request_messages, request_optional_params, litellm_params, headers
+        transformed_messages: Final = await self._transform_messages(
+            messages=self._prompt_cache_ordered_messages(request_messages, litellm_params),
+            model=model,
+            is_async=True,
         )
+        return self.transform_request(model, transformed_messages, request_optional_params, litellm_params, headers)
 
     def finalize_request(
         self,
