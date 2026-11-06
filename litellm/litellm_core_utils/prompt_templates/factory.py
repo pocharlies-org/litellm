@@ -6302,7 +6302,7 @@ class NormalizedToolCall(TypedDict):
     arguments: dict[str, object]
 
 
-_ArgumentObjects: TypeAlias = tuple[dict[str, object], ...]
+_ArgumentObjects: TypeAlias = tuple[Mapping[str, object], ...]
 _ParsedToolCall: TypeAlias = tuple[str | None, str | None, _ArgumentObjects]
 
 

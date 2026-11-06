@@ -236,7 +236,11 @@ def _class_descriptor(cls: type, name: str) -> bool:
 
 
 if TYPE_CHECKING:
-    from typing import ParamSpec, overload
+    from typing import (
+        Any,  # noqa: TID251  # dynamic provider endpoints retain their upstream result types
+        ParamSpec,
+        overload,
+    )
 
     from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
     from litellm.types.llms.openai import AllMessageValues, OpenAIFileObject
@@ -310,7 +314,7 @@ if TYPE_CHECKING:
         async def acreate_file(self, model: str, **kwargs: object) -> OpenAIFileObject: ...  # pyright: ignore[reportIncompatibleMethodOverride]  # see acompletion  # kwargs-ok: provider-specific endpoint payload
         async def acreate_batch(self, model: str, **kwargs: object) -> LiteLLMBatch: ...  # pyright: ignore[reportIncompatibleMethodOverride]  # see acompletion  # kwargs-ok: provider-specific endpoint payload
         async def aretrieve_batch(self, model: str | None = None, **kwargs: object) -> LiteLLMBatch: ...  # pyright: ignore[reportIncompatibleMethodOverride]  # see acompletion  # kwargs-ok: provider-specific endpoint payload
-        def __getattr__(self, name: str) -> object: ...  # the endpoints served by name
+        def __getattr__(self, name: str) -> Any: ...  # noqa: ANN401  # endpoints served by name have provider-specific result types
 
 else:
     _MISSING: Final = object()

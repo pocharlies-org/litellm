@@ -57,9 +57,9 @@ def _is_fallback_hop(request_kwargs: Mapping[str, object]) -> bool:
 
 
 class RustProfilePolicy:
-    _hosted: Final["HostRegistry"]  # pyright: ignore[reportGeneralTypeIssues]  # RustCore initializes this mixin field
+    _hosted: "HostRegistry"
     _resolved: "Resolved"
-    _ctx: Final[RoutingContext]  # pyright: ignore[reportGeneralTypeIssues]  # RustCore initializes this mixin field
+    _ctx: RoutingContext
     allow_chatgpt_cross_profile_fallback: bool
     chatgpt_profile_pool_model_groups: frozenset[str]
 

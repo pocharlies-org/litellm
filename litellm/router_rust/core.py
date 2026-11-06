@@ -1413,7 +1413,7 @@ class RustCore(
         general: Final = config.get("router_general_settings", _DEFAULT_GENERAL_SETTINGS)
         self._general_settings: object = general or RouterGeneralSettings()
         self._registry_view: RouterRegistry | None = None
-        self._hosted: Final = HostRegistry(
+        self._hosted = HostRegistry(
             host,
             model_group_alias=dict(resolved.model_group_alias),  # pyright: ignore[reportArgumentType]  # the configured alias map
             ignore_invalid_deployments=bool(config.get("ignore_invalid_deployments")),
@@ -1421,7 +1421,7 @@ class RustCore(
         )
         self._hosted._core_cache = self._cache  # pyright: ignore[reportPrivateUsage]  # usage reads come from the cache the Rust core writes
         ctx: Final = RoutingContext(self)  # pyright: ignore[reportArgumentType]  # the strategies read registry(), settings(), health() and select()
-        self._ctx: Final = ctx
+        self._ctx = ctx
         strategies: Final = PreRoutingStrategies(
             self._hosted, host, ctx, config.get("auto_router_capability_limit"), self._cache
         )
@@ -3500,7 +3500,7 @@ class RustCore(
         usage_keys: Final = list(itertools.chain(*selector.usage_counter_keys(deployments)))  # pyright: ignore[reportArgumentType]  # deployment dicts
         reads: Final = ((self._cooldowns.cooldown_store, keys), (selector.router_cache, usage_keys))
         with service_target(_routing_read_target(keys, usage_keys)):
-            results: Final = await RoutingReadBatch._read_prefetched(
+            results: Final = await RoutingReadBatch._read_prefetched(  # pyright: ignore[reportPrivateUsage]  # the core consumes its routing read batch
                 reads
             ) or await DualCache.async_batch_get_cache_shared(  # pyright: ignore[reportPrivateUsage]  # see above
                 reads, parent_otel_span=None
@@ -4045,7 +4045,7 @@ class _Selection:
         self._model: Final = (
             model if isinstance(model, str) else core.routed_name(model, read_as_member=kind in _MEMBER_READ_PICKS)
         )
-        core._validate_profile_selection(str(self._model), request, messages=messages, request_input=input)
+        core._validate_profile_selection(str(self._model), request, messages=messages, request_input=input)  # pyright: ignore[reportPrivateUsage]  # the selection serves its own core
         self._request: Final = request
         self._kind: Final = kind
         self._messages: Final = messages
@@ -5001,7 +5001,8 @@ class _Driver:
         exits: Final = self._core.failure_exits(error, logged, model_info.get("id"))
         # A call under credentials the request supplied ran as a request-scoped deployment
         # (`_handle_clientside_credential`): its failure is never the shared deployment's.
-        ran_as: Final = (as_str_mapping(as_str_mapping(served).get("model_info") if served else None) or {}).get("id")  # pyright: ignore[reportUnknownArgumentType]  # see above
+        served_mapping: Final = as_str_mapping(served) or {}
+        ran_as: Final = (as_str_mapping(served_mapping.get("model_info")) or {}).get("id")
         request_scoped: Final = self._core.ran_as_request_deployment(
             ran_as, model_info.get("id")
         ) or self._caller_entra_failure(error, served, model_info.get("id"))  # pyright: ignore[reportUnknownArgumentType]  # see above
@@ -5350,7 +5351,7 @@ class _Driver:
             and self._core.chatgpt_effective_fallback_changes_account(source, target, {}, request)
         ):
             return False
-        policy: Final = self._core._chatgpt_pool_policy_for_request(request)
+        policy: Final = self._core._chatgpt_pool_policy_for_request(request)  # pyright: ignore[reportPrivateUsage]  # the driver serves its own core
         if policy.requires_account_affinity and target != source:
             return False
         if self._plan.kind in _GENERIC_API_KINDS:
@@ -5452,8 +5453,7 @@ class _Driver:
         name: Final = self._served[0]
         if name is not None:
             remaining: Final = await self._core.health().usage(name, kind="remaining")
-            if isinstance(remaining, Mapping):
-                apply_remaining_usage_headers(ensure_response_additional_headers(response), dict(remaining))
+            apply_remaining_usage_headers(ensure_response_additional_headers(response), dict(remaining))
         counted: Final = self._count_response(response, step)
         await await_all(self.outcomes.take_pending())
         return counted
