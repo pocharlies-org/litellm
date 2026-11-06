@@ -429,6 +429,7 @@ class CredentialLiteLLMParams(LiteLLMBaseModel):
     ## OBJECT STORAGE (files / batches) ##
     gcs_bucket_name: str | None = None
     bucket_name: str | None = None
+    allow_legacy_cloud_file_ids: bool | None = None
 
     ## AWS BEDROCK / SAGEMAKER ##
     aws_access_key_id: str | None = None
@@ -1174,10 +1175,10 @@ class GuardrailTypedDict(TypedDict, total=False):
     Configuration for a guardrail in the router.
     """
 
-    guardrail_name: Required[str]
-    litellm_params: Required[GuardrailLiteLLMParams]
-    callback: Any  # The CustomGuardrail instance
-    id: str | None  # Unique identifier for the guardrail deployment
+    guardrail_name: ReadOnly[Required[str]]
+    litellm_params: ReadOnly[Required[GuardrailLiteLLMParams]]
+    callback: ReadOnly[Any]  # The CustomGuardrail instance
+    id: ReadOnly[str | None]  # Unique identifier for the guardrail deployment
 
 
 class FineTuningConfig(LiteLLMBaseModel):
@@ -1188,10 +1189,10 @@ class CustomRoutingStrategyBase:
     async def async_get_available_deployment(
         self,
         model: str,
-        messages: list[dict[str, str]] | None = None,
-        input: str | list | None = None,
+        messages: Sequence[Mapping[str, str]] | None = None,
+        input: str | list[object] | None = None,
         specific_deployment: bool | None = False,
-        request_kwargs: dict | None = None,
+        request_kwargs: Mapping[str, object] | None = None,
     ) -> None:
         """
         Asynchronously retrieves the available deployment based on the given parameters.
@@ -1211,10 +1212,10 @@ class CustomRoutingStrategyBase:
     def get_available_deployment(
         self,
         model: str,
-        messages: list[dict[str, str]] | None = None,
-        input: str | list | None = None,
+        messages: Sequence[Mapping[str, str]] | None = None,
+        input: str | list[object] | None = None,
         specific_deployment: bool | None = False,
-        request_kwargs: dict | None = None,
+        request_kwargs: Mapping[str, object] | None = None,
     ) -> None:
         """
         Synchronously retrieves the available deployment based on the given parameters.
@@ -1295,8 +1296,8 @@ class RouterRateLimitError(ValueError):
 
 
 class RouterModelGroupAliasItem(TypedDict):
-    model: str
-    hidden: bool  # if 'True', don't return on `.get_model_list`
+    model: ReadOnly[str]
+    hidden: ReadOnly[bool]  # if 'True', don't return on `.get_model_list`
 
 
 class RetryAttemptRecord(TypedDict):

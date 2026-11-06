@@ -147,10 +147,12 @@ async def test_second_round_tool_call_is_executed_and_reaches_final_text(monkeyp
     )
 
     iterator.original_request_params["litellm_metadata"] = {"guardrails": ["block-all"]}
+    iterator.client_ip = "198.51.100.42"
     chunks = [chunk async for chunk in iterator]
 
     # Both rounds' tool calls were actually executed, not just streamed unexecuted.
     assert call_tool.call_count == 2
+    assert all(call.kwargs["client_ip"] == "198.51.100.42" for call in call_tool.call_args_list)
     assert all(call.kwargs["guardrail_context"]["metadata"]["guardrails"] == ("block-all",) for call in call_tool.call_args_list)
     assert iterator.tool_call_round == 2
 

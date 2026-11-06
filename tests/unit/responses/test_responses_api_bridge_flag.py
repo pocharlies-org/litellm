@@ -1375,6 +1375,7 @@ async def test_bridge_sends_text_verbosity_on_a_client_tool_search_follow_up_tur
                     "name": "tool_search",
                     "description": _CLIENT_TOOL_SEARCH["description"],
                     "parameters": _CLIENT_TOOL_SEARCH["parameters"],
+                    "strict": False,
                 },
             }
         ],

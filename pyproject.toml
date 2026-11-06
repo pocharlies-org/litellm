@@ -97,6 +97,7 @@ proxy = [
     "pyroscope-io>=0.8.16,<1.0; sys_platform != 'win32'",
     "expression>=5.6.0,<6.0",
     "backports-zstd>=1.0.0,<2.0; python_version < '3.14'",
+    "semver>=3.0.4,<4",
 ]
 # Thin client install for the `lite` CLI on developer laptops. The CLI's heavy
 # imports are all guarded, so it runs on the base SDK plus these packages, and
@@ -271,6 +272,7 @@ proxy-dev = [
     "a2a-sdk==1.1.0",
     "backports-zstd==1.8.0; python_version < '3.14'",
     "httptools>=0.7.1,<0.8",
+    "semver>=3.0.4,<4",
 ]
 ci = [
     "psutil==7.2.2",
@@ -359,6 +361,7 @@ exclude = [
 ]
 
 [tool.uv]
+concurrent-builds = 1
 cache-keys = [
     { file = "pyproject.toml" },
     { file = "rust-toolchain.toml" },
@@ -399,11 +402,12 @@ pypdf = "2026-10-28T17:01:00Z"
 
 [tool.uv.sources]
 staticduo-litellm = { workspace = true }
+litellm-proxy = { workspace = true }
 litellm-proxy-extras = { workspace = true }
 litellm-enterprise = { workspace = true }
 
 [tool.uv.workspace]
-members = ["enterprise", "litellm-proxy-extras", "extensions/staticduo-litellm"]
+members = ["enterprise", "litellm-proxy-extras", "extensions/staticduo-litellm", "packaging/litellm-proxy"]
 
 [tool.commitizen]
 version = "1.109.0"

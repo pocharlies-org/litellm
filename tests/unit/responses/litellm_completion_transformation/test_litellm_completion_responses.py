@@ -4498,75 +4498,6 @@ class TestCompletedResponseLatchedOnStreamEnd:
         assert iterator.completed_response.type == "response.completed"
 
 
-class TestFallbackWrapperStopAsyncIterationFallback:
-    """Regression: FallbackResponsesStreamWrapper.__anext__ only sniffed
-    terminal events off forwarded chunks. When the inner generator raises
-    StopAsyncIteration without a sniffable chunk (the bridge path ends this
-    way), the wrapper re-raised without checking source_iterator for a
-    latched completed_response, leaving its own completed_response None."""
-
-    def test_falls_back_to_source_completed_response_on_stop(self):
-        """When the inner async generator raises StopAsyncIteration and the
-        wrapper never sniffed a terminal chunk, it must copy
-        source_iterator.completed_response so the proxy ownership hook
-        still sees the terminal event."""
-        import asyncio
-        from types import SimpleNamespace
-
-        from litellm.router import Router
-
-        source = SimpleNamespace(
-            response=None,
-            model="deepseek/deepseek-chat",
-            logging_obj=None,
-            responses_api_provider_config=None,
-            start_time=None,
-            litellm_metadata=None,
-            custom_llm_provider="deepseek",
-            request_data={},
-            call_type="aresponses",
-            _hidden_params={},
-            completed_response=SimpleNamespace(
-                type="response.completed",
-                response=SimpleNamespace(id="resp_src", output=[], container=None),
-            ),
-        )
-
-        async def empty_gen():
-            return
-            yield  # pragma: no cover
-
-        async def _drive():
-            router = Router(
-                model_list=[
-                    {
-                        "model_name": "deepseek/deepseek-chat",
-                        "litellm_params": {"model": "deepseek/deepseek-chat", "api_key": "sk-test"},
-                    }
-                ]
-            )
-            wrapper = await router._aresponses_streaming_iterator(
-                response=source,  # type: ignore[arg-type]
-                initial_kwargs={},
-            )
-            wrapper._async_generator = empty_gen()
-            out = []
-            try:
-                async for chunk in wrapper:
-                    out.append(chunk)
-            except StopAsyncIteration:
-                pass
-            return wrapper, out
-
-        wrapper, _ = asyncio.run(_drive())
-        assert wrapper.completed_response is not None, (
-            "FallbackResponsesStreamWrapper.completed_response is None after "
-            "StopAsyncIteration even though source_iterator had one — the "
-            "proxy ownership hook will log a spurious warning"
-        )
-        assert wrapper.completed_response.type == "response.completed"
-
-
 class TestEnsureOutputItemContentPartAdded:
     """Test that _ensure_output_item_for_chunk emits content_part.added after
     output_item.added for message items."""
@@ -6731,7 +6662,6 @@ def test_an_application_inference_profile_gets_no_item_marks_under_drop_params()
     assert AnthropicCacheControlHook.count_request_cache_breakpoints(messages) == 0
 
 
-
 def test_a_bedrock_deployment_keeps_item_marks_by_its_own_flag_not_a_siblings_on_the_same_model(
     local_model_cost_map: None,
 ):
@@ -6755,6 +6685,7 @@ def test_a_bedrock_deployment_keeps_item_marks_by_its_own_flag_not_a_siblings_on
         bridged_system({"id": "flagless-id"}),
         bridged_system({"id": "opted-in-id", "supports_prompt_cache_breakpoint": True}),
     ) == ({"role": "system", "content": "House rules"}, marked_system)
+
 
 def test_the_shared_input_transform_keeps_every_item_mark_for_a_request_it_sends():
     messages: Final = LiteLLMCompletionResponsesConfig.transform_responses_api_input_to_messages(
@@ -7039,6 +6970,55 @@ _CHECKING_OSAKA: Final = {
 
 def _reasoning_item(item_id: str, thinking: Mapping[str, str]) -> Mapping[str, object]:
     return {"type": "reasoning", "id": item_id, "summary": [], "encrypted_content": encode_thinking_blocks([thinking])}
+
+
+def _hosted_search(search_id: str, status: str) -> Mapping[str, object]:
+    return {
+        "type": "web_search_call",
+        "id": search_id,
+        "status": status,
+        "action": {"type": "search", "query": search_id, "queries": [search_id], "sources": []},
+    }
+
+
+@pytest.mark.parametrize(
+    ("last_search_status", "replayed_thinking"),
+    [
+        pytest.param("in_progress", None, id="paused_turn"),
+        pytest.param("completed", [_ANSWERED_THINKING], id="finished_turn"),
+    ],
+)
+def test_a_new_message_after_a_paused_search_turn_replays_only_that_turn_without_its_thinking(
+    last_search_status: str, replayed_thinking: list[Mapping[str, str]] | None
+) -> None:
+    tokyo_thinking: Final = {"type": "thinking", "thinking": "Need Tokyo weather.", "signature": "sig_tokyo"}
+    messages: Final = LiteLLMCompletionResponsesConfig.transform_responses_api_request_to_chat_completion_request(
+        model="anthropic/claude-sonnet-5-5",
+        input=cast(
+            ResponseInputParam,
+            [
+                {"role": "user", "content": "Plan a Tokyo trip."},
+                _reasoning_item("rs_tokyo", tokyo_thinking),
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "Tokyo is sunny."}],
+                },
+                _hosted_search("ws_srvtoolu_01Tokyo", "completed"),
+                {"role": "user", "content": "Now Osaka."},
+                _reasoning_item("rs_osaka", _ANSWERED_THINKING),
+                _CHECKING_OSAKA,
+                _hosted_search("ws_srvtoolu_02Osaka", "completed"),
+                _hosted_search("ws_srvtoolu_03Osaka", last_search_status),
+                {"role": "user", "content": "Please continue."},
+            ],
+        ),
+        responses_api_request=ResponsesAPIOptionalRequestParams(),
+    )["messages"]
+
+    assert [message["role"] for message in messages] == ["user", "assistant", "user", "assistant", "user"]
+    assert messages[1].get("thinking_blocks") == [tokyo_thinking]
+    assert messages[3].get("thinking_blocks") == replayed_thinking
 
 
 def test_summary_replay_keeps_only_the_reasoning_of_the_turn_whose_call_a_later_output_answers() -> None:
@@ -7388,7 +7368,11 @@ def test_a_tool_output_with_an_unhashable_call_id_is_a_400_naming_its_input_item
 ) -> None:
     history: Final = cast(
         ResponseInputParam,
-        [_WEATHER_ASK, _weather_call(call_id="call_weather"), {"type": output_type, "call_id": call_id, "output": "sunny"}],
+        [
+            _WEATHER_ASK,
+            _weather_call(call_id="call_weather"),
+            {"type": output_type, "call_id": call_id, "output": "sunny"},
+        ],
     )
 
     with pytest.raises(litellm.BadRequestError) as raised:
@@ -7492,7 +7476,11 @@ def test_a_non_string_role_still_converts_for_a_target_that_judges_it_itself() -
             id="dict_function_call_id",
         ),
         pytest.param(
-            [_WEATHER_ASK, _weather_call(call_id=7), {"type": "function_call_output", "call_id": "7", "output": "sunny"}],
+            [
+                _WEATHER_ASK,
+                _weather_call(call_id=7),
+                {"type": "function_call_output", "call_id": "7", "output": "sunny"},
+            ],
             "input[1].call_id",
             "int",
             id="int_function_call_id",

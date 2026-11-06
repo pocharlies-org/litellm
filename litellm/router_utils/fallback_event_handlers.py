@@ -83,7 +83,10 @@ class ChatGPTModelGroupRoutingPolicy(Protocol):
 
 
 def _router_from_context(ctx: object) -> object:
-    return getattr(ctx, "_router", ctx)
+    router: Final = getattr(ctx, "_router", ctx)
+    from litellm.router import Router
+
+    return router.__dict__.get("_core", router) if isinstance(router, Router) else router
 
 
 def is_anthropic_oauth_managed_deployment(deployment: Mapping[str, object]) -> bool:
@@ -720,6 +723,8 @@ def get_fallback_model_group(
     ## check for specific model group-specific fallbacks
     for idx, item in enumerate(fallbacks):
         if isinstance(item, dict):
+            if not item:
+                continue  # an empty entry names no group: the next entries still apply
             fallback_key = next(iter(item))
             if fallback_key == model_group:  # check exact match
                 fallback_model_group = item[model_group]

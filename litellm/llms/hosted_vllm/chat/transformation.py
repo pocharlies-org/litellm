@@ -9,10 +9,8 @@ from typing import Final, Literal, cast, overload
 
 from pydantic import BaseModel, TypeAdapter
 
-from litellm.litellm_core_utils.prompt_templates.common_utils import (
-    get_image_mime_type_from_url,
-)
 from litellm.litellm_core_utils.prompt_templates.factory import parse_mime_type
+from litellm.litellm_core_utils.prompt_templates.file_id_utils import get_image_mime_type_from_url
 from litellm.litellm_core_utils.reasoning_content_utils import (
     normalize_reasoning_content,
     should_normalize_reasoning_content,

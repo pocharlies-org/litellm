@@ -413,7 +413,9 @@ async def test_completed_snapshot_preserves_primary_hidden_metadata_and_identity
     wrapped = summary.HostedVLLMCodexSummaryStream(source, {"model": "test"})
     events = [event async for event in wrapped]
     assert len(captured) == 1
-    assert events[-1] is captured[0] is source.completed_response is wrapped.completed_response
+    assert events[-1] is source.completed_response is wrapped.completed_response
+    assert events[-1].response is captured[0].response
+    assert [event.sequence_number for event in events] == list(range(len(events)))
     assert {key: events[-1].response._hidden_params[key] for key in hidden} == hidden
     reasoning = next(item for item in events[-1].response.output if item.type == "reasoning")
     assert reasoning.content[0].text == "raw"
