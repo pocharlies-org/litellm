@@ -2071,6 +2071,32 @@ class TestOpenAIResponsesHandlerToolCallExtraction:
         assert task_mappings[0] == (0, 0)  # (output_idx, content_idx)
         assert len(tool_calls_to_check) == 0  # No tool calls in this output
 
+    @pytest.mark.asyncio
+    async def test_apply_guardrail_to_basemodel_preserves_content_identity(self):
+        class CustomOutputItem(BaseModel):
+            type: str
+            id: str
+            status: str
+            role: str
+            content: list[OutputText]
+
+        class CustomResponse(BaseModel):
+            output: list[CustomOutputItem]
+
+        handler = OpenAIResponsesHandler()
+        output_item = CustomOutputItem(
+            type="message",
+            id="msg_identity",
+            status="completed",
+            role="assistant",
+            content=[OutputText(type="output_text", text="before", annotations=[])],
+        )
+        response = CustomResponse(output=[output_item])
+
+        await handler._apply_guardrail_responses_to_output(response, ["after"], [(0, 0)])
+
+        assert output_item.content[0].text == "after"
+
     def test_extract_text_from_basemodel_with_multiple_content_items(self):
         """Test extracting multiple text items from GenericResponseOutputItem BaseModel
 

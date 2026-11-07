@@ -166,6 +166,8 @@ def _validated_content(value: object) -> object | None:
     if isinstance(value, Mapping):
         return value.get("content")
     if isinstance(value, BaseModel):
+        if isinstance(value, _ContentFields):
+            return value.content
         return value.model_dump().get("content")
     if isinstance(value, _ContentFields):
         return value.content
@@ -2037,10 +2039,9 @@ class OpenAIResponsesHandler(BaseTranslation):
                 # Handle other Pydantic models by converting to GenericResponseOutputItem
                 try:
                     generic_item = GenericResponseOutputItem.model_validate(output_item.model_dump())
-                    fallback_content: Final = _validated_content(output_item)
                     if (
                         generic_item.content
-                        and isinstance(fallback_content, list)
+                        and isinstance(fallback_content := _validated_content(output_item), list)
                         and content_idx < len(fallback_content)
                     ):
                         self._write_content_part_text(fallback_content[content_idx], guardrail_response)

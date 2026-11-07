@@ -127,7 +127,9 @@ HOST_ENVIRONMENT_ALLOWED_PREFIXES: Final = ("PYTEST_", "PYTHON", "COV_CORE_", "C
 HOST_ONLY_ENVIRONMENT: Final = frozenset(
     name
     for name in os.environ
-    if name not in HOST_ENVIRONMENT_ALLOWLIST and not name.startswith(HOST_ENVIRONMENT_ALLOWED_PREFIXES)
+    if name not in HOST_ENVIRONMENT_ALLOWLIST
+    and name != "LITELLM_TEST_REDIS_PORT"
+    and not name.startswith(HOST_ENVIRONMENT_ALLOWED_PREFIXES)
 )
 
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"

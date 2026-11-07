@@ -82,7 +82,7 @@ def _config_with(authenticator: MagicMock) -> ChatGPTResponsesAPIConfig:
     return ChatGPTResponsesAPIConfig(authenticator=authenticator)
 
 
-class TestChatGPTClientCredentialForwarding:
+class TestChatGPTClientCredentialForwardingUpstream:
     def test_client_chatgpt_oauth_wins_over_configured_key_and_gateway_login(self):
         authenticator = _gateway_authenticator()
         token = _fake_chatgpt_oauth_token("acct-alice")
@@ -166,7 +166,7 @@ class TestChatGPTClientCredentialForwarding:
         assert [h["ChatGPT-Account-Id"] for h in forwarded] == ["acct-alice", "acct-bob", "acct-alice"]
 
 
-class TestChatGPTResponsesMultiAccount:
+class TestChatGPTResponsesMultiAccountUpstream:
     @pytest.fixture
     def authenticator(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setenv("CHATGPT_TOKEN_DIR", str(tmp_path))

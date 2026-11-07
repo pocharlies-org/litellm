@@ -14204,6 +14204,26 @@ async def _reject_realtime_session(
         await _release_realtime_max_parallel_slot(user_api_key_dict)
 
 
+_CODEX_LIVE_AUTH_DEPENDENCY: Final = Depends(user_api_key_auth_websocket)
+
+reserve_lazy_slot(app, "live")
+reserve_lazy_slot(app, "realtime")
+
+
+@app.websocket("/openai/v1/live/{call_id}")
+@app.websocket("/live/{call_id}")
+@app.websocket("/v1/live/{call_id}")
+async def codex_live_sideband_endpoint(
+    websocket: WebSocket,
+    call_id: str,
+    user_api_key_dict: UserAPIKeyAuth = _CODEX_LIVE_AUTH_DEPENDENCY,
+) -> None:
+    """Bridge signed Codex live calls into the realtime sideband handler."""
+    from litellm.proxy.realtime_endpoints.call_sessions import codex_realtime_sideband
+
+    await codex_realtime_sideband(websocket, call_id, user_api_key_dict)
+
+
 @app.websocket("/openai/v1/realtime")
 @app.websocket("/v1/realtime")
 @app.websocket("/realtime")
