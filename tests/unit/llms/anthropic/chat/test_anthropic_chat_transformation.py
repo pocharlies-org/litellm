@@ -8692,6 +8692,17 @@ def test_json_mode_response_preserves_native_tool_replay(native: bool) -> None:
                 "input": {"input": _RISK_OBJECT},
             },
             {"type": "tool_use", "id": "toolu_user", "name": "lookup", "input": {}, "caller": caller},
+            {
+                "type": "server_tool_use",
+                "id": "srvtoolu_code",
+                "name": "bash_code_execution",
+                "input": {"command": "printf native"},
+            },
+            {
+                "type": "bash_code_execution_tool_result",
+                "tool_use_id": "srvtoolu_code",
+                "content": {"type": "bash_code_execution_result", "stdout": "native", "return_code": 0},
+            },
         ],
         "stop_reason": "tool_use",
         "usage": {"input_tokens": 12, "output_tokens": 30},
@@ -8717,6 +8728,13 @@ def test_json_mode_response_preserves_native_tool_replay(native: bool) -> None:
     assert json.loads(message.content) == _RISK_OBJECT
     assert len(message.tool_calls) == 1
     assert message.tool_calls[0].function.name == "lookup"
+    provider_fields: Final = message.provider_specific_fields
+    assert provider_fields is not None
+    server_tool_calls: Final = provider_fields["server_tool_calls"]
+    assert len(server_tool_calls) == 1
+    assert server_tool_calls[0]["id"] == "srvtoolu_code"
+    assert server_tool_calls[0]["function"]["name"] == "bash_code_execution"
+    assert provider_fields["tool_results"][0]["tool_use_id"] == "srvtoolu_code"
     replay: Final = decode_native_tool_call_id(message.tool_calls[0].id)
     if native:
         assert replay is not None
