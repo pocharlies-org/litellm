@@ -4889,6 +4889,7 @@ class _Driver:
             requested=requested,
             fallback_level=level if isinstance(level, int) else 0,
         )
+        self._strip_undecryptable_reasoning(step, deployment, call.kwargs)
         shaped: Final = shape_attempt_kwargs(call.kwargs, deployment)
         # The walk's metadata for the attempt's level (retries, fallback hops) and its hop kwargs.
         call.kwargs = self._walk.stamp(step, shaped, deployment) if self._plan.stamps_walk else shaped
