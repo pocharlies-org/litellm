@@ -48,10 +48,12 @@ from litellm.proxy.hooks.parallel_request_limiter_v3 import (
     _request_stash,
     get_or_create_request_stash,
     get_request_stash,
+    isolated_request_stash,
 )
 from litellm.proxy.hooks.parallel_request_limiter_v3 import (
     PROXY_MaxParallelRequestsHandler_v3 as _PROXY_MaxParallelRequestsHandler,
 )
+from litellm.proxy.hooks.realtime_call_lease import realtime_call_attachment
 from litellm.proxy.spend_tracking.input_tokens import models_counted_for
 from litellm.proxy.spend_tracking.ptu_feature_flag import PTU_COST_ATTRIBUTION_ENV_VAR
 from litellm.proxy.utils import InternalUsageCache, ProxyLogging, hash_token
@@ -133,6 +135,37 @@ def _isolated_request_stash():
     token = _request_stash.set(None)
     yield
     _request_stash.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_realtime_slot_transfer_uses_the_current_v3_gauge_store():
+    handler = _PROXY_MaxParallelRequestsHandler(InternalUsageCache(DualCache()))
+    auth = UserAPIKeyAuth(api_key="realtime-owner", max_parallel_requests=1)
+    request = {"model": "gpt-4o", "litellm_call_id": "realtime-call"}
+
+    await handler.async_pre_call_hook(auth, DualCache(), request, "arealtime_calls")
+    lease = handler.transfer_realtime_call_slot(request)
+
+    assert lease is not None
+    assert get_request_stash().parallel_slot is None
+    assert await lease.renew()
+    await lease.close()
+
+
+@pytest.mark.asyncio
+async def test_realtime_attachment_does_not_acquire_parallel_slot():
+    handler = _PROXY_MaxParallelRequestsHandler(InternalUsageCache(DualCache()))
+    auth = UserAPIKeyAuth(api_key="realtime-owner", max_parallel_requests=1)
+    socket = object()
+
+    with isolated_request_stash(), realtime_call_attachment(socket):
+        await handler.async_pre_call_hook(
+            auth,
+            DualCache(),
+            {"model": "gpt-4o", "websocket": socket, "litellm_call_id": "attachment"},
+            "_arealtime",
+        )
+        assert get_request_stash().parallel_slot is None
 
 
 @pytest.fixture

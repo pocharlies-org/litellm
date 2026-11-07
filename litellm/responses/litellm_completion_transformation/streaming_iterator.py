@@ -148,6 +148,8 @@ def _delta_carries_output(delta: ChatCompletionDelta) -> bool:
         anthropic_server_call_fields(delta),
     )
     return any(fields) or _delta_has_signed_thinking_block(delta)
+
+
 def _delta_carries_reasoning_and_answer(delta: ChatCompletionDelta) -> bool:
     has_reasoning: Final = bool(getattr(delta, "reasoning_content", None)) or _delta_has_signed_thinking_block(delta)
     return has_reasoning and bool(delta.content or delta.tool_calls)

@@ -36,7 +36,7 @@ from collections.abc import Iterable, Mapping, MutableSequence, Sequence
 from dataclasses import dataclass
 from itertools import accumulate, chain, groupby, repeat
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol, TypeVar, Union, cast, runtime_checkable
 
 from openai.types.responses.response_output_refusal import ResponseOutputRefusal
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
@@ -79,7 +79,6 @@ from litellm.llms.openai.responses.guardrail_translation.tool_merge import (
     append_returned_tools,
     merge_guardrailed_tools,
 )
-from litellm.responses.additional_tools import additional_tools_in_input
 from litellm.responses.litellm_completion_transformation.compaction_items import (
     compaction_summary,
     decode_compaction_item,
@@ -156,6 +155,21 @@ class _ToolCallFunctionFields(LiteLLMBaseModel):
 
     name: str | None = None
     arguments: str = ""
+
+
+@runtime_checkable
+class _ContentFields(Protocol):
+    content: object
+
+
+def _validated_content(value: object) -> object | None:
+    if isinstance(value, Mapping):
+        return value.get("content")
+    if isinstance(value, BaseModel):
+        return value.model_dump().get("content")
+    if isinstance(value, _ContentFields):
+        return value.content
+    return None
 
 
 class _ToolCallFields(LiteLLMBaseModel):
@@ -1963,11 +1977,9 @@ class OpenAIResponsesHandler(BaseTranslation):
                 if generic_response_output_item.content:
                     content = generic_response_output_item.content
             except Exception:
-                # Try to extract content directly from output_item if validation fails
-                if hasattr(output_item, "content") and output_item.content:
-                    content = output_item.content
-                else:
-                    return
+                fallback_content: Final = _validated_content(output_item)
+                if isinstance(fallback_content, list):
+                    content = fallback_content
         elif isinstance(output_item, dict):
             content = output_item.get("content", [])
         else:
@@ -2025,13 +2037,13 @@ class OpenAIResponsesHandler(BaseTranslation):
                 # Handle other Pydantic models by converting to GenericResponseOutputItem
                 try:
                     generic_item = GenericResponseOutputItem.model_validate(output_item.model_dump())
+                    fallback_content: Final = _validated_content(output_item)
                     if (
                         generic_item.content
-                        and content_idx < len(generic_item.content)
-                        and hasattr(output_item, "content")
-                        and output_item.content
+                        and isinstance(fallback_content, list)
+                        and content_idx < len(fallback_content)
                     ):
-                        self._write_content_part_text(output_item.content[content_idx], guardrail_response)
+                        self._write_content_part_text(fallback_content[content_idx], guardrail_response)
                 except Exception:
                     pass
             elif isinstance(output_item, dict):

@@ -1526,9 +1526,9 @@ def test_dict_fields_take_the_unforced_json_tool_on_a_default_thinking_model(loc
 
     assert "output_format" not in optional_params
     assert "tool_choice" not in optional_params
-    assert [
-        (tool["name"], tool["input_schema"]["properties"]["field"]) for tool in optional_params["tools"]
-    ] == [("json_tool_call", {"type": "object", "additionalProperties": {"type": "integer"}})]
+    assert [(tool["name"], tool["input_schema"]["properties"]["field"]) for tool in optional_params["tools"]] == [
+        ("json_tool_call", {"type": "object", "additionalProperties": {"type": "integer"}})
+    ]
 
 
 def test_native_structured_output_uses_bundled_capability_when_remote_map_lags(
@@ -3894,7 +3894,12 @@ def _parsed_assistant_message(content: list[dict[str, object]], stop_reason: str
     return _parsed_choice(content, stop_reason).message
 
 
-_WEATHER_TOOL_USE: Final = {"type": "tool_use", "id": "toolu_01Weather", "name": "get_weather", "input": {"city": "Paris"}}
+_WEATHER_TOOL_USE: Final = {
+    "type": "tool_use",
+    "id": "toolu_01Weather",
+    "name": "get_weather",
+    "input": {"city": "Paris"},
+}
 
 
 def _web_search_turn(last_block: Mapping[str, object]) -> list[dict[str, object]]:
@@ -4030,7 +4035,11 @@ _PARIS_ANSWER: Final[Mapping[str, str]] = {"type": "text", "text": _PARIS_TEXT}
     [
         pytest.param(_web_search_turn(_PARIS_ANSWER), "end_turn", [], "stop", id="web_search_then_answer"),
         pytest.param(
-            _web_search_turn(_WEATHER_TOOL_USE), "tool_use", ["toolu_01Weather"], "tool_calls", id="web_search_then_tool"
+            _web_search_turn(_WEATHER_TOOL_USE),
+            "tool_use",
+            ["toolu_01Weather"],
+            "tool_calls",
+            id="web_search_then_tool",
         ),
         pytest.param([_WEATHER_TOOL_USE], "tool_use", ["toolu_01Weather"], "tool_calls", id="client_tool_only"),
     ],

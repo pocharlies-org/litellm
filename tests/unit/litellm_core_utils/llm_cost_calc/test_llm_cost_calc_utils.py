@@ -3563,6 +3563,45 @@ def test_image_response_input_image_tokens_priced_at_image_rate(details_as_dict)
     assert round(cost, 12) == round(expected, 12)
 
 
+def test_image_response_cached_tokens_use_effective_deployment_rates():
+    from unittest.mock import patch
+
+    from litellm.litellm_core_utils.llm_cost_calc.utils import calculate_image_response_cost_from_usage
+    from litellm.types.utils import Usage
+
+    image_response = ImageResponse(data=[ImageObject(b64_json="x")])
+    image_response.usage = Usage(
+        input_tokens=30,
+        output_tokens=10,
+        total_tokens=40,
+        input_tokens_details={
+            "text_tokens": 10,
+            "image_tokens": 20,
+            "cached_tokens_details": {"text_tokens": 5, "image_tokens": 10},
+        },
+        output_tokens_details={"image_tokens": 10, "text_tokens": 0},
+    )
+    deployment_info = {
+        "input_cost_per_token": 1e-6,
+        "input_cost_per_image_token": 4e-6,
+        "cache_read_input_token_cost": 0.5e-6,
+        "output_cost_per_image_token": 2e-6,
+    }
+    with patch(
+        "litellm.litellm_core_utils.llm_cost_calc.utils.get_model_info",
+        side_effect=RuntimeError("custom model is not in the catalog"),
+    ):
+        cost = calculate_image_response_cost_from_usage(
+            model="custom-image-model",
+            image_response=image_response,
+            custom_llm_provider="openai",
+            model_info=deployment_info,
+        )
+
+    expected = 5 * 1e-6 + 10 * 4e-6 + 5 * 0.5e-6 + 10 * 0.5e-6 + 10 * 2e-6
+    assert cost == pytest.approx(expected)
+
+
 GEMINI_DAY0_LAUNCH_PRICING = [
     ("gemini-3.6-flash", 7.5e-07, 3.75e-06, 7.5e-08),
     ("gemini/gemini-3.6-flash", 7.5e-07, 3.75e-06, 7.5e-08),

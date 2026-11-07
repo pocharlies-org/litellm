@@ -162,7 +162,6 @@ from litellm.redis.stores.spend_counters import (
     team_counter,
     team_member_counter,
     team_window_counter,
-    user_counter,
 )
 from litellm.repositories.budget_repository import BudgetRepository
 from litellm.repositories.object_permission_repository import ObjectPermissionRepository

@@ -10,8 +10,8 @@ import json
 import logging
 import os
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence, Set
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping, Sequence, Set
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -89,6 +89,7 @@ from litellm.proxy.hooks.batch_enqueued_tokens import (
     canonical_provider_batch_id,
 )
 from litellm.proxy.hooks.rate_limiter_utils import resolve_llm_provider_for_rate_limit, socket_session_usage
+from litellm.proxy.hooks.realtime_call_lease import RealtimeCallLease, is_realtime_call_attachment
 from litellm.proxy.spend_tracking.input_tokens import (
     inline_pdf_file_count,
     models_counted_for,
@@ -399,6 +400,24 @@ class ParallelSlotAcquisition(TypedDict):
     gauges: tuple[RateLimitScope, ...]
 
 
+PARALLEL_RENEW_SCRIPT: Final = """
+local clock = redis.call('TIME')
+local now = tonumber(clock[1])
+local ttl = tonumber(ARGV[2])
+for i = 1, #KEYS do
+    local score = redis.call('ZSCORE', KEYS[i], ARGV[1])
+    if not score or tonumber(score) <= now - ttl then
+        return {0}
+    end
+end
+for i = 1, #KEYS do
+    redis.call('ZADD', KEYS[i], 'XX', now, ARGV[1])
+    redis.call('EXPIRE', KEYS[i], ttl)
+end
+return {1}
+"""
+
+
 class RateLimitStatus(TypedDict):
     code: str
     current_limit: int
@@ -593,6 +612,16 @@ def get_request_stash() -> RequestRateLimiterStash | None:
     return _request_stash.get()
 
 
+@contextmanager
+def isolated_request_stash() -> Generator[None]:
+    """Prevent a realtime observer or attachment from inheriting call state."""
+    token: Final = _request_stash.set(None)
+    try:
+        yield
+    finally:
+        _request_stash.reset(token)
+
+
 def get_or_create_request_stash() -> RequestRateLimiterStash:
     stash = _request_stash.get()
     if stash is None:
@@ -694,6 +723,18 @@ def _tpm_limited_tags(call_stash: RequestRateLimiterStash | None, kwargs: Mappin
     return connection_stash.tpm_limited_tags
 
 
+def _without_parallel_limit(descriptor: RateLimitDescriptor) -> RateLimitDescriptor:
+    rate_limit: Final = {
+        **(descriptor.get("rate_limit") or MappingProxyType({})),
+        "max_parallel_requests": None,
+    }
+    return RateLimitDescriptor(key=descriptor["key"], value=descriptor["value"], rate_limit=rate_limit)
+
+
+def _parallel_gauge_key(scope: RateLimitScope) -> str:
+    return f"{{{scope.descriptor_key}:{scope.descriptor_value}}}:max_parallel_requests"
+
+
 def _parse_output_cap_value(raw_value: object) -> int | None:
     if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float, str)):
         return None
@@ -728,10 +769,12 @@ class _PROXY_MaxParallelRequestsHandler_v3(CustomLogger):
         self._ptu_team_ceiling_resolver = ptu_team_ceiling_resolver
         self._fail_closed_resolver = fail_closed_resolver
         self._force_hash_tag_grouping_resolver = force_hash_tag_grouping_resolver
+        redis_cache = internal_usage_cache.dual_cache.redis_cache
+        self.parallel_renew_script: Callable[..., Awaitable[object]] | None = (
+            redis_cache.async_register_script(PARALLEL_RENEW_SCRIPT) if redis_cache is not None else None
+        )
         self.rate_limits: Final = rate_limit_store or RateLimitStore(
-            connect(internal_usage_cache.dual_cache.redis_cache).rate_limits(
-                internal_usage_cache.dual_cache.default_in_memory_ttl
-            )
+            connect(redis_cache).rate_limits(internal_usage_cache.dual_cache.default_in_memory_ttl)
         )
 
         self.window_size = int(os.getenv("LITELLM_RATE_LIMIT_WINDOW_SIZE", 60))
@@ -1657,6 +1700,62 @@ class _PROXY_MaxParallelRequestsHandler_v3(CustomLogger):
             self.rate_limits.set_local(gauge["scope"].gauge, new_value, PARALLEL_REQUEST_SLOT_TTL_SECONDS)
             statuses.append(self._gauge_status(gauge, in_flight + 1, "OK"))
         return RateLimitResponse(overall_code="OK", statuses=statuses)
+
+    def transfer_realtime_call_slot(self, request_data: Mapping[str, object]) -> RealtimeCallLease | None:
+        """Move the signaling slot into a renewable lease owned by the websocket."""
+        call_id: Final = request_data.get("litellm_call_id")
+        if not isinstance(call_id, str):
+            return None
+        stash: Final = get_request_stash_for_call(call_id)
+        if stash is None or stash.parallel_slot is None:
+            return None
+        acquisition: Final = stash.parallel_slot
+        stash.parallel_slot = None
+
+        async def renew() -> bool:
+            return await self._renew_realtime_call_slot(acquisition["slot_id"], acquisition["gauges"])
+
+        async def release() -> None:
+            await self._release_parallel_request_slots(acquisition)
+
+        return RealtimeCallLease(renew=renew, release=release)
+
+    async def _renew_realtime_call_slot(self, slot_id: str, gauges: Sequence[RateLimitScope]) -> bool:
+        if not gauges or not slot_id:
+            return False
+        if self.parallel_renew_script is not None:
+            try:
+                for group in self.rate_limits.slot_groups(gauges, self._force_hash_tag_grouping_resolver()):
+                    keys = tuple(_parallel_gauge_key(gauges[index]) for index in group)
+                    result = await self.parallel_renew_script(
+                        keys=keys,
+                        args=(slot_id, PARALLEL_REQUEST_SLOT_TTL_SECONDS),
+                    )
+                    if tuple(result) != (1,):
+                        return False
+                return True
+            except Exception:  # noqa: BLE001  # renewal must fail closed when Redis ownership is uncertain
+                return False
+
+        async with self._check_and_increment_lock:
+            now = self._get_current_time().timestamp()
+            cutoff = now - PARALLEL_REQUEST_SLOT_TTL_SECONDS
+            values = tuple(self.rate_limits.local((scope.gauge,))[0] for scope in gauges)
+            if any(
+                not isinstance(value, dict)
+                or not isinstance(score := value.get(slot_id), (int, float))
+                or score <= cutoff
+                for value in values
+            ):
+                return False
+            for scope, value in zip(gauges, values):
+                if isinstance(value, dict):
+                    self.rate_limits.set_local(
+                        scope.gauge,
+                        {**value, slot_id: now},
+                        PARALLEL_REQUEST_SLOT_TTL_SECONDS,
+                    )
+            return True
 
     async def _release_stashed_parallel_slot(
         self,
@@ -3848,6 +3947,13 @@ class _PROXY_MaxParallelRequestsHandler_v3(CustomLogger):
         )
         stash.socket_agent_windows = tuple(d for d in descriptors if d["key"] in _AGENT_DESCRIPTOR_KEYS)
 
+        effective_descriptors: Final = (
+            tuple(_without_parallel_limit(descriptor) for descriptor in descriptors)
+            if call_type == "_arealtime"
+            and is_realtime_call_attachment(TypeAdapter[object](object).validate_python(data.get("websocket")))
+            else descriptors
+        )
+
         # Only check rate limits if we have descriptors with actual limits
         if descriptors:
             # First pass: RPM and max_parallel_requests sliding-window check.
@@ -3869,17 +3975,19 @@ class _PROXY_MaxParallelRequestsHandler_v3(CustomLogger):
                 if reuses_request_slot
                 else tuple(
                     RateLimitScope(d["key"], d["value"])
-                    for d in descriptors
+                    for d in effective_descriptors
                     if (d.get("rate_limit") or {}).get("max_parallel_requests") is not None
                 )
             )
             parallel_slot_id: Final = uuid.uuid4().hex if parallel_gauges else None
 
             first_pass_descriptors: Final = (
-                descriptors
+                effective_descriptors
                 if self.tpm_reservation_enabled
                 else tuple(
-                    d for d in descriptors if d["key"] not in (PROJECT_ITPM_DESCRIPTOR_KEY, PROJECT_OTPM_DESCRIPTOR_KEY)
+                    d
+                    for d in effective_descriptors
+                    if d["key"] not in (PROJECT_ITPM_DESCRIPTOR_KEY, PROJECT_OTPM_DESCRIPTOR_KEY)
                 )
             )
             response: Final = await self.should_rate_limit(
@@ -5137,6 +5245,16 @@ class _PROXY_MaxParallelRequestsHandler_v3(CustomLogger):
         change mid-request) decides whether there is anything to release.
         """
         await self._release_stashed_parallel_slot(get_request_stash(), None)
+
+    async def async_release_realtime_attachment(
+        self, request_data: Mapping[str, object], user_api_key_dict: UserAPIKeyAuth
+    ) -> None:
+        """Release attachment reservations without charging provider usage."""
+        await self.async_post_call_failure_hook(
+            request_data={},
+            original_exception=Exception("Realtime attachment completed"),
+            user_api_key_dict=user_api_key_dict,
+        )
 
     @with_service_target(RATE_LIMITS_TARGET)
     async def async_post_call_success_hook(self, data: dict, user_api_key_dict: UserAPIKeyAuth, response) -> None:

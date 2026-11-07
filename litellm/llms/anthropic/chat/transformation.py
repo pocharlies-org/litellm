@@ -193,6 +193,7 @@ _CONTENT_BLOCKS_ADAPTER: Final = TypeAdapter(tuple[object, ...])
 _RESPONSE_BLOCKS: Final = TypeAdapter(tuple[Mapping[str, object], ...])
 _LITELLM_PARAMS_ADAPTER: Final = TypeAdapter(Mapping[str, object])
 _REQUEST_PARAMS_ADAPTER: Final = TypeAdapter(Mapping[str, object])
+_ANTHROPIC_MCP_SERVER_ADAPTER: Final = TypeAdapter(AnthropicMcpServerTool)
 _NATIVE_OUTPUT_STRING_FORMATS: Final = frozenset(
     ("date-time", "time", "date", "duration", "email", "hostname", "uri", "ipv4", "ipv6", "uuid")
 )
@@ -1185,13 +1186,12 @@ class AnthropicConfig(AnthropicModelInfo, BaseConfig):
                 if k != "type" and k != "name":
                     additional_tool_params[k] = v
 
-            returned_tool = AnthropicHostedTools(
-                type=tool["type"],
-                name=function_name,
-                **additional_tool_params,
+            hosted_tool_data: Final = {"type": tool["type"], "name": function_name, **additional_tool_params}
+            returned_tool = cast(  # cast-ok: hosted tool type/name are validated above; provider fields remain opaque
+                AnthropicHostedTools, hosted_tool_data
             )
         elif tool["type"] == "url":  # mcp server tool
-            mcp_server = AnthropicMcpServerTool(**tool)
+            mcp_server = _ANTHROPIC_MCP_SERVER_ADAPTER.validate_python(tool)
         elif tool["type"] == "mcp":
             mcp_server = self._map_openai_mcp_server_tool(cast(OpenAIMcpServerTool, tool))
         elif tool["type"] == "tool_search_tool_regex_20251119":
@@ -3270,7 +3270,6 @@ class AnthropicConfig(AnthropicModelInfo, BaseConfig):
             text_content = prefix_prompt + text_content
 
         server_tool_use_ids: Final = _server_tool_use_ids(_RESPONSE_BODY_ADAPTER.validate_python(completion_response))
-        client_tool_calls: Final = [tc for tc in tool_calls if tc["id"] not in server_tool_use_ids]
         provider_specific_fields: Final = self._build_provider_specific_fields(
             completion_response,
             citations,
