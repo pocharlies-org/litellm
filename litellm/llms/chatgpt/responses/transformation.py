@@ -170,6 +170,7 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
             "previous_response_id",
             "truncation",
             "text",
+            "max_output_tokens",
         }
         is_codex_responses_lite = any(key.lower() == "x-openai-internal-codex-responses-lite" for key in headers)
         request_items = (
@@ -253,7 +254,10 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
                 )
                 continue
 
-            if event_type == ResponsesAPIStreamEvents.RESPONSE_COMPLETED:
+            if event_type in (
+                ResponsesAPIStreamEvents.RESPONSE_COMPLETED,
+                ResponsesAPIStreamEvents.RESPONSE_INCOMPLETE,
+            ):
                 # Real OUTPUT_ITEM_DONE events take precedence at any given
                 # output_index, but text-only items at indices without a
                 # matching OUTPUT_ITEM_DONE must still be preserved (e.g.

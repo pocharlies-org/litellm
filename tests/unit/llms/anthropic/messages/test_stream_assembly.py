@@ -401,3 +401,22 @@ def test_non_object_sse_payload_uses_legacy_fallback(payload: str):
 )
 def test_malformed_text_block_uses_legacy_fallback(payload: dict[str, object]):
     assert collapse_pure_text_chunks((*ANTHROPIC_STREAM[:2], _frame("event", payload))) is None
+
+def test_collapsing_a_text_run_uses_legacy_fallback_for_non_string_delta_text():
+    chunks: Final = (
+        _frame(
+            "content_block_start",
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        ),
+        _frame(
+            "content_block_delta",
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hello"}},
+        ),
+        _frame(
+            "content_block_delta",
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": 7}},
+        ),
+        _frame("content_block_stop", {"type": "content_block_stop", "index": 0}),
+    )
+
+    assert collapse_pure_text_chunks(chunks) is None

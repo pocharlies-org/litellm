@@ -14,6 +14,8 @@ from pydantic import TypeAdapter
 
 from litellm.integrations.otel.mappers.base import AttributeMap, AttrValue
 from litellm.integrations.otel.model.payloads import LLMCallSpanData, ToolDefinition
+from litellm.litellm_core_utils.prompt_templates.mid_conversation_system import message_field
+from litellm.llms.anthropic.common_utils import anthropic_server_tool_call_params
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,13 +161,13 @@ def _tool_call_sequence(value: object) -> Sequence[object] | None:
 
 
 def message_tool_calls(message: object) -> tuple[MessageToolCall, ...]:
-    message_data: Final = message_dict(message)
-    if message_data is None:
+    if not isinstance(message, dict):
         return ()
-    tool_calls: Final = _tool_call_sequence(message_data.get("tool_calls"))
-    if not tool_calls:
-        return ()
-    return tuple(tool_call for value in tool_calls if (tool_call := _message_tool_call(value)) is not None)
+    tool_call_values: Final = (
+        *anthropic_server_tool_call_params(message),
+        *(_tool_call_sequence(message_field(message, "tool_calls")) or ()),
+    )
+    return tuple(tool_call for value in tool_call_values if (tool_call := _message_tool_call(value)) is not None)
 
 
 def _message_tool_call(value: object) -> MessageToolCall | None:

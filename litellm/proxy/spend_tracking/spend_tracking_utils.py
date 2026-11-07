@@ -51,7 +51,6 @@ from litellm.litellm_core_utils.classifier_logging import (
 )
 from litellm.litellm_core_utils.core_helpers import (
     get_litellm_metadata_from_kwargs,
-    managed_anthropic_oauth_attribution,
     proxy_stamped_kubernetes_pod_routing,
     proxy_stamped_used_client_oauth_token,
     reconstruct_model_name,
@@ -69,6 +68,7 @@ from litellm.litellm_core_utils.litellm_logging import (
     is_valid_sha256_hash,
     request_model_access_groups_from_litellm_params,
 )
+from litellm.litellm_core_utils.prompt_templates.mid_conversation_system import message_field, parts_of
 from litellm.litellm_core_utils.ptu_pricing import azure_spillover
 from litellm.litellm_core_utils.safe_json_dumps import safe_dumps, strip_null_bytes
 from litellm.litellm_core_utils.sensitive_data_masker import SensitiveDataMasker
@@ -105,6 +105,7 @@ from litellm.types.utils import (
     VectorStoreSearchResponse,
     batch_chat_usage,
 )
+from litellm.types.vector_stores import VectorStoreResultContent, VectorStoreSearchResult
 from litellm.types.videos.utils import VIDEO_COST_REQUEST_ID_SUFFIX
 from litellm.utils import get_end_user_id_for_cost_tracking
 
@@ -199,8 +200,6 @@ _STAMPED_METADATA_KEYS: Final = frozenset(
         "autorouter_savings_estimate",
         "autorouter_baseline_observation",
         "used_client_oauth_token",
-        "used_server_oauth_token",
-        "anthropic_auth_profile",
         "upstream_provider",
         KUBERNETES_POD_ROUTING_KEY,
         "litellm_roi_estimator",
@@ -242,8 +241,6 @@ def _get_spend_logs_metadata(
     router_metadata: SpendLogsRouterMetadata | None = None,
     azure_spillover: AzureSpillover | None = None,
     used_client_oauth_token: bool | None = None,
-    used_server_oauth_token: bool | None = None,
-    anthropic_auth_profile: str | None = None,
     kubernetes_pod_routing: StandardLoggingKubernetesPodRouting | None = None,
     is_silent_experiment: bool = False,
 ) -> SpendLogsMetadata:
@@ -298,8 +295,6 @@ def _get_spend_logs_metadata(
             router_metadata=router_metadata,
             azure_spillover=azure_spillover,
             used_client_oauth_token=used_client_oauth_token,
-            used_server_oauth_token=used_server_oauth_token,
-            anthropic_auth_profile=anthropic_auth_profile,
             kubernetes_pod_routing=None,
         )
     verbose_proxy_logger.debug("getting payload for SpendLogs, available keys in metadata: %s", [*metadata])
@@ -318,8 +313,6 @@ def _get_spend_logs_metadata(
         router_metadata=router_metadata,
         azure_spillover=azure_spillover,
         used_client_oauth_token=used_client_oauth_token,
-        used_server_oauth_token=used_server_oauth_token,
-        anthropic_auth_profile=anthropic_auth_profile,
         kubernetes_pod_routing=kubernetes_pod_routing,
         litellm_roi_estimator=metadata.get("litellm_roi_estimator") is True,
         **(SilentExperimentFlag(is_silent_experiment=True) if is_silent_experiment else SilentExperimentFlag()),
@@ -751,9 +744,6 @@ def get_logging_payload(
         or None
     )
     custom_llm_provider: Final = logged_provider or _model_group_provider(_model_group, llm_router)
-    used_server_oauth_token, anthropic_auth_profile = managed_anthropic_oauth_attribution(
-        litellm_params, custom_llm_provider
-    )
     requested_model: Final = cast(object, kwargs.get("model"))
     raw_model: Final = requested_model if isinstance(requested_model, str) else ""
     model_is_malformed: Final = requested_model is not None and not isinstance(requested_model, str)
@@ -874,13 +864,8 @@ def get_logging_payload(
             router_correlation_id=litellm_call_id,
         ),
         used_client_oauth_token=resolve_used_client_oauth_token(
-            False
-            if used_server_oauth_token
-            else proxy_stamped_used_client_oauth_token(litellm_params.get("metadata"), litellm_params),
-            custom_llm_provider,
+            proxy_stamped_used_client_oauth_token(litellm_params.get("metadata"), litellm_params), custom_llm_provider
         ),
-        used_server_oauth_token=used_server_oauth_token,
-        anthropic_auth_profile=anthropic_auth_profile,
         kubernetes_pod_routing=kubernetes_pod_routing,
         azure_spillover=azure_spillover(
             response_headers=kwargs.get("response_headers")
@@ -1277,20 +1262,160 @@ def _get_messages_for_spend_logs_payload(
 
 
 _SENSITIVE_REQUEST_BODY_KEYS: Final = frozenset({"secret_fields"})
-_MAX_SPEND_PAYLOAD_DEPTH: Final = 32
 _REQUEST_BODY_CREDENTIAL_MASKER: Final = SensitiveDataMasker(extra_sensitive_patterns=frozenset({"apikey"}))
 _TOOL_INPUT_BLOCK_TYPES: Final = frozenset({"tool_use", "server_tool_use", "mcp_tool_use"})
 _TOOL_OUTPUT_BLOCK_TYPES: Final = frozenset({"tool_result", "mcp_tool_result", "function_call_output"})
-_SPEND_OBJECT_MAPPING: Final = TypeAdapter(Mapping[object, object])
-_SPEND_OBJECT_SEQUENCE: Final = TypeAdapter(Sequence[object])
-_SPEND_SANITIZED_MAPPING: Final = TypeAdapter(Mapping[str, object])
+_LATEST_TURN_STORAGE: Final = "latest_turn"
+_STATEFUL_REQUEST_KEYS: Final = frozenset({"previous_response_id", "conversation"})
+_LATEST_TURN_KEPT_KEYS: Final = frozenset({"model"})
+_RESPONSES_CALL_TYPES: Final = frozenset({"responses", "aresponses"})
+_REQUEST_BODY_ADAPTER: Final[TypeAdapter[Mapping[str, object]]] = TypeAdapter(Mapping[str, object])
+_TURNS_KEYS: Final = ("messages", "input")
+_TEXT_BLOCK_TYPES: Final = frozenset({"text", "input_text"})
+_OMITTED_BLOCK_PLACEHOLDERS: Final = MappingProxyType(
+    {
+        "image": "[image omitted]",
+        "image_url": "[image omitted]",
+        "input_image": "[image omitted]",
+        "file": "[file omitted]",
+        "input_file": "[file omitted]",
+        "document": "[file omitted]",
+        "input_audio": "[audio omitted]",
+    }
+)
+
+
+def stores_latest_turn_only() -> bool:
+    from litellm.proxy.proxy_server import general_settings_view
+
+    return general_settings_view().get("spend_logs_prompt_storage") == _LATEST_TURN_STORAGE
+
+
+def stores_full_prompts_in_spend_logs() -> bool:
+    return should_store_prompts_and_responses_in_spend_logs() and not stores_latest_turn_only()
+
+
+def _block_type(block: object) -> str | None:
+    block_type: Final = message_field(block, "type")
+    return block_type if isinstance(block_type, str) else None
+
+
+def _content_block_text(block: object) -> str | None:
+    if isinstance(block, str):
+        return block
+    block_type: Final = _block_type(block)
+    if block_type in _TEXT_BLOCK_TYPES:
+        text: Final = message_field(block, "text")
+        return text if isinstance(text, str) else None
+    return _OMITTED_BLOCK_PLACEHOLDERS.get(block_type) if block_type is not None else None
+
+
+def _is_tool_output_block(block: object) -> bool:
+    return _block_type(block) in _TOOL_OUTPUT_BLOCK_TYPES
+
+
+def _user_content_text(content: object) -> str | None:
+    if isinstance(content, str):
+        return content or None
+    blocks: Final = parts_of(content)
+    if any(_is_tool_output_block(block) for block in blocks):
+        return None
+    texts: Final = tuple(text for text in map(_content_block_text, blocks) if text)
+    return "\n".join(texts) or None
+
+
+def _latest_user_message_text(turns: object) -> str | None:
+    if isinstance(turns, str):
+        return turns or None
+    latest: Final = next(reversed(parts_of(turns)), None)
+    if message_field(latest, "role") != "user":
+        return None
+    return _user_content_text(message_field(latest, "content"))
+
+
+def _continues_stored_conversation(request_body: Mapping[str, object], call_type: object) -> bool:
+    """Only `/v1/responses` resumes a stored conversation, so the same keys on a chat body do not exempt it."""
+    return call_type in _RESPONSES_CALL_TYPES and any(request_body.get(key) for key in _STATEFUL_REQUEST_KEYS)
+
+
+def _replayed_by_responses_bridge(standard_payload: Mapping[str, object] | None) -> bool:
+    """A `/v1/responses` turn served through the chat completions bridge logs a chat-shaped response.
+
+    The bridge rebuilds a `previous_response_id` chain from these rows, so they keep their full request.
+    """
+    if standard_payload is None or standard_payload.get("call_type") not in _RESPONSES_CALL_TYPES:
+        return False
+    response: Final = standard_payload.get("response")
+    return isinstance(response, Mapping) and "choices" in response
+
+
+def _trimmed_turn(request_body: Mapping[str, object], call_type: object) -> Mapping[str, object]:
+    if _continues_stored_conversation(request_body, call_type):
+        return request_body
+    kept: Final = {key: value for key, value in request_body.items() if key in _LATEST_TURN_KEPT_KEYS}
+    turns_key: Final = next((key for key in _TURNS_KEYS if key in request_body), None)
+    text: Final = None if turns_key is None else _latest_user_message_text(request_body[turns_key])
+    if turns_key is None or text is None:
+        return MappingProxyType(kept)
+    return MappingProxyType({**kept, turns_key: [{"role": "user", "content": text}]})
+
+
+def _latest_turn_body(
+    request_body: Mapping[str, object], call_type: object, originating: object
+) -> Mapping[str, object]:
+    """A classifier row stores the trimmed originating request, since the composed classifier message quotes the caller's history.
+
+    `originating` comes from the logging payload the classifier wrote, never from the client's body.
+    """
+    if not isinstance(originating, Mapping):
+        return _trimmed_turn(request_body, call_type)
+    originating_body: Final = _REQUEST_BODY_ADAPTER.validate_python(originating)
+    model: Final = {key: value for key, value in request_body.items() if key == "model"}
+    return MappingProxyType(
+        {
+            **_trimmed_turn(originating_body, None),
+            **model,
+            "originating_request_masked": _trimmed_turn(originating_body, None),
+        }
+    )
+
+
+def _stored_request_body(
+    request_body: Mapping[str, object], standard_payload: Mapping[str, object] | None
+) -> Mapping[str, object]:
+    if not stores_latest_turn_only() or _replayed_by_responses_bridge(standard_payload):
+        return request_body
+    if standard_payload is None:
+        return _latest_turn_body(request_body, None, None)
+    return _latest_turn_body(
+        request_body, standard_payload.get("call_type"), standard_payload.get("originating_request_masked")
+    )
+
+
+def _redacted_when_message_logging_is_off(
+    request_body: Mapping[str, object], litellm_params: Mapping[str, object], kwargs: Mapping[str, object] | None
+) -> Mapping[str, object]:
+    """Redaction runs on the body that is about to be stored, after any latest_turn selection."""
+    if kwargs is None:
+        return request_body
+    from litellm.litellm_core_utils.redact_messages import perform_redaction, should_redact_message_logging
+
+    model_call_details: Final = {
+        "litellm_params": litellm_params,
+        "standard_callback_dynamic_params": kwargs.get("standard_callback_dynamic_params"),
+    }
+    if not should_redact_message_logging(model_call_details=model_call_details):
+        return request_body
+    redacted: Final = _convert_mapping_to_json_serializable(without_classifier_audit(request_body))
+    perform_redaction(model_call_details=redacted, result=None)
+    return redacted
 
 
 def _is_request_body_credential(key: str, value: object) -> bool:
     return isinstance(value, str) and _REQUEST_BODY_CREDENTIAL_MASKER.is_sensitive_key(key)
 
 
-def _is_spend_log_content(parent: Mapping[object, object], key: str) -> bool:
+def _is_spend_log_content(parent: Mapping[str, object], key: str) -> bool:
     block_type: Final = parent.get("type")
     block_type_name: Final = block_type if isinstance(block_type, str) else None
     return (
@@ -1335,11 +1460,11 @@ def _bounded_compaction_summary(
 
 def _sanitize_request_body_for_spend_logs_payload(
     request_body: Mapping[str, object],
-    visited: set[int] | None = None,
+    visited: set | None = None,
     max_string_length_prompt_in_db: int | None = None,
     mask_credentials: bool = True,
     keep_compaction_blocks: bool = False,
-) -> dict[str, object]:
+) -> dict:
     """
     Recursively sanitize request body to prevent logging large base64 strings or other large values.
     Truncates strings longer than MAX_STRING_LENGTH_PROMPT_IN_DB characters and handles nested dictionaries.
@@ -1349,51 +1474,37 @@ def _sanitize_request_body_for_spend_logs_payload(
     SensitiveDataMasker classifies as credentials with REDACTED_BY_LITELM_STRING, except inside tool payloads
     and logprobs.
     """
-    seen: Final = visited if visited is not None else set[int]()
-    serialized_models: Final[list[object]] = []
+    if visited is None:
+        visited = set()
     if max_string_length_prompt_in_db is None:
         max_string_length_prompt_in_db = _get_max_string_length_prompt_in_db()
 
-    def _sanitize_value(value: object, depth: int, mask_credentials: bool) -> object:
-        identity: Final = id(value)
-        if isinstance(value, (Mapping, list, tuple, BaseModel)):
-            if identity in seen or depth >= _MAX_SPEND_PAYLOAD_DEPTH:
-                return [] if isinstance(value, (list, tuple)) else {}
-            seen.add(identity)
-            if isinstance(value, Mapping):
-                mapped: Final = _SPEND_OBJECT_MAPPING.validate_python(value)
+    # Get the object's memory address to track visited objects
+    obj_id: Final = id(request_body)
+    if obj_id in visited:
+        return {}
+    visited.add(obj_id)
 
-                def _stored_value(key: str, item: object) -> object:
-                    if mask_credentials and _is_request_body_credential(key, item):
-                        return REDACTED_BY_LITELM_STRING
-                    bounded_summary: Final = _bounded_compaction_summary(mapped, key, item, keep_compaction_blocks)
-                    if bounded_summary is not None:
-                        return bounded_summary
-                    return _sanitize_value(item, depth + 1, mask_credentials and not _is_spend_log_content(mapped, key))
-
-                return {
-                    k: _stored_value(k, v)
-                    for k, v in mapped.items()
-                    if isinstance(k, str) and k not in _SENSITIVE_REQUEST_BODY_KEYS
-                }
-            if isinstance(value, (list, tuple)):
-                sequence: Final = _SPEND_OBJECT_SEQUENCE.validate_python(value)
-                return [_sanitize_value(item, depth + 1, mask_credentials) for item in sequence]
-            try:
-                dumped: Final = value.model_dump()
-                # Keep temporary dumps alive while their identities remain in seen.
-                serialized_models.append(dumped)
-                return _sanitize_value(dumped, depth + 1, mask_credentials)
-            except (ValueError, TypeError, RecursionError):
-                return {}
+    def _sanitize_value(value: object, mask_credentials: bool) -> object:
+        if isinstance(value, Mapping):
+            return _sanitize_request_body_for_spend_logs_payload(
+                value, visited, max_string_length_prompt_in_db, mask_credentials, keep_compaction_blocks
+            )
+        elif isinstance(value, list):
+            return [_sanitize_value(item, mask_credentials) for item in value]
         elif isinstance(value, str):
             return _truncated_for_db(value, max_string_length_prompt_in_db)
-        if isinstance(value, datetime):
-            return value.isoformat()
-        return value if value is None or isinstance(value, (bool, int, float)) else None
+        return value
 
-    sanitized: Final = _SPEND_SANITIZED_MAPPING.validate_python(_sanitize_value(request_body, 0, mask_credentials))
-    return dict(sanitized)
+    def _stored_value(key: str, value: object) -> object:
+        if mask_credentials and _is_request_body_credential(key, value):
+            return REDACTED_BY_LITELM_STRING
+        bounded_summary: Final = _bounded_compaction_summary(request_body, key, value, keep_compaction_blocks)
+        if bounded_summary is not None:
+            return bounded_summary
+        return _sanitize_value(value, mask_credentials and not _is_spend_log_content(request_body, key))
+
+    return {k: _stored_value(k, v) for k, v in request_body.items() if k not in _SENSITIVE_REQUEST_BODY_KEYS}
 
 
 # Quoted-key form: ``"input"`` / ``'messages'`` / ``"prompt"`` followed by
@@ -1560,7 +1671,7 @@ def _sanitize_guardrail_information_for_spend_logs(
     here to match OTEL's defensive read pattern; otherwise iteration would
     yield the dict's keys and crash the whole spend-log write.
     """
-    if guardrail_information is None or should_store_prompts_and_responses_in_spend_logs():
+    if guardrail_information is None or stores_full_prompts_in_spend_logs():
         return guardrail_information
     entries: Final = [guardrail_information] if isinstance(guardrail_information, dict) else guardrail_information
     return [_redact_prompt_fields_in_guardrail_entry(entry) for entry in entries if isinstance(entry, dict)]
@@ -1638,7 +1749,7 @@ def sanitize_error_information_for_spend_logs(
     )
     sanitized = cast(dict, {**persisted})
 
-    if not should_store_prompts_and_responses_in_spend_logs():
+    if not stores_full_prompts_in_spend_logs():
         for field in ("error_message", "traceback"):
             value = sanitized.get(field)
             if isinstance(value, str):
@@ -1961,25 +2072,15 @@ def _get_proxy_server_request_for_spend_logs_payload(
                     _request_body = dict(_request_body)
                     _request_body["tools"] = realtime_tools
 
-            # Apply message redaction if turn_off_message_logging is enabled
-            if kwargs is not None:
-                from litellm.litellm_core_utils.redact_messages import (
-                    perform_redaction,
-                    should_redact_message_logging,
-                )
-
-                # Build model_call_details dict to check redaction settings
-                model_call_details: Final = {
-                    "litellm_params": litellm_params,
-                    "standard_callback_dynamic_params": kwargs.get("standard_callback_dynamic_params"),
-                }
-
-                # If redaction is enabled, convert to serializable dict before redacting
-                if should_redact_message_logging(model_call_details=model_call_details):
-                    _request_body = _convert_mapping_to_json_serializable(without_classifier_audit(_request_body))
-                    perform_redaction(model_call_details=_request_body, result=None)
-
-            stored_request_body: Final = _sanitize_proxy_server_request_body(_request_body)
+            selected_request_body: Final = _stored_request_body(
+                _request_body,
+                _REQUEST_BODY_ADAPTER.validate_python(standard_payload)
+                if isinstance(standard_payload, Mapping)
+                else None,
+            )
+            stored_request_body: Final = _sanitize_proxy_server_request_body(
+                _redacted_when_message_logging_is_off(selected_request_body, litellm_params, kwargs)
+            )
             _request_body_json_str: Final = safe_dumps(
                 _stored_request_without_requester_ip_address(stored_request_body)
                 if drop_requester_ip_address
@@ -2001,22 +2102,32 @@ def _get_vector_store_request_for_spend_logs_payload(
     """
     If user does not want to store prompts and responses, then remove the content from the vector store request metadata
     """
-    if should_store_prompts_and_responses_in_spend_logs():
+    if stores_full_prompts_in_spend_logs():
         return vector_store_request_metadata
 
-    # if user does not want to store prompts and responses, then remove the content from the vector store request metadata
     if vector_store_request_metadata is None:
         return None
-    for vector_store_request in vector_store_request_metadata:
-        vector_store_search_response: VectorStoreSearchResponse = (
-            vector_store_request.get("vector_store_search_response") or VectorStoreSearchResponse()
-        )
-        response_data = vector_store_search_response.get("data", []) or []
-        for response_item in response_data:
-            for content_item in response_item.get("content", []) or []:
-                if "text" in content_item:
-                    content_item["text"] = REDACTED_BY_LITELM_STRING
-    return vector_store_request_metadata
+    return [_redacted_vector_store_request(request) for request in vector_store_request_metadata]
+
+
+def _redacted_vector_store_content(content: VectorStoreResultContent) -> VectorStoreResultContent:
+    return {**content, "text": REDACTED_BY_LITELM_STRING} if "text" in content else content
+
+
+def _redacted_vector_store_result(result: VectorStoreSearchResult) -> VectorStoreSearchResult:
+    return {**result, "content": [_redacted_vector_store_content(content) for content in result.get("content") or ()]}
+
+
+def _redacted_vector_store_request(request: StandardLoggingVectorStoreRequest) -> StandardLoggingVectorStoreRequest:
+    """A redacted copy, so the shared logging payload other callbacks read keeps its search results."""
+    response: Final = request.get("vector_store_search_response") or VectorStoreSearchResponse()
+    return {
+        **request,
+        "vector_store_search_response": {
+            **response,
+            "data": [_redacted_vector_store_result(result) for result in response.get("data") or ()],
+        },
+    }
 
 
 def _get_response_for_spend_logs_payload(
