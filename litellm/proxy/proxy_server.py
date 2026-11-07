@@ -14355,6 +14355,11 @@ async def _route_realtime_websocket_session(
             model=route_model,
             route_type="_arealtime",
         )
+        if live_session_start is not None:
+            from litellm.proxy.realtime_endpoints.live import AuthorizedLiveSocket, authorize_live_session_start
+
+            await authorize_live_session_start(data.get("live_session_start"), user_api_key_dict)
+            data["websocket"] = AuthorizedLiveSocket(websocket, user_api_key_dict)
     except Exception as e:
         verbose_proxy_logger.exception("Realtime pre-call error")
         await _reject_realtime_session(
@@ -14454,6 +14459,18 @@ def _live_session_denial_code(error: ProxyException | HTTPException) -> str:
     return "model_not_allowed" if model_denied else "session_not_allowed"
 
 
+def _has_live_deployment(model: str, auth: UserAPIKeyAuth) -> bool:
+    if llm_router is None:
+        return False
+    key_alias_target: Final = (auth.aliases or {}).get(model, model)
+    resolved_model: Final = litellm.model_alias_map.get(key_alias_target, key_alias_target)
+    if resolved_model is None:
+        return False
+    return bool(llm_router.get_model_list(model_name=resolved_model, team_id=auth.team_id)) or (
+        llm_router.has_model_id(resolved_model) or llm_router.default_deployment is not None
+    )
+
+
 @app.websocket("/openai/v1/live/sessions")
 @app.websocket("/v1/live/sessions")
 @app.websocket("/live/sessions")
@@ -14501,6 +14518,7 @@ async def live_sessions_websocket_endpoint(
 
     upgrade_auth: Final = user_api_key_dict.model_copy()
     await _release_realtime_budget_reservation(upgrade_auth)
+    websocket.scope["litellm_live_session_start"] = session_start.frame
     try:
         session_auth: Final = await _authorize_live_session_model(
             authorize_session_model, websocket, session_start.model
@@ -14522,6 +14540,33 @@ async def live_sessions_websocket_endpoint(
     except BaseException:
         await _release_realtime_max_parallel_slot(upgrade_auth)
         raise
+
+    if _has_live_deployment(session_start.model, session_auth):
+        from litellm.proxy.realtime_endpoints.live import websocket_live_session
+
+        await websocket_live_session(
+            websocket,
+            prepared_auth=session_auth,
+            first_frame=session_start.frame,
+        )
+        return
+
+    from litellm.proxy.realtime_endpoints.live import authorize_live_session_start
+
+    try:
+        await authorize_live_session_start(session_start.frame, session_auth)
+    except (ProxyException, HTTPException) as error:
+        message: Final = error.message if isinstance(error, ProxyException) else str(error.detail)
+        await _reject_realtime_session(
+            websocket,
+            session_auth,
+            code=1008,
+            reason=websocket_close_reason(message, fallback="Session not allowed"),
+            error_message=message,
+            error_type="invalid_request_error",
+            error_code=_live_session_denial_code(error),
+        )
+        return
 
     await _route_realtime_websocket_session(
         websocket,

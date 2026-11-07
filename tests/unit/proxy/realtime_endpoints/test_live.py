@@ -36,13 +36,13 @@ def _auth_cache(initial=None):
     async def set(*, key, value, **kwargs):
         values[key] = value
 
-    # ``redis_cache`` is part of the UserApiKeyCache surface the auth helpers read: ``_cache_team_object``
+    # ``redis_connection`` is part of the UserApiKeyCache surface the auth helpers read: ``_cache_team_object``
     # compares it against the usage cache to decide whether one Redis holds both entries. The fake has no
     # Redis at all, so it reports ``None``, the same way a standalone in-memory cache does.
     return SimpleNamespace(
         async_get_cache=AsyncMock(side_effect=get),
         async_set_cache=AsyncMock(side_effect=set),
-        redis_cache=None,
+        redis_connection=None,
     )
 
 
@@ -272,6 +272,7 @@ def route_client(monkeypatch):
         "llm_router",
         SimpleNamespace(
             model_names=("voice",),
+            registry=lambda: SimpleNamespace(aliases=lambda: {}, access_groups=lambda **kwargs: {}),
             model_group_alias={},
             get_model_access_groups=lambda **kwargs: {},
             get_model_list=lambda model_name, team_id=None: [deployment] if model_name in ("voice", "voice-group") else [],
@@ -1002,7 +1003,7 @@ async def test_startup_usage_buffer_preserves_nested_events_until_supervisor_own
 
 
 @pytest.mark.parametrize("alias", ["voice", "voice-group"])
-def test_primary_websocket_authenticates_model_and_keeps_public_event_shape(route_client, alias):
+def test_primary_websocket_authenticates_model_and_keeps_public_event_shape(route_client, alias, monkeypatch):
     from websockets.exceptions import ConnectionClosedOK
     from websockets.frames import Close
 
@@ -1022,6 +1023,10 @@ def test_primary_websocket_authenticates_model_and_keeps_public_event_shape(rout
     route_client.transport.connect = AsyncMock(return_value=backend)
     observer = SimpleNamespace(store_message=Mock())
     route_client.supervised.return_value = observer
+    from litellm.proxy import proxy_server
+
+    authorize_model = AsyncMock(return_value=route_client.auth)
+    monkeypatch.setattr(proxy_server, "user_api_key_auth_accepted_websocket_for_model", authorize_model)
     with route_client.client.websocket_connect("/v1/live/sessions", headers={"Authorization": "Bearer owner"}) as ws:
         ws.send_json({"type": "session.start", "session": {"model": alias, "instructions": "hello", "unknown": True}})
         assert ws.receive_json()["type"] == "info"
@@ -1032,9 +1037,8 @@ def test_primary_websocket_authenticates_model_and_keeps_public_event_shape(rout
         assert decoded.alias == alias
         forwarded = ws.receive_json()
         assert forwarded == {**event, "session_id": public_id}
-    assert route_client.bodies[0] == {"model": ""}
-    assert route_client.bodies[1]["model"] == alias
-    assert route_client.bodies[1]["session"]["instructions"] == "hello"
+    assert route_client.bodies == []
+    assert authorize_model.await_args.args[1] == alias
     initial = json.loads(backend.send.await_args.args[0])
     assert initial == {
         "type": "session.start",

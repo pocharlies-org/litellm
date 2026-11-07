@@ -24734,6 +24734,38 @@
           "title": "HTTPValidationError",
           "type": "object"
         },
+        "JsonValue": {},
+        "LiveSessionCreateResponse": {
+          "description": "Provider Live session response, forwarded with session metadata.",
+          "properties": {
+            "session": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/JsonValue"
+              },
+              "title": "Session",
+              "type": "object"
+            },
+            "transport": {
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Transport"
+            }
+          },
+          "required": [
+            "session"
+          ],
+          "title": "LiveSessionCreateResponse",
+          "type": "object"
+        },
         "ValidationError": {
           "properties": {
             "ctx": {
@@ -24779,12 +24811,87 @@
     "paths": {
       "/live/sessions": {
         "post": {
+          "description": "Create a Live session from a session configuration and optional transport settings.",
           "operationId": "create_live_session_live_sessions_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "session": {
+                    "model": "gpt-live-1-codex",
+                    "type": "live"
+                  }
+                },
+                "schema": {
+                  "description": "Document-only shape for the public Live session create payload.",
+                  "properties": {
+                    "api_base": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Api Base"
+                    },
+                    "model": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Model"
+                    },
+                    "session": {
+                      "additionalProperties": {},
+                      "title": "Session",
+                      "type": "object"
+                    },
+                    "transport": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Transport"
+                    }
+                  },
+                  "required": [
+                    "session"
+                  ],
+                  "title": "LiveSessionCreateRequest",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
           "responses": {
             "200": {
               "content": {
                 "application/json": {
-                  "schema": {}
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveSessionCreateResponse"
+                  }
+                }
+              },
+              "description": "OK"
+            },
+            "201": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveSessionCreateResponse"
+                  }
                 }
               },
               "description": "Successful Response"
@@ -25038,12 +25145,87 @@
       },
       "/openai/v1/live/sessions": {
         "post": {
+          "description": "Create a Live session from a session configuration and optional transport settings.",
           "operationId": "create_live_session_openai_v1_live_sessions_post_2",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "session": {
+                    "model": "gpt-live-1-codex",
+                    "type": "live"
+                  }
+                },
+                "schema": {
+                  "description": "Document-only shape for the public Live session create payload.",
+                  "properties": {
+                    "api_base": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Api Base"
+                    },
+                    "model": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Model"
+                    },
+                    "session": {
+                      "additionalProperties": {},
+                      "title": "Session",
+                      "type": "object"
+                    },
+                    "transport": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Transport"
+                    }
+                  },
+                  "required": [
+                    "session"
+                  ],
+                  "title": "LiveSessionCreateRequest",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
           "responses": {
             "200": {
               "content": {
                 "application/json": {
-                  "schema": {}
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveSessionCreateResponse"
+                  }
+                }
+              },
+              "description": "OK"
+            },
+            "201": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveSessionCreateResponse"
+                  }
                 }
               },
               "description": "Successful Response"
@@ -25297,12 +25479,87 @@
       },
       "/v1/live/sessions": {
         "post": {
+          "description": "Create a Live session from a session configuration and optional transport settings.",
           "operationId": "create_live_session_v1_live_sessions_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "session": {
+                    "model": "gpt-live-1-codex",
+                    "type": "live"
+                  }
+                },
+                "schema": {
+                  "description": "Document-only shape for the public Live session create payload.",
+                  "properties": {
+                    "api_base": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Api Base"
+                    },
+                    "model": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Model"
+                    },
+                    "session": {
+                      "additionalProperties": {},
+                      "title": "Session",
+                      "type": "object"
+                    },
+                    "transport": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Transport"
+                    }
+                  },
+                  "required": [
+                    "session"
+                  ],
+                  "title": "LiveSessionCreateRequest",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
           "responses": {
             "200": {
               "content": {
                 "application/json": {
-                  "schema": {}
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveSessionCreateResponse"
+                  }
+                }
+              },
+              "description": "OK"
+            },
+            "201": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveSessionCreateResponse"
+                  }
                 }
               },
               "description": "Successful Response"
@@ -28056,6 +28313,7 @@
           "title": "InputTokensDetails",
           "type": "object"
         },
+        "JsonValue": {},
         "Keypress": {
           "additionalProperties": true,
           "description": "A collection of keypresses the model would like to perform.",
@@ -28078,6 +28336,37 @@
             "type"
           ],
           "title": "Keypress",
+          "type": "object"
+        },
+        "LiveSessionCreateResponse": {
+          "description": "Provider Live session response, forwarded with session metadata.",
+          "properties": {
+            "session": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/JsonValue"
+              },
+              "title": "Session",
+              "type": "object"
+            },
+            "transport": {
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Transport"
+            }
+          },
+          "required": [
+            "session"
+          ],
+          "title": "LiveSessionCreateResponse",
           "type": "object"
         },
         "LocalEnvironment": {
@@ -37213,12 +37502,87 @@
       },
       "/openai/v1/live/sessions": {
         "post": {
+          "description": "Create a Live session from a session configuration and optional transport settings.",
           "operationId": "create_live_session_openai_v1_live_sessions_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "session": {
+                    "model": "gpt-live-1-codex",
+                    "type": "live"
+                  }
+                },
+                "schema": {
+                  "description": "Document-only shape for the public Live session create payload.",
+                  "properties": {
+                    "api_base": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Api Base"
+                    },
+                    "model": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Model"
+                    },
+                    "session": {
+                      "additionalProperties": {},
+                      "title": "Session",
+                      "type": "object"
+                    },
+                    "transport": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Transport"
+                    }
+                  },
+                  "required": [
+                    "session"
+                  ],
+                  "title": "LiveSessionCreateRequest",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
           "responses": {
             "200": {
               "content": {
                 "application/json": {
-                  "schema": {}
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveSessionCreateResponse"
+                  }
+                }
+              },
+              "description": "OK"
+            },
+            "201": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveSessionCreateResponse"
+                  }
                 }
               },
               "description": "Successful Response"
@@ -58064,6 +58428,38 @@
           "title": "HTTPValidationError",
           "type": "object"
         },
+        "JsonValue": {},
+        "LiveSessionCreateResponse": {
+          "description": "Provider Live session response, forwarded with session metadata.",
+          "properties": {
+            "session": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/JsonValue"
+              },
+              "title": "Session",
+              "type": "object"
+            },
+            "transport": {
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Transport"
+            }
+          },
+          "required": [
+            "session"
+          ],
+          "title": "LiveSessionCreateResponse",
+          "type": "object"
+        },
         "RealtimeClientSecretResponse": {
           "description": "Response from POST /v1/realtime/client_secrets.\n\nBoth the top-level `value` and `session.client_secret.value`\nwill contain the encrypted token instead of the raw ephemeral key.\nThe `session` field is kept as a raw dict so unknown fields pass through.",
           "properties": {
@@ -58185,12 +58581,87 @@
       },
       "/live/sessions": {
         "post": {
+          "description": "Create a Live session from a session configuration and optional transport settings.",
           "operationId": "create_live_session_live_sessions_post_2",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "session": {
+                    "model": "gpt-live-1-codex",
+                    "type": "live"
+                  }
+                },
+                "schema": {
+                  "description": "Document-only shape for the public Live session create payload.",
+                  "properties": {
+                    "api_base": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Api Base"
+                    },
+                    "model": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Model"
+                    },
+                    "session": {
+                      "additionalProperties": {},
+                      "title": "Session",
+                      "type": "object"
+                    },
+                    "transport": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Transport"
+                    }
+                  },
+                  "required": [
+                    "session"
+                  ],
+                  "title": "LiveSessionCreateRequest",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
           "responses": {
             "200": {
               "content": {
                 "application/json": {
-                  "schema": {}
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveSessionCreateResponse"
+                  }
+                }
+              },
+              "description": "OK"
+            },
+            "201": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveSessionCreateResponse"
+                  }
                 }
               },
               "description": "Successful Response"
@@ -58463,12 +58934,87 @@
       },
       "/openai/v1/live/sessions": {
         "post": {
+          "description": "Create a Live session from a session configuration and optional transport settings.",
           "operationId": "create_live_session_openai_v1_live_sessions_post_3",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "session": {
+                    "model": "gpt-live-1-codex",
+                    "type": "live"
+                  }
+                },
+                "schema": {
+                  "description": "Document-only shape for the public Live session create payload.",
+                  "properties": {
+                    "api_base": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Api Base"
+                    },
+                    "model": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Model"
+                    },
+                    "session": {
+                      "additionalProperties": {},
+                      "title": "Session",
+                      "type": "object"
+                    },
+                    "transport": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Transport"
+                    }
+                  },
+                  "required": [
+                    "session"
+                  ],
+                  "title": "LiveSessionCreateRequest",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
           "responses": {
             "200": {
               "content": {
                 "application/json": {
-                  "schema": {}
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveSessionCreateResponse"
+                  }
+                }
+              },
+              "description": "OK"
+            },
+            "201": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveSessionCreateResponse"
+                  }
                 }
               },
               "description": "Successful Response"
@@ -59369,12 +59915,87 @@
       },
       "/v1/live/sessions": {
         "post": {
+          "description": "Create a Live session from a session configuration and optional transport settings.",
           "operationId": "create_live_session_v1_live_sessions_post_2",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "session": {
+                    "model": "gpt-live-1-codex",
+                    "type": "live"
+                  }
+                },
+                "schema": {
+                  "description": "Document-only shape for the public Live session create payload.",
+                  "properties": {
+                    "api_base": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Api Base"
+                    },
+                    "model": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Model"
+                    },
+                    "session": {
+                      "additionalProperties": {},
+                      "title": "Session",
+                      "type": "object"
+                    },
+                    "transport": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Transport"
+                    }
+                  },
+                  "required": [
+                    "session"
+                  ],
+                  "title": "LiveSessionCreateRequest",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
           "responses": {
             "200": {
               "content": {
                 "application/json": {
-                  "schema": {}
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveSessionCreateResponse"
+                  }
+                }
+              },
+              "description": "OK"
+            },
+            "201": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveSessionCreateResponse"
+                  }
                 }
               },
               "description": "Successful Response"

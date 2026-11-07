@@ -47,6 +47,7 @@ from litellm.proxy.auth.auth_checks import (
     get_user_object,
 )
 from litellm.proxy.auth.user_api_key_auth import get_websocket_api_key, user_api_key_auth
+from litellm.proxy.common_utils.custom_openapi_spec import inline_request_body
 from litellm.proxy.common_utils.encrypt_decrypt_utils import decrypt_value_helper, encrypt_value_helper
 from litellm.proxy.common_utils.user_api_key_cache import (
     AUTH_OBJECTS_TARGET,
@@ -143,6 +144,22 @@ class LiveHandle(BaseModel):
     parallel_reserved: bool = False
     initialization_seconds: float = 0
     policy: Mapping[str, JsonValue] = Field(default_factory=lambda: _EMPTY)
+
+
+class LiveSessionCreateRequest(BaseModel):
+    """Document-only shape for the public Live session create payload."""
+
+    session: Mapping[str, JsonValue]
+    transport: Mapping[str, JsonValue] | None = None
+    model: str | None = None
+    api_base: str | None = None
+
+
+class LiveSessionCreateResponse(BaseModel):
+    """Provider Live session response, forwarded with session metadata."""
+
+    session: Mapping[str, JsonValue]
+    transport: Mapping[str, JsonValue] | None = None
 
 
 def encode_session(handle: LiveHandle) -> str:
@@ -1353,8 +1370,22 @@ async def _create(request: Request, token: str | None = None) -> Response:
             return _response(response, handle)
 
 
-@_routes.post("/sessions")
+_LIVE_SESSION_REQUEST_BODY: Final = inline_request_body(
+    LiveSessionCreateRequest,
+    {"session": {"model": "gpt-live-1-codex", "type": "live"}},
+)
+
+
+@_routes.post(
+    "/sessions",
+    openapi_extra={"requestBody": _LIVE_SESSION_REQUEST_BODY},
+    response_model=LiveSessionCreateResponse,
+    status_code=201,
+    responses={200: {"model": LiveSessionCreateResponse}},
+    description="Create a Live session from a session configuration and optional transport settings.",
+)
 async def create_live_session(request: Request) -> Response:
+    """Create and return a public Live session handle."""
     return await _create(request)
 
 

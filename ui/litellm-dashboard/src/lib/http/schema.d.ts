@@ -9661,7 +9661,10 @@ export interface paths {
          */
         get: operations["websocket_live_sessions_websocket_endpoint_get_2"];
         put?: never;
-        /** Create Live Session */
+        /**
+         * Create Live Session
+         * @description Create a Live session from a session configuration and optional transport settings.
+         */
         post: operations["create_live_session_live_sessions_post"];
         delete?: never;
         options?: never;
@@ -11547,7 +11550,10 @@ export interface paths {
          */
         get: operations["websocket_live_sessions_websocket_endpoint_get"];
         put?: never;
-        /** Create Live Session */
+        /**
+         * Create Live Session
+         * @description Create a Live session from a session configuration and optional transport settings.
+         */
         post: operations["create_live_session_openai_v1_live_sessions_post"];
         delete?: never;
         options?: never;
@@ -21954,7 +21960,10 @@ export interface paths {
          */
         get: operations["websocket_live_sessions_websocket_endpoint_get_3"];
         put?: never;
-        /** Create Live Session */
+        /**
+         * Create Live Session
+         * @description Create a Live session from a session configuration and optional transport settings.
+         */
         post: operations["create_live_session_v1_live_sessions_post"];
         delete?: never;
         options?: never;
@@ -39403,6 +39412,20 @@ export interface components {
          * @enum {string}
          */
         LitellmUserRoles: "proxy_admin" | "proxy_admin_viewer" | "org_admin" | "internal_user" | "internal_user_viewer" | "team" | "customer";
+        /**
+         * LiveSessionCreateResponse
+         * @description Provider Live session response, forwarded with session metadata.
+         */
+        LiveSessionCreateResponse: {
+            /** Session */
+            session: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /** Transport */
+            transport?: {
+                [key: string]: components["schemas"]["JsonValue"];
+            } | null;
+        };
         /** LocalEnvironment */
         LocalEnvironment: {
             /** Skills */
@@ -68424,15 +68447,49 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "session": {
+                 *         "model": "gpt-live-1-codex",
+                 *         "type": "live"
+                 *       }
+                 *     }
+                 */
+                "application/json": {
+                    /** Api Base */
+                    api_base?: string | null;
+                    /** Model */
+                    model?: string | null;
+                    /** Session */
+                    session: {
+                        [key: string]: unknown;
+                    };
+                    /** Transport */
+                    transport?: {
+                        [key: string]: unknown;
+                    } | null;
+                };
+            };
+        };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["LiveSessionCreateResponse"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveSessionCreateResponse"];
                 };
             };
         };
@@ -71366,15 +71423,49 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "session": {
+                 *         "model": "gpt-live-1-codex",
+                 *         "type": "live"
+                 *       }
+                 *     }
+                 */
+                "application/json": {
+                    /** Api Base */
+                    api_base?: string | null;
+                    /** Model */
+                    model?: string | null;
+                    /** Session */
+                    session: {
+                        [key: string]: unknown;
+                    };
+                    /** Transport */
+                    transport?: {
+                        [key: string]: unknown;
+                    } | null;
+                };
+            };
+        };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["LiveSessionCreateResponse"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveSessionCreateResponse"];
                 };
             };
         };
@@ -85897,15 +85988,49 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "session": {
+                 *         "model": "gpt-live-1-codex",
+                 *         "type": "live"
+                 *       }
+                 *     }
+                 */
+                "application/json": {
+                    /** Api Base */
+                    api_base?: string | null;
+                    /** Model */
+                    model?: string | null;
+                    /** Session */
+                    session: {
+                        [key: string]: unknown;
+                    };
+                    /** Transport */
+                    transport?: {
+                        [key: string]: unknown;
+                    } | null;
+                };
+            };
+        };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["LiveSessionCreateResponse"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveSessionCreateResponse"];
                 };
             };
         };
