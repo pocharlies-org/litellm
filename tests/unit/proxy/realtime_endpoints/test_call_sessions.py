@@ -30,7 +30,8 @@ def test_codex_live_routes_and_live_session_http_routes_are_registered():
     assert websocket_routes["/live"] == "realtime_websocket_endpoint"
     assert websocket_routes["/v1/live"] == "realtime_websocket_endpoint"
     assert websocket_routes["/openai/v1/live"] == "realtime_websocket_endpoint"
-    assert all(websocket_routes[path] == "codex_live_sideband_endpoint" for path in expected_websocket_paths - {"/live", "/v1/live", "/openai/v1/live"})
+    sideband_paths = expected_websocket_paths - {"/live", "/v1/live", "/openai/v1/live"}
+    assert all(websocket_routes[path] == "codex_live_sideband_endpoint" for path in sideband_paths)
 
     schema = proxy_server.app.openapi()
     for path in ("/live/sessions", "/v1/live/sessions", "/openai/v1/live/sessions"):
@@ -335,13 +336,31 @@ async def test_codex_processing_merges_model_guardrails(monkeypatch, route_type,
                 raise HTTPException(403, "Model policy rejected request")
             return data
 
-    router = Router(model_list=[{
-        "model_name": "voice-policy",
-        "litellm_params": {"model": "openai/gpt-realtime-1.5", "api_key": "test", "guardrails": ["model-policy"]},
-    }])
+    router = Router(
+        model_list=[
+            {
+                "model_name": "voice-policy",
+                "litellm_params": {
+                    "model": "openai/gpt-realtime-1.5",
+                    "api_key": "test",
+                    "guardrails": ["model-policy"],
+                },
+            }
+        ]
+    )
     monkeypatch.setattr(server, "llm_router", router)
     monkeypatch.setattr(server, "proxy_logging_obj", PolicyHook())
-    request = Request({"type": "http", "method": "POST", "path": "/v1/realtime/calls", "headers": [], "query_string": b"", "scheme": "http", "server": ("localhost", 80)})
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/v1/realtime/calls",
+            "headers": [],
+            "query_string": b"",
+            "scheme": "http",
+            "server": ("localhost", 80),
+        }
+    )
     with pytest.raises(HTTPException) as error:
         await process_codex_request(
             request,
@@ -364,8 +383,13 @@ async def test_sideband_preserves_pending_cost_reconciliation(monkeypatch, logge
     from litellm.litellm_core_utils.realtime_streaming import REALTIME_SESSION_SUCCESS_LOGGED_KEY
 
     monkeypatch.setenv("LITELLM_SALT_KEY", "test-only-salt-for-codex-realtime")
-    call = CodexRealtimeCall(call_id="rtc_test", model="gpt-live-1-codex", alias="voice",
-        owner=hashlib.sha256(b"Bearer owner").hexdigest(), expires_at=time.time()+300)
+    call = CodexRealtimeCall(
+        call_id="rtc_test",
+        model="gpt-live-1-codex",
+        alias="voice",
+        owner=hashlib.sha256(b"Bearer owner").hexdigest(),
+        expires_at=time.time() + 300,
+    )
     auth = UserAPIKeyAuth()
     auth.budget_reservation = {"reserved_cost": 0.55, "input_cost": 0.0, "finalized": False, "entries": []}
     logger = SimpleNamespace(model_call_details={})
@@ -379,9 +403,16 @@ async def test_sideband_preserves_pending_cost_reconciliation(monkeypatch, logge
             raise RuntimeError("Backend disconnected")
 
     monkeypatch.setattr(litellm, "_arealtime", forward)
-    websocket = WebSocket({"type": "websocket", "path": "/v1/live/opaque", "query_string": b"",
-        "headers": [(b"authorization", b"Bearer owner")]},
-        AsyncMock(return_value={"type": "websocket.connect"}), AsyncMock())
+    websocket = WebSocket(
+        {
+            "type": "websocket",
+            "path": "/v1/live/opaque",
+            "query_string": b"",
+            "headers": [(b"authorization", b"Bearer owner")],
+        },
+        AsyncMock(return_value={"type": "websocket.connect"}),
+        AsyncMock(),
+    )
     if disconnect_error:
         with pytest.raises(RuntimeError, match="Backend disconnected"):
             await codex.codex_realtime_sideband(websocket, encode_call(call), auth)
@@ -550,9 +581,7 @@ async def test_sideband_rejects_revoked_model_access(monkeypatch):
         raise ProxyException("Model access revoked", "auth_error", "model", 403)
 
     monkeypatch.setattr(codex, "can_key_call_resolved_model", deny_model)
-    websocket = WebSocket(
-        {"type": "websocket", "headers": [(b"authorization", b"Bearer test-owner")]}, receive, send
-    )
+    websocket = WebSocket({"type": "websocket", "headers": [(b"authorization", b"Bearer test-owner")]}, receive, send)
     await codex.codex_realtime_sideband(websocket, encode_call(call), UserAPIKeyAuth())
     assert sent == [{"type": "websocket.close", "code": 1008, "reason": "Invalid realtime call"}]
 
@@ -577,8 +606,12 @@ async def test_realtime_endpoint_rejects_untrusted_call_ids(monkeypatch, call_id
     monkeypatch.setattr(server, "route_request", route)
     websocket = WebSocket({"type": "websocket", "headers": [], "query_string": b""}, receive, send)
     await server.realtime_websocket_endpoint(
-        websocket, model="gpt-realtime-1.5", call_id=call_id,
-        intent=None, guardrails=None, user_api_key_dict=UserAPIKeyAuth()
+        websocket,
+        model="gpt-realtime-1.5",
+        call_id=call_id,
+        intent=None,
+        guardrails=None,
+        user_api_key_dict=UserAPIKeyAuth(),
     )
     assert sent == [{"type": "websocket.close", "code": 1008, "reason": "Invalid realtime call"}]
     route.assert_not_called()
@@ -764,7 +797,7 @@ async def test_offer_exchange_wraps_call_and_filters_client_headers(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("body", [b"not json", b'{}', b'{"sdp":"v=0","session":{}}'])
+@pytest.mark.parametrize("body", [b"not json", b"{}", b'{"sdp":"v=0","session":{}}'])
 async def test_invalid_offers_fail_before_authentication(monkeypatch, body):
     from unittest.mock import AsyncMock
     from fastapi import Request
@@ -792,8 +825,13 @@ async def test_sideband_pre_call_block_prevents_upstream_connection(monkeypatch)
     from litellm.proxy.realtime_endpoints import call_sessions as codex
 
     monkeypatch.setenv("LITELLM_SALT_KEY", "test-only-salt-for-codex-realtime")
-    call = CodexRealtimeCall(call_id="rtc_test", model="gpt-live-1-codex", alias="voice",
-        owner=hashlib.sha256(b"Bearer owner").hexdigest(), expires_at=time.time()+300)
+    call = CodexRealtimeCall(
+        call_id="rtc_test",
+        model="gpt-live-1-codex",
+        alias="voice",
+        owner=hashlib.sha256(b"Bearer owner").hexdigest(),
+        expires_at=time.time() + 300,
+    )
     token = encode_call(call)
     sent = []
 
@@ -815,8 +853,16 @@ async def test_sideband_pre_call_block_prevents_upstream_connection(monkeypatch)
     monkeypatch.setattr(litellm, "_arealtime", forward)
     monkeypatch.setattr(codex, "can_key_call_resolved_model", AsyncMock())
     monkeypatch.setattr(common_request_processing, "ProxyBaseLLMRequestProcessing", BlockingProcessor)
-    websocket = WebSocket({"type": "websocket", "path": "/v1/live/opaque", "query_string": b"",
-        "headers": [(b"authorization", b"Bearer owner")]}, receive, send)
+    websocket = WebSocket(
+        {
+            "type": "websocket",
+            "path": "/v1/live/opaque",
+            "query_string": b"",
+            "headers": [(b"authorization", b"Bearer owner")],
+        },
+        receive,
+        send,
+    )
     await codex.codex_realtime_sideband(websocket, token, UserAPIKeyAuth())
     forward.assert_not_called()
     assert sent == [{"type": "websocket.close", "code": 1008, "reason": "Realtime pre-call rejected"}]
@@ -1465,9 +1511,7 @@ async def test_observer_startup_owns_call_lifecycle_with_synthetic_sockets(monke
     assert terminations == [("close", connection, "gpt-live-1-codex", "https://gateway.test/v1")]
     await supervisor._force_close_call()
     assert terminations[-1] == ("hangup", "https://gateway.test/v1")
-    await connection.messages.put(
-        json.dumps({"type": "session.closed", "usage": {"total_tokens": 1}})
-    )
+    await connection.messages.put(json.dumps({"type": "session.closed", "usage": {"total_tokens": 1}}))
     await supervisor.wait()
     await call_supervision.CALL_SUPERVISORS.shutdown()
     connection.close.assert_awaited_once()
