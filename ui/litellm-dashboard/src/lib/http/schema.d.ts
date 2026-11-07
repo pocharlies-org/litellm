@@ -9618,9 +9618,10 @@ export interface paths {
          * WebSocket: realtime_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_realtime_websocket_endpoint_get_7"];
+        get: operations["websocket_realtime_websocket_endpoint_get_2"];
         put?: never;
-        post?: never;
+        /** Proxy Live Calls */
+        post: operations["proxy_live_calls_live_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9654,7 +9655,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * WebSocket: live_sessions_websocket_endpoint
+         * @description WebSocket connection endpoint
+         */
+        get: operations["websocket_live_sessions_websocket_endpoint_get_2"];
         put?: never;
         /** Create Live Session */
         post: operations["create_live_session_live_sessions_post"];
@@ -11499,9 +11504,10 @@ export interface paths {
          * WebSocket: realtime_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_realtime_websocket_endpoint_get_6"];
+        get: operations["websocket_realtime_websocket_endpoint_get"];
         put?: never;
-        post?: never;
+        /** Proxy Live Calls */
+        post: operations["proxy_live_calls_openai_v1_live_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11535,7 +11541,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * WebSocket: live_sessions_websocket_endpoint
+         * @description WebSocket connection endpoint
+         */
+        get: operations["websocket_live_sessions_websocket_endpoint_get"];
         put?: never;
         /** Create Live Session */
         post: operations["create_live_session_openai_v1_live_sessions_post"];
@@ -11658,7 +11668,7 @@ export interface paths {
          * WebSocket: realtime_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_realtime_websocket_endpoint_get_5"];
+        get: operations["websocket_realtime_websocket_endpoint_get_8"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14641,7 +14651,7 @@ export interface paths {
          * WebSocket: realtime_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_realtime_websocket_endpoint_get_3"];
+        get: operations["websocket_realtime_websocket_endpoint_get_6"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14725,7 +14735,7 @@ export interface paths {
          * WebSocket: realtime_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_realtime_websocket_endpoint_get"];
+        get: operations["websocket_realtime_websocket_endpoint_get_4"];
         put?: never;
         post?: never;
         delete?: never;
@@ -21901,9 +21911,10 @@ export interface paths {
          * WebSocket: realtime_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_realtime_websocket_endpoint_get_8"];
+        get: operations["websocket_realtime_websocket_endpoint_get_3"];
         put?: never;
-        post?: never;
+        /** Proxy Live Calls */
+        post: operations["proxy_live_calls_v1_live_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -21937,7 +21948,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * WebSocket: live_sessions_websocket_endpoint
+         * @description WebSocket connection endpoint
+         */
+        get: operations["websocket_live_sessions_websocket_endpoint_get_3"];
         put?: never;
         /** Create Live Session */
         post: operations["create_live_session_v1_live_sessions_post"];
@@ -23213,7 +23228,7 @@ export interface paths {
          * WebSocket: realtime_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_realtime_websocket_endpoint_get_4"];
+        get: operations["websocket_realtime_websocket_endpoint_get_7"];
         put?: never;
         post?: never;
         delete?: never;
@@ -23297,7 +23312,7 @@ export interface paths {
          * WebSocket: realtime_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_realtime_websocket_endpoint_get_2"];
+        get: operations["websocket_realtime_websocket_endpoint_get_5"];
         put?: never;
         post?: never;
         delete?: never;
@@ -68328,7 +68343,7 @@ export interface operations {
             };
         };
     };
-    websocket_realtime_websocket_endpoint_get_7: {
+    websocket_realtime_websocket_endpoint_get_2: {
         parameters: {
             query?: never;
             header?: never;
@@ -68346,7 +68361,45 @@ export interface operations {
             };
         };
     };
+    proxy_live_calls_live_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     websocket_codex_live_sideband_endpoint_get_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket Protocol Switched */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    websocket_live_sessions_websocket_endpoint_get_2: {
         parameters: {
             query?: never;
             header?: never;
@@ -71232,7 +71285,7 @@ export interface operations {
             };
         };
     };
-    websocket_realtime_websocket_endpoint_get_6: {
+    websocket_realtime_websocket_endpoint_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -71250,7 +71303,45 @@ export interface operations {
             };
         };
     };
+    proxy_live_calls_openai_v1_live_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     websocket_codex_live_sideband_endpoint_get_3: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket Protocol Switched */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    websocket_live_sessions_websocket_endpoint_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -71474,7 +71565,7 @@ export interface operations {
             };
         };
     };
-    websocket_realtime_websocket_endpoint_get_5: {
+    websocket_realtime_websocket_endpoint_get_8: {
         parameters: {
             query?: never;
             header?: never;
@@ -74840,7 +74931,7 @@ export interface operations {
             };
         };
     };
-    websocket_realtime_websocket_endpoint_get_3: {
+    websocket_realtime_websocket_endpoint_get_6: {
         parameters: {
             query?: never;
             header?: never;
@@ -74918,7 +75009,7 @@ export interface operations {
             };
         };
     };
-    websocket_realtime_websocket_endpoint_get: {
+    websocket_realtime_websocket_endpoint_get_4: {
         parameters: {
             query?: never;
             header?: never;
@@ -85725,7 +85816,7 @@ export interface operations {
             };
         };
     };
-    websocket_realtime_websocket_endpoint_get_8: {
+    websocket_realtime_websocket_endpoint_get_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -85743,7 +85834,45 @@ export interface operations {
             };
         };
     };
+    proxy_live_calls_v1_live_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     websocket_codex_live_sideband_endpoint_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket Protocol Switched */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    websocket_live_sessions_websocket_endpoint_get_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -87720,7 +87849,7 @@ export interface operations {
             };
         };
     };
-    websocket_realtime_websocket_endpoint_get_4: {
+    websocket_realtime_websocket_endpoint_get_7: {
         parameters: {
             query?: never;
             header?: never;
@@ -87798,7 +87927,7 @@ export interface operations {
             };
         };
     };
-    websocket_realtime_websocket_endpoint_get_2: {
+    websocket_realtime_websocket_endpoint_get_5: {
         parameters: {
             query?: never;
             header?: never;

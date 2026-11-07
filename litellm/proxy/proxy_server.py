@@ -2257,13 +2257,6 @@ def _build_openapi_schema(inputs: _OpenAPIInputs) -> OpenAPISchema:
         routes=list(inputs.routes),
     )
 
-    # Find all WebSocket routes
-    websocket_routes: Final = [route for route in inputs.routes if isinstance(route, APIWebSocketRoute)]
-
-    # Add a synthetic GET stub for each so they render in Swagger UI,
-    # without clobbering existing HTTP operations on the same path.
-    openapi_schema = _inject_websocket_stubs_into_openapi_schema(openapi_schema, websocket_routes)
-
     # Add LLM API request schema bodies for documentation
     from litellm.proxy.common_utils.custom_openapi_spec import CustomOpenAPISpec
 
@@ -2273,6 +2266,11 @@ def _build_openapi_schema(inputs: _OpenAPIInputs) -> OpenAPISchema:
     from litellm.proxy._lazy_features import inject_lazy_stubs
 
     openapi_schema = inject_lazy_stubs(openapi_schema, inputs.loaded_lazy_modules)
+
+    # Add synthetic GET stubs after lazy snapshots so a WebSocket sharing a
+    # path with a lazy HTTP route cannot hide its POST/GET operations.
+    websocket_routes: Final = [route for route in inputs.routes if isinstance(route, APIWebSocketRoute)]
+    openapi_schema = _inject_websocket_stubs_into_openapi_schema(openapi_schema, websocket_routes)
     openapi_schema = ensure_unique_openapi_operation_ids(openapi_schema)
 
     # Fix Swagger UI execute path error when server_root_path is set
@@ -14224,6 +14222,9 @@ async def codex_live_sideband_endpoint(
     await codex_realtime_sideband(websocket, call_id, user_api_key_dict)
 
 
+@app.websocket("/v1/live")
+@app.websocket("/live")
+@app.websocket("/openai/v1/live")
 @app.websocket("/openai/v1/realtime")
 @app.websocket("/v1/realtime")
 @app.websocket("/realtime")
@@ -14233,12 +14234,18 @@ async def realtime_websocket_endpoint(
     websocket: WebSocket,
     model: str | None = fastapi.Query(None, description="The model to use for the websocket connection."),
     intent: str | None = fastapi.Query(None, description="The intent of the websocket connection."),
+    call_id: str | None = None,
     guardrails: str | None = fastapi.Query(
         None,
         description="Comma-separated list of guardrail names to apply to this request.",
     ),
     user_api_key_dict: UserAPIKeyAuth = Depends(user_api_key_auth_realtime_websocket),
 ):
+    if call_id is not None:
+        from litellm.proxy.realtime_endpoints.call_sessions import codex_realtime_sideband
+
+        await codex_realtime_sideband(websocket, call_id, user_api_key_dict)
+        return
     requested_protocols: Final = tuple(
         protocol.strip()
         for protocol in (websocket.headers.get("sec-websocket-protocol") or "").split(",")

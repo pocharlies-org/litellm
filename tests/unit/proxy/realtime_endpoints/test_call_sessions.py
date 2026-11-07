@@ -11,6 +11,32 @@ from litellm.llms.chatgpt.codex import CodexRealtimeCall
 from litellm.proxy.realtime_endpoints.call_sessions import decode_call, encode_call
 
 
+def test_codex_live_routes_and_live_session_http_routes_are_registered():
+    from litellm.proxy import proxy_server
+
+    expected_websocket_paths = {
+        "/live",
+        "/v1/live",
+        "/openai/v1/live",
+        "/live/{call_id}",
+        "/v1/live/{call_id}",
+        "/openai/v1/live/{call_id}",
+    }
+    websocket_routes = {
+        route.path: route.endpoint.__name__
+        for route in proxy_server.app.routes
+        if route.path in expected_websocket_paths
+    }
+    assert websocket_routes["/live"] == "realtime_websocket_endpoint"
+    assert websocket_routes["/v1/live"] == "realtime_websocket_endpoint"
+    assert websocket_routes["/openai/v1/live"] == "realtime_websocket_endpoint"
+    assert all(websocket_routes[path] == "codex_live_sideband_endpoint" for path in expected_websocket_paths - {"/live", "/v1/live", "/openai/v1/live"})
+
+    schema = proxy_server.app.openapi()
+    for path in ("/live/sessions", "/v1/live/sessions", "/openai/v1/live/sessions"):
+        assert {"get", "post"} <= set(schema["paths"][path])
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("multipart", [False, True])
 @pytest.mark.parametrize("content_length", [None, "1", "999999999"])
