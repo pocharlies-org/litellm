@@ -1070,7 +1070,7 @@ async def test_attachment_releases_quota_before_upstream_close_handshake(monkeyp
     from litellm.llms.chatgpt.authenticator import Authenticator
 
     monkeypatch.setattr(Authenticator, "get_access_token", lambda self: "test-token")
-    monkeypatch.setattr(Authenticator, "get_account_id", lambda self: "test-account")
+    monkeypatch.setattr(Authenticator, "get_account_id", lambda self, token=None: "test-account")
     closing = asyncio.Event()
     finish_close = asyncio.Event()
 
