@@ -39,16 +39,18 @@ async def test_proxy_metadata_remains_python_owned(server: RecordingServer) -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("page_rate", [0.05, 0.0])
 async def test_request_level_custom_pricing_reaches_logging_params_and_bills_the_call(
     server: RecordingServer,
+    page_rate: float,
 ) -> None:
     recorder: Final = RecordingLogger()
-    response: Final = await call_aocr(server, callbacks=[recorder], ocr_cost_per_page=0.05)
+    response: Final = await call_aocr(server, callbacks=[recorder], ocr_cost_per_page=page_rate)
     events: Final = await recorder.wait_for_async("async_log_success_event")
 
     assert response.usage_info is not None and response.usage_info.pages_processed == 1
-    assert events[0].kwargs["litellm_params"]["ocr_cost_per_page"] == 0.05
-    assert response._hidden_params["response_cost"] == pytest.approx(0.05)
+    assert events[0].kwargs["litellm_params"]["ocr_cost_per_page"] == page_rate
+    assert response._hidden_params["response_cost"] == pytest.approx(page_rate)
     assert "ocr_cost_per_page" not in server.requests[0].body
 
 

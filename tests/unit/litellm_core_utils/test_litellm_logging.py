@@ -14518,8 +14518,11 @@ def test_managed_anthropic_oauth_attribution_survives_router_logging_and_spend(
 ) -> None:
     from datetime import datetime, timezone
 
+    from litellm.litellm_core_utils.batch_utils import get_router_metadata_variable_name
     from litellm.litellm_core_utils.litellm_logging import get_standard_logging_object_payload
     from litellm.proxy.spend_tracking.spend_tracking_utils import get_logging_payload
+    from litellm.router_rust.core import RustCore
+    from litellm.router_rust.invoke.shaping import update_kwargs_with_deployment
 
     router: Final = litellm.Router(model_list=[])
     profile: Final = "accounting-profile"
@@ -14533,18 +14536,21 @@ def test_managed_anthropic_oauth_attribution_survives_router_logging_and_spend(
         "model_info": {"id": "accounting-deployment"},
     }
     request: Final = {
-        "metadata": {
-            "used_server_oauth_token": not managed,
-            "anthropic_auth_profile": "caller-profile",
-            "used_client_oauth_token": True,
-        },
-        "litellm_metadata": {
+        get_router_metadata_variable_name(function_name): {
             "used_server_oauth_token": not managed,
             "anthropic_auth_profile": "caller-profile",
             "used_client_oauth_token": True,
         },
     }
-    router._update_kwargs_with_deployment(deployment=deployment, kwargs=request, function_name=function_name)
+    core: Final = router._core
+    assert isinstance(core, RustCore)
+    update_kwargs_with_deployment(
+        core._shaping,  # pyright: ignore[reportPrivateUsage]  # exercise the shaping policy the router invokes
+        deployment=deployment,
+        kwargs=request,
+        cache=None,
+        function_name=function_name,
+    )
     logging_obj.update_from_kwargs(kwargs=request, litellm_params={"custom_llm_provider": "anthropic"})
     kwargs: Final = {
         "model": deployment["litellm_params"]["model"],
@@ -15164,7 +15170,9 @@ async def test_a_redacted_batch_retrieve_still_tells_the_spend_callbacks_whether
     ((kwargs, response_obj),) = recorder.events
     assert not isinstance(response_obj, LiteLLMBatch)
     assert defers_batch_cost(kwargs, response_obj) is deferred
-    assert (job_to_charge_once(kwargs, response_obj, 0.42) == ChargeOnceJob(kind="batch", job_id="batch_abc")) is charged
+    assert (
+        job_to_charge_once(kwargs, response_obj, 0.42) == ChargeOnceJob(kind="batch", job_id="batch_abc")
+    ) is charged
 
 
 _FAILED_ATTEMPT: Final = (Usage(prompt_tokens=1000, completion_tokens=500, total_tokens=1500), 0.5)
@@ -15254,3 +15262,33 @@ def test_standard_logging_payload_reports_the_per_call_prices_the_request_was_bi
     model_map_value: Final = payload["model_map_information"]["model_map_value"]
     assert model_map_value is not None
     assert (model_map_value["input_cost_per_token"], model_map_value["output_cost_per_token"]) == (3e-06, 7e-06)
+
+
+@pytest.mark.parametrize("call_type", ["text_completion", "atext_completion"])
+def test_bridged_text_logging_converts_an_already_translated_chat_result(call_type: str) -> None:
+    logging_obj: Final = Logging(
+        model="gpt-5.3-codex",
+        messages=[{"role": "user", "content": "ping"}],
+        stream=False,
+        call_type=call_type,
+        start_time=datetime.datetime.now(),
+        litellm_call_id="bridged-text-logging-shape",
+        function_id="bridged-text-logging-shape",
+    )
+    logging_obj.record_bridged_chat_request({}, {})
+    response: Final = ModelResponse(
+        id="resp_bridged_text_shape",
+        model="gpt-5.3-codex",
+        choices=[{"message": {"role": "assistant", "content": "pong"}, "finish_reason": "stop", "index": 0}],
+        usage=Usage(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+        hidden_params={"response_cost": 0.002, "additional_headers": {"llm_provider-x-request-id": "req_text_shape"}},
+    )
+
+    logged: Final = logging_obj._as_served_response(response)
+
+    assert isinstance(logged, TextCompletionResponse)
+    assert logged.id == response.id
+    assert logged.choices[0].text == "pong"
+    assert logged.usage == response.usage
+    assert logged.hidden_params == response.hidden_params
+    assert response.object == "chat.completion"

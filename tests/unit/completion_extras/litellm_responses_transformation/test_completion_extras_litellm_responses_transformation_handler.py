@@ -24,6 +24,7 @@ from litellm.types.utils import ModelResponse
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("rate", [0.0, 0.002])
+@pytest.mark.parametrize("client", ["chat", "messages"])
 @patch("litellm.llms.chatgpt.responses.transformation.Authenticator")
 @patch("litellm.llms.chatgpt.chat.transformation.Authenticator")
 async def test_chatgpt_bridge_persists_terminal_cost_once(
@@ -31,6 +32,7 @@ async def test_chatgpt_bridge_persists_terminal_cost_once(
     mock_responses_authenticator: MagicMock,
     stream: bool,
     rate: float,
+    client: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     respx_mock: respx.MockRouter,
@@ -50,15 +52,19 @@ async def test_chatgpt_bridge_persists_terminal_cost_once(
         "created_at": 1,
         "status": "completed",
         "model": "gpt-6-luna",
-        "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}],
+        "output": [
+            {"type": "reasoning", "id": "rs_bridge_spend", "summary": [], "encrypted_content": "gAAAA_bridge_spend"},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]},
+        ],
         "usage": {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120},
     }
     events: Final = (
+        {"type": "response.output_item.done", "sequence_number": 0, "output_index": 0, "item": completed["output"][0]},
         {
             "type": "response.output_text.delta",
             "delta": "ok",
             "item_id": "msg_1",
-            "output_index": 0,
+            "output_index": 1,
             "content_index": 0,
             "sequence_number": 1,
         },
@@ -80,27 +86,65 @@ async def test_chatgpt_bridge_persists_terminal_cost_once(
 
     monkeypatch.setattr(litellm, "disable_aiohttp_transport", True)
     respx_mock.post("https://transport.invalid/v1/responses").mock(side_effect=respond)
-    result: Final = await litellm.acompletion(
-        model="chatgpt/gpt-6-luna",
-        messages=[{"role": "user", "content": "hello"}],
-        api_base="https://transport.invalid/v1",
-        chatgpt_token_dir=str(tmp_path),
-        stream=stream,
-        input_cost_per_token=rate,
-        output_cost_per_token=rate * 2,
-        success_callback=[capture],
-        num_retries=0,
+    request: Final = {
+        "model": "chatgpt/gpt-6-luna",
+        "messages": [{"role": "user", "content": "hello"}],
+        "api_base": "https://transport.invalid/v1",
+        "chatgpt_token_dir": str(tmp_path),
+        "stream": stream,
+        "input_cost_per_token": rate,
+        "output_cost_per_token": rate * 2,
+        "success_callback": [capture],
+        "num_retries": 0,
+    }
+    result: Final = (
+        await litellm.acompletion(**request)
+        if client == "chat"
+        else await litellm.anthropic.messages.acreate(max_tokens=64, **request)
     )
-    if stream:
+    if client == "messages":
+        from litellm.litellm_core_utils.prompt_templates.reasoning_utils import encrypted_reasoning_signature
+
+        served_events: Final = (
+            tuple(
+                json.loads(line.removeprefix("data: "))
+                for chunk in [chunk async for chunk in result]
+                for line in chunk.decode().splitlines()
+                if line.startswith("data: ")
+            )
+            if stream
+            else ()
+        )
+        blocks: Final = (
+            tuple(event["content_block"] for event in served_events if event.get("type") == "content_block_start")
+            if stream
+            else result["content"]
+        )
+        assert blocks[0]["type"] == "redacted_thinking"
+        assert blocks[0]["data"] == encrypted_reasoning_signature("gAAAA_bridge_spend")
+        if stream:
+            assert (
+                "".join(
+                    event["delta"]["text"]
+                    for event in served_events
+                    if event.get("type") == "content_block_delta" and event["delta"].get("type") == "text_delta"
+                )
+                == "ok"
+            )
+        else:
+            assert blocks[1]["text"] == "ok"
+    elif stream:
         chunks: Final = [chunk async for chunk in result]
         assert "".join(chunk.choices[0].delta.content or "" for chunk in chunks) == "ok"
     else:
         assert result.choices[0].message.content == "ok"
     row: Final = await asyncio.wait_for(rows.get(), timeout=5)
+    assert row["call_type"] == ("acompletion" if client == "chat" else "anthropic_messages")
     assert row["spend"] == pytest.approx(100 * rate + 20 * rate * 2)
     assert row["prompt_tokens"] == 100
     assert row["completion_tokens"] == 20
     assert len(sent) == 1
+    assert json.loads(sent[0])["stream"] is True
     assert rows.empty()
 
 

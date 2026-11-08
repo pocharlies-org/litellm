@@ -619,6 +619,13 @@ def cost_per_token(
         return response_cost[0], response_cost[1]
 
     if requested_model_info_override is not None:
+        if call_type in ("ocr", "aocr"):
+            return ocr_cost(
+                model=model,
+                custom_llm_provider=custom_llm_provider,
+                response=response,
+                model_info=_layered_ocr_pricing(custom_model_info, requested_model_info_override),
+            )
         per_second: Final = _per_second_pricing_cost_from_info(
             requested_model_info_override, response_time_ms, audio_transcription_file_duration
         )

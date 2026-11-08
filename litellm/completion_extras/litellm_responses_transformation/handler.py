@@ -11,6 +11,7 @@ from typing import (
     cast,  # noqa: TID251  # optional_params reaches the bridge as an untyped dict
 )
 
+import httpx
 from typing_extensions import ReadOnly, TypedDict
 
 from litellm.types.llms.openai import ResponsesAPIResponse
@@ -34,6 +35,11 @@ class ResponsesToCompletionBridgeHandlerInputKwargs(TypedDict):
 def _restore_routing_prefix(model: str, custom_llm_provider: str) -> str:
     """`responses()` runs `get_llm_provider()` itself, so hand back the prefixed model `completion()` started from."""
     return f"{custom_llm_provider}/{model}"
+
+
+def _responses_stream_headers(stream: object) -> httpx.Headers | None:
+    response: Final = getattr(stream, "response", None)
+    return response.headers if isinstance(response, httpx.Response) else None
 
 
 class ResponsesToCompletionBridgeHandler:
@@ -195,29 +201,16 @@ class ResponsesToCompletionBridgeHandler:
         model: Final = validated_kwargs["model"]
         messages: Final = validated_kwargs["messages"]
         optional_params = validated_kwargs["optional_params"]
-        litellm_params = validated_kwargs[  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            "litellm_params"
-        ]  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        headers = validated_kwargs[  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            "headers"
-        ]  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        model_response = validated_kwargs[  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            "model_response"
-        ]  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        logging_obj = validated_kwargs[  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            "logging_obj"
-        ]  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        custom_llm_provider = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            validated_kwargs[  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                "custom_llm_provider"
-            ]
-        )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        outer_call_type = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            logging_obj.call_type
-        )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        outer_stream = bool(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            logging_obj.stream
-        )  # rebind-ok: framework flow intentionally updates request or lifecycle state
+        litellm_params: Final = validated_kwargs["litellm_params"]
+        headers: Final = validated_kwargs["headers"]
+        model_response: Final = validated_kwargs["model_response"]
+        logging_obj: Final = validated_kwargs["logging_obj"]
+        custom_llm_provider: Final = validated_kwargs["custom_llm_provider"]
+        from .transformation import serves_anthropic_messages
+
+        streams_reasoning_signatures: Final = serves_anthropic_messages(logging_obj)
+        outer_call_type: Final = logging_obj.call_type
+        outer_stream: Final = bool(logging_obj.stream)
         if kwargs.get("stream") is True and "stream" not in optional_params:
             optional_params = {**optional_params, "stream": True}
         logging_obj.record_bridged_chat_request(optional_params, litellm_params)
@@ -308,12 +301,14 @@ class ResponsesToCompletionBridgeHandler:
                     cast("Mapping[str, object]", optional_params)  # cast-ok: optional_params is an untyped dict
                 ),
                 replays_openai_history=custom_llm_provider == "openai",
+                streams_reasoning_signatures=streams_reasoning_signatures,
             )
             streamwrapper: Final = CustomStreamWrapper(
                 completion_stream=completion_stream,
                 model=model,
                 custom_llm_provider=custom_llm_provider,
                 logging_obj=logging_obj,
+                _response_headers=_responses_stream_headers(result),
             )
             return self._apply_post_stream_processing(streamwrapper, model, custom_llm_provider)
 
@@ -325,29 +320,16 @@ class ResponsesToCompletionBridgeHandler:
         model: Final = validated_kwargs["model"]
         messages: Final = validated_kwargs["messages"]
         optional_params = validated_kwargs["optional_params"]
-        litellm_params = validated_kwargs[  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            "litellm_params"
-        ]  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        headers = validated_kwargs[  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            "headers"
-        ]  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        model_response = validated_kwargs[  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            "model_response"
-        ]  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        logging_obj = validated_kwargs[  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            "logging_obj"
-        ]  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        custom_llm_provider = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            validated_kwargs[  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                "custom_llm_provider"
-            ]
-        )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        outer_call_type = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            logging_obj.call_type
-        )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        outer_stream = bool(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            logging_obj.stream
-        )  # rebind-ok: framework flow intentionally updates request or lifecycle state
+        litellm_params: Final = validated_kwargs["litellm_params"]
+        headers: Final = validated_kwargs["headers"]
+        model_response: Final = validated_kwargs["model_response"]
+        logging_obj: Final = validated_kwargs["logging_obj"]
+        custom_llm_provider: Final = validated_kwargs["custom_llm_provider"]
+        from .transformation import serves_anthropic_messages
+
+        streams_reasoning_signatures: Final = serves_anthropic_messages(logging_obj)
+        outer_call_type: Final = logging_obj.call_type
+        outer_stream: Final = bool(logging_obj.stream)
         if kwargs.get("stream") is True and "stream" not in optional_params:
             optional_params = {**optional_params, "stream": True}
         logging_obj.record_bridged_chat_request(optional_params, litellm_params)
@@ -441,12 +423,14 @@ class ResponsesToCompletionBridgeHandler:
                     cast("Mapping[str, object]", optional_params)  # cast-ok: optional_params is an untyped dict
                 ),
                 replays_openai_history=custom_llm_provider == "openai",
+                streams_reasoning_signatures=streams_reasoning_signatures,
             )
             streamwrapper: Final = CustomStreamWrapper(
                 completion_stream=completion_stream,
                 model=model,
                 custom_llm_provider=custom_llm_provider,
                 logging_obj=logging_obj,
+                _response_headers=_responses_stream_headers(result),
             )
             return self._apply_post_stream_processing(streamwrapper, model, custom_llm_provider)
 

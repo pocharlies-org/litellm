@@ -3390,7 +3390,13 @@ class Logging(LiteLLMLoggingBaseClass):
         self, response: _LoggedResponse
     ) -> _LoggedResponse | ModelResponse | TextCompletionResponse:
         request: Final = self.bridged_chat_request
-        if request is None or not isinstance(response, ResponsesAPIResponse):
+        if request is None:
+            return response
+        if isinstance(response, ModelResponse):
+            if self.call_type in (CallTypes.text_completion.value, CallTypes.atext_completion.value):
+                return self._as_text_completion_priced_as_chat(response)
+            return response
+        if not isinstance(response, ResponsesAPIResponse):
             return response
         served: Final = self._bridged_chat_response(response, request)
         if self.call_type not in (CallTypes.text_completion.value, CallTypes.atext_completion.value):  # pyright: ignore[reportUnknownMemberType]  # Logging.call_type is untyped
