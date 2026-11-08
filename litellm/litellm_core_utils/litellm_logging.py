@@ -486,6 +486,11 @@ _DEPLOYMENT_PRICING_KEYS: Final = (
     "ocr_cost_per_page_batches",
     "annotation_cost_per_page",
     "annotation_cost_per_page_batches",
+    "input_cost_per_query",
+    "output_cost_per_query",
+    "cost_per_second",
+    "input_cost_per_second",
+    "output_cost_per_second",
 )
 _INPUT_PRICING_KEY_PREFIXES: Final = (
     "input_cost_per_token",
@@ -533,6 +538,8 @@ def deployment_pricing_model_info(model_id: str | None, deployment_model: str | 
     """
     if model_id is None:
         return None
+    if model_id == deployment_model:
+        return None
     registered: Final = litellm.model_cost.get(model_id)
     if not isinstance(registered, dict) or not any(registered.get(key) is not None for key in _DEPLOYMENT_PRICING_KEYS):
         return None
@@ -549,14 +556,25 @@ def deployment_pricing_model_info(model_id: str | None, deployment_model: str | 
         registered.get("output_cost_per_token") is not None
         or registered.get("output_cost_per_token_batches") is not None
     )
+    declared_pricing: Final = _METADATA_MAPPING.validate_python(registered)
+    non_token_pricing: Final = any(
+        declared_pricing.get(key) is not None and published.get(key) is None
+        for key in (
+            "input_cost_per_query",
+            "output_cost_per_query",
+            "cost_per_second",
+            "input_cost_per_second",
+            "output_cost_per_second",
+        )
+    )
     carried_input: Final = (
         _NO_CARRIED_RATES
-        if declares_input
+        if non_token_pricing or declares_input
         else _published_direction(published, registered, "input_cost_per_token", _INPUT_PRICING_KEY_PREFIXES)
     )
     carried_output: Final = (
         _NO_CARRIED_RATES
-        if declares_output
+        if non_token_pricing or declares_output
         else _published_direction(published, registered, "output_cost_per_token", _OUTPUT_PRICING_KEY_PREFIXES)
     )
     priced: Final[ModelInfo] = {  # pyright: ignore[reportAssignmentType]  # carried keys are ModelInfo rates
@@ -2438,9 +2456,12 @@ class Logging(LiteLLMLoggingBaseClass):
     def _recorded_response_cost(self, cost: float | None) -> float | None:
         if cost is None or finite_cost(cost) is not None:
             return cost
-        verbose_logger.warning(
-            "Recording a non-finite response_cost as 0 for litellm_call_id=%s", single_log_line(self.litellm_call_id)
-        )
+        if not self.model_call_details.get("non_finite_response_cost_warning_recorded", False):
+            verbose_logger.warning(
+                "Recording a non-finite response_cost as 0 for litellm_call_id=%s",
+                single_log_line(self.litellm_call_id),
+            )
+            self.model_call_details["non_finite_response_cost_warning_recorded"] = True
         self.cost_breakdown = None
         return 0.0
 
@@ -2564,7 +2585,10 @@ class Logging(LiteLLMLoggingBaseClass):
     def custom_pricing_for(self, result: object) -> bool:
         if self.spilled_over_ptu_for(result):
             return False
-        return use_custom_pricing_for_model(litellm_params=getattr(self, "litellm_params", None))
+        return use_custom_pricing_for_model(
+            litellm_params=getattr(self, "litellm_params", None),
+            deployment_model=self.get_deployment_model_for_cost() or self.model,
+        )
 
     def _prompt_for_cost_calculation(self) -> str:
         """
@@ -7020,7 +7044,9 @@ def _registered_deployment_has_pricing(model_info: Mapping[str, object]) -> bool
     )
 
 
-def use_custom_pricing_for_model(litellm_params: dict | None) -> bool:
+def use_custom_pricing_for_model(
+    litellm_params: Mapping[str, object] | None, deployment_model: str | None = None
+) -> bool:
     """
     Check if the model uses custom pricing
 
@@ -7032,6 +7058,7 @@ def use_custom_pricing_for_model(litellm_params: dict | None) -> bool:
         return False
 
     # Check litellm_params using set intersection (only check keys that exist in both)
+    requested_model: Final = deployment_model or litellm_params.get("model")
     matching_keys = _CUSTOM_PRICING_KEYS & litellm_params.keys()
     for key in matching_keys:
         if litellm_params.get(key) is not None:
@@ -7040,8 +7067,8 @@ def use_custom_pricing_for_model(litellm_params: dict | None) -> bool:
     # Check model_info from metadata or litellm_metadata (generic_api_call routes
     # like /responses and /messages store model_info under litellm_metadata)
     for metadata_key in ("metadata", "litellm_metadata"):
-        metadata: dict = litellm_params.get(metadata_key, {}) or {}
-        model_info: dict = metadata.get("model_info", {}) or {}
+        metadata = _METADATA_MAPPING.validate_python(litellm_params.get(metadata_key) or {})
+        model_info = _METADATA_MAPPING.validate_python(metadata.get("model_info") or {})
 
         if model_info:
             matching_keys = _MODEL_INFO_CUSTOM_PRICING_KEYS & model_info.keys()
@@ -7049,10 +7076,38 @@ def use_custom_pricing_for_model(litellm_params: dict | None) -> bool:
                 if model_info.get(key) is not None:
                     return True
 
+            model_id = model_info.get("id")
+            if (
+                isinstance(model_id, str)
+                and isinstance(requested_model, str)
+                and _same_model_identity(model_id, requested_model)
+            ):
+                continue
             if _registered_deployment_has_pricing(model_info):
                 return True
 
     return False
+
+
+def _same_model_identity(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    try:
+        from litellm.litellm_core_utils.get_llm_provider_logic import get_llm_provider
+
+        left_model, left_provider, _, _ = get_llm_provider(model=left)
+        right_model, right_provider, _, _ = get_llm_provider(model=right)
+    except Exception:  # noqa: BLE001  # malformed or synthetic model names are not equivalent
+        provider, separator, model = right.partition("/")
+        registered: Final = _catalog_model_info(left)
+        return (
+            bool(separator)
+            and model == left
+            and registered is not None
+            and registered.get("litellm_provider") == provider
+        )
+    else:
+        return left_model == right_model and left_provider == right_provider
 
 
 def is_valid_sha256_hash(value: str) -> bool:

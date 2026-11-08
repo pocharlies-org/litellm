@@ -610,6 +610,66 @@ def test_registered_non_token_pricing_is_detected(
     assert use_custom_pricing_for_model({metadata_key: {"model_info": {"id": deployment_id}}}) is True
 
 
+@pytest.mark.parametrize("metadata_key", ("metadata", "litellm_metadata"))
+@pytest.mark.parametrize("qualified_model", (False, True))
+def test_catalog_model_id_alone_is_not_custom_deployment_pricing(
+    monkeypatch: pytest.MonkeyPatch, metadata_key: str, qualified_model: bool
+) -> None:
+    from litellm.litellm_core_utils.litellm_logging import use_custom_pricing_for_model
+
+    catalog_id: Final = "gpt-6.1-sol"
+    model: Final = f"openai/{catalog_id}" if qualified_model else catalog_id
+    monkeypatch.setitem(
+        litellm.model_cost,
+        catalog_id,
+        {"input_cost_per_token": 0.002, "output_cost_per_token": 0.004, "litellm_provider": "openai"},
+    )
+
+    assert use_custom_pricing_for_model({"model": model, metadata_key: {"model_info": {"id": catalog_id}}}) is False
+    assert (
+        use_custom_pricing_for_model(
+            {"model": model, metadata_key: {"model_info": {"id": catalog_id, "input_cost_per_token": 0.0}}}
+        )
+        is True
+    )
+
+
+@pytest.mark.parametrize("metadata_key", ("metadata", "litellm_metadata"))
+@pytest.mark.parametrize("cache_rate", (0.0, 0.0001))
+def test_cache_only_deployment_override_keeps_catalog_token_costs(
+    monkeypatch: pytest.MonkeyPatch, metadata_key: str, cache_rate: float
+) -> None:
+    model: Final = "openai/cache-only-logging-regression"
+    monkeypatch.setitem(
+        litellm.model_cost,
+        model,
+        {"input_cost_per_token": 0.002, "output_cost_per_token": 0.004, "litellm_provider": "openai", "mode": "chat"},
+    )
+    logging_obj: Final = LitellmLogging(
+        model=model,
+        messages=[],
+        stream=False,
+        call_type="completion",
+        start_time=datetime_standard_logging(2026, 1, 1),
+        litellm_call_id="cache-only-logging-regression",
+        function_id="cache-only-logging-regression",
+    )
+    logging_obj.update_environment_variables(
+        model=model,
+        user="",
+        optional_params={},
+        custom_llm_provider="openai",
+        litellm_params={metadata_key: {"model_info": {"id": model, "cache_read_input_token_cost": cache_rate}}},
+    )
+    response: Final = ModelResponse(
+        model=model,
+        choices=[{"message": {"role": "assistant", "content": "ok"}}],
+        usage=Usage(prompt_tokens=10, completion_tokens=5, prompt_tokens_details={"cached_tokens": 4}),
+    )
+
+    assert logging_obj.response_cost_calculator(response) == pytest.approx(6 * 0.002 + 4 * cache_rate + 5 * 0.004)
+
+
 def test_response_cost_calculator_uses_router_model_id_from_litellm_metadata():
     """response_cost_calculator should extract router_model_id from
     litellm_params.litellm_metadata.model_info.id when the result object
@@ -1309,6 +1369,35 @@ class TestGetRouterModelId:
 
 class TestGetRouterDeploymentModelInfo:
     """Pricing a deployment registered under its own model_info.id."""
+
+    def test_transcription_second_override_preserves_published_token_rates(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        model: Final = "gpt-4o-transcribe"
+        deployment_id: Final = "transcription-dimensional-pricing-regression"
+        published: Final = litellm.get_model_info(model=model)
+        monkeypatch.setitem(
+            litellm.model_cost,
+            deployment_id,
+            {"litellm_provider": "openai", "mode": "audio_transcription", "input_cost_per_second": 0.001},
+        )
+        logging_obj: Final = LitellmLogging(
+            model=model,
+            messages=[],
+            stream=False,
+            call_type="atranscription",
+            start_time=datetime_standard_logging(2026, 1, 1),
+            litellm_call_id="transcription-dimensional-pricing-regression",
+            function_id="transcription-dimensional-pricing-regression",
+        )
+        logging_obj.litellm_params = {"model": model, "metadata": {"model_info": {"id": deployment_id}}}
+
+        info: Final = logging_obj.get_router_deployment_model_info()
+
+        assert info is not None
+        assert info["input_cost_per_second"] == 0.001
+        assert info["input_cost_per_token"] == published["input_cost_per_token"]
+        assert info["output_cost_per_token"] == published["output_cost_per_token"]
 
     def test_returns_registered_deployment_pricing(self, logging_obj) -> None:
         deployment_id = "deploy-zero-cost-1"
