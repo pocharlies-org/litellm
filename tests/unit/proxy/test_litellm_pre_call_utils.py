@@ -9370,12 +9370,8 @@ async def test_add_litellm_data_to_request_strips_router_reserved_stamps_on_resp
 async def test_router_keeps_proxy_metadata_bucket_identity_after_reserved_stamp_strip(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """Regression for the #38586 break: a client that planted a reserved key in
-    litellm_metadata made the router hand downstream a scrubbed copy, so the proxy's
-    post_call write-backs (guardrail telemetry, applied guardrails) landed in a dict the
-    spend row never read. After the boundary strip plus the in-place scrub, the object the
-    router forwards is the proxy's own request_data bucket; on chat routes that bucket is
-    ``metadata``, since the boundary folds client ``litellm_metadata`` into it."""
+    """Reserved stamps are scrubbed without losing identity or guardrail telemetry in spend logging."""
+    from litellm.litellm_core_utils.litellm_logging import Logging, get_standard_logging_object_payload
     from litellm.proxy.litellm_pre_call_utils import add_litellm_data_to_request
 
     data = {
@@ -9403,22 +9399,59 @@ async def test_router_keeps_proxy_metadata_bucket_identity_after_reserved_stamp_
         ]
     )
     forwarded_buckets = []
+    postcall_guardrail = {
+        "guardrail_name": "postcall-guard",
+        "guardrail_status": "success",
+        "guardrail_response": {"action": "allow"},
+    }
+    logged_payloads = []
     original_acompletion = litellm.acompletion
 
     async def _spy(*args, **spy_kwargs):
-        forwarded_buckets.append(spy_kwargs["metadata"])
-        return await original_acompletion(*args, **spy_kwargs)
+        forwarded_bucket = spy_kwargs["metadata"]
+        forwarded_buckets.append(forwarded_bucket)
+        forwarded_bucket["standard_logging_guardrail_information"] = [postcall_guardrail]
+        forwarded_bucket["applied_guardrails"] = ["postcall-guard"]
+        response = await original_acompletion(*args, **spy_kwargs)
+        started = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        logging_obj = Logging(
+            model=spy_kwargs["model"],
+            messages=spy_kwargs["messages"],
+            stream=False,
+            call_type="acompletion",
+            start_time=started,
+            litellm_call_id="reserved-stamp-telemetry",
+            function_id="reserved-stamp-telemetry",
+        )
+        logged_payloads.append(
+            get_standard_logging_object_payload(
+                kwargs={**spy_kwargs, "litellm_params": {"metadata": forwarded_bucket}},
+                init_response_obj=response,
+                start_time=started,
+                end_time=started,
+                logging_obj=logging_obj,
+                status="success",
+            )
+        )
+        return response
 
     monkeypatch.setattr(litellm, "acompletion", _spy)
 
     await router.acompletion(**request_data)
 
-    assert forwarded_buckets == [proxy_bucket]
-    assert forwarded_buckets[0] is proxy_bucket
+    assert len(forwarded_buckets) == 1
+    forwarded_bucket = forwarded_buckets[0]
+    for key in ("client_key", "user_api_key_hash", "user_api_key_alias"):
+        assert forwarded_bucket[key] == proxy_bucket[key]
+    assert forwarded_bucket is not proxy_bucket
+    assert forwarded_bucket["attempted_fallbacks"] == 0
+    assert forwarded_bucket.get("original_model_group") != "spoofed-group"
     assert proxy_bucket["attempted_fallbacks"] == 0
     assert proxy_bucket.get("original_model_group") != "spoofed-group"
-    proxy_bucket["standard_logging_guardrail_information"] = [{"guardrail_name": "postcall-guard"}]
-    assert forwarded_buckets[0]["standard_logging_guardrail_information"] == [{"guardrail_name": "postcall-guard"}]
+    assert len(logged_payloads) == 1
+    assert logged_payloads[0] is not None
+    assert logged_payloads[0]["guardrail_information"] == [postcall_guardrail]
+    assert logged_payloads[0]["metadata"]["user_api_key_hash"] == proxy_bucket["user_api_key_hash"]
 
 
 @pytest.mark.asyncio
@@ -10264,7 +10297,9 @@ def test_signoz_callback_vars_are_scoped_to_the_signoz_callback():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("global_alias", (False, True))
-async def test_native_sdk_proxy_stamps_authenticated_identity_after_alias_resolution(global_alias: bool):
+async def test_native_sdk_proxy_stamps_authenticated_identity_after_alias_resolution(
+    global_alias: bool, monkeypatch: pytest.MonkeyPatch
+):
     from litellm import Router
     from litellm.llms.anthropic.native_transport import NATIVE_IDENTITY_FIELD, AnthropicNativeIdentity
     from litellm.proxy._types import UserAPIKeyAuth
@@ -10313,8 +10348,17 @@ async def test_native_sdk_proxy_stamps_authenticated_identity_after_alias_resolu
     assert isinstance(result[NATIVE_IDENTITY_FIELD], AnthropicNativeIdentity)
     assert result[NATIVE_IDENTITY_FIELD].owner == "c" * 64
     assert result[NATIVE_IDENTITY_FIELD].deployment is None
-    router._update_kwargs_with_deployment(router.model_list[0], result)
-    assert result[NATIVE_IDENTITY_FIELD].deployment == router.model_list[0]["model_info"]["id"]
+    forwarded_identities = []
+
+    async def _spy(*args, **spy_kwargs):
+        forwarded_identities.append(spy_kwargs[NATIVE_IDENTITY_FIELD])
+        return MagicMock()
+
+    monkeypatch.setattr(litellm, "acompletion", _spy)
+    await router.acompletion(**result)
+    assert len(forwarded_identities) == 1
+    assert forwarded_identities[0].owner == "c" * 64
+    assert forwarded_identities[0].deployment == router.model_list[0]["model_info"]["id"]
 
 
 def test_body_snapshot_excludes_the_server_streaming_marker() -> None:
