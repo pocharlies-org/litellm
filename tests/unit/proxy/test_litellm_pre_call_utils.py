@@ -9425,7 +9425,11 @@ async def test_router_keeps_proxy_metadata_bucket_identity_after_reserved_stamp_
         )
         logged_payloads.append(
             get_standard_logging_object_payload(
-                kwargs={**spy_kwargs, "litellm_params": {"metadata": forwarded_bucket}},
+                kwargs={
+                    **spy_kwargs,
+                    "applied_guardrails": ["precall-guard"],
+                    "litellm_params": {"metadata": forwarded_bucket},
+                },
                 init_response_obj=response,
                 start_time=started,
                 end_time=started,
@@ -9451,6 +9455,7 @@ async def test_router_keeps_proxy_metadata_bucket_identity_after_reserved_stamp_
     assert len(logged_payloads) == 1
     assert logged_payloads[0] is not None
     assert logged_payloads[0]["guardrail_information"] == [postcall_guardrail]
+    assert logged_payloads[0]["metadata"]["applied_guardrails"] == ["precall-guard", "postcall-guard"]
     assert logged_payloads[0]["metadata"]["user_api_key_hash"] == proxy_bucket["user_api_key_hash"]
 
 
