@@ -1122,6 +1122,44 @@ class TestPostCallFailureHookEstimatesDispatchedInputTokens:
         assert request_data["response_cost"] == pytest.approx(expected_input_cost)
 
     @pytest.mark.asyncio
+    async def test_a_total_timeout_that_ran_out_after_dispatch_is_priced_at_input_rate(self):
+        from datetime import datetime
+
+        from litellm.litellm_core_utils.total_deadline import TotalTimeoutExpired
+        from litellm.proxy._types import ProxyException
+        from litellm.types.utils import Usage
+
+        def ran_out() -> ProxyException:
+            try:
+                raise TotalTimeoutExpired("the request did not finish within its total_timeout of 2.0s")
+            except TotalTimeoutExpired as expired:
+                try:
+                    raise ProxyException(
+                        message=str(expired), type="timeout", param="total_timeout", code=408
+                    ) from expired
+                except ProxyException as answered:
+                    return answered
+
+        request_data = {
+            "litellm_logging_obj": self._logging_obj(
+                {
+                    "first_api_call_start_time": datetime.now(),
+                    "model": "gpt-3.5-turbo",
+                    "messages": [{"role": "user", "content": "count these input tokens please"}],
+                    "call_type": "acompletion",
+                }
+            ),
+            "metadata": {},
+        }
+        await self._run(request_data, original_exception=ran_out())
+
+        estimated = request_data["combined_usage_object"]
+        assert isinstance(estimated, Usage)
+        expected_input_cost, _ = litellm.cost_per_token(model="gpt-3.5-turbo", prompt_tokens=estimated.prompt_tokens)
+        assert expected_input_cost > 0
+        assert request_data["response_cost"] == pytest.approx(expected_input_cost)
+
+    @pytest.mark.asyncio
     async def test_upstream_499_error_is_a_plain_failure_not_a_priced_disconnect(self):
         """A provider answering HTTP 499 surfaces as litellm.APIError with status_code 499. Only the
         proxy's own disconnect HTTPException means the caller hung up mid-generation, so the upstream
@@ -3731,8 +3769,6 @@ def test_an_earlier_timed_out_responses_attempt_counts_its_input_from_the_newest
     assert sent == earlier_attempt_prompt_tokens([COMPACTION_INSTRUCTIONS, COMPACTION_ITEM, TURN_AFTER_COMPACTION])
 
 
-
-
 @pytest.mark.parametrize(
     "current_attempt_api_call_start_time",
     [None, 1700000001.0],
@@ -4590,7 +4626,5 @@ def test_is_client_error_exception_existing_behaviour_unchanged() -> None:
 
     assert _is_client_error_exception(HTTPException(status_code=400, detail="x")) is True
     assert _is_client_error_exception(HTTPException(status_code=500, detail="x")) is False
-    assert _is_client_error_exception(
-        ProxyException(message="x", type="x", param=None, code="429")
-    ) is True
+    assert _is_client_error_exception(ProxyException(message="x", type="x", param=None, code="429")) is True
     assert _is_client_error_exception(ValueError("x")) is False
