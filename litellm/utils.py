@@ -4243,16 +4243,19 @@ class _RegisteredCatalog(Mapping[str, Mapping[str, object]]):
     inputs: NativeModelCostMap
 
     def __getitem__(self, key: str) -> Mapping[str, object]:
-        row: Final = self.inputs.registered_row(key)
+        snapshot: Final = GetModelCostMap.loaded_model_cost_map()
+        base: Final = dict(snapshot[key]) if key in snapshot else None
+        row: Final = self.inputs.registered_row(key, base)
         if row is None:
             raise KeyError(key)
         return MappingProxyType(row)
 
     def __iter__(self) -> Iterator[str]:
-        return iter(self.inputs.registered_keys())
+        snapshot: Final = GetModelCostMap.loaded_model_cost_map()
+        return iter((*snapshot, *(key for key in self.inputs.registered_keys() if key not in snapshot)))
 
     def __len__(self) -> int:
-        return len(self.inputs.registered_keys())
+        return len(tuple(self))
 
 
 def catalog_with_runtime_registrations() -> Mapping[str, Mapping[str, object]]:

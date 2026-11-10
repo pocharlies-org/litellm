@@ -203,11 +203,13 @@ impl NativeModelCostMap {
         into_py(py, pass)
     }
 
-    /// The installed row under `key` with the kept registrations that apply to it, without anything the router wrote
+    /// The installed row under `key` with kept registrations applied to an optional host-provided base row.
+    #[pyo3(signature = (key, base = None))]
     fn registered_row<'py>(
         &self,
         py: Python<'py>,
         key: &str,
+        base: Option<&Bound<'py, PyDict>>,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
         let (cost_map, applied) = {
             let inputs = self.read_inputs();
@@ -219,7 +221,7 @@ impl NativeModelCostMap {
                 .collect();
             (inputs.cost_map.clone(), applied)
         };
-        table::registered_row(py, &cost_map, key, &applied)
+        table::registered_row(py, &cost_map, key, &applied, base)
     }
 
     fn registered_keys(&self) -> Vec<String> {

@@ -103,7 +103,15 @@ pub(crate) fn registered_row<'py>(
     cost_map: &CostMap,
     key: &str,
     applied: &[Bound<'py, PyDict>],
+    base: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Option<Bound<'py, PyDict>>> {
+    if let Some(base) = base {
+        let row = base.copy()?;
+        for registration in applied {
+            row.update(registration.as_mapping())?;
+        }
+        return Ok(Some(row));
+    }
     let catalog = cost_map.catalog();
     let installed = catalog
         .get(key)

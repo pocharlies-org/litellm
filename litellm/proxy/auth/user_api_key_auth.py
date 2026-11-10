@@ -1404,7 +1404,7 @@ def _has_required_baggage_tag_mapping() -> bool:
 
 
 async def user_api_key_auth_websocket_for_model(
-    websocket: WebSocket, model: str, *, close_on_auth_error: bool = True
+    websocket: WebSocket, model: str | None, *, close_on_auth_error: bool = True
 ) -> UserAPIKeyAuth:
     ws_scope: Final = websocket.scope or {}
     scope_headers: Final = list(ws_scope.get("headers") or [])
@@ -1443,7 +1443,9 @@ async def user_api_key_auth_websocket_for_model(
         from litellm.proxy.realtime_endpoints.call_sessions import decode_call
 
         call_token: Final = websocket.path_params.get("call_id") or websocket.query_params.get("call_id")
-        effective_model: Final = decode_call(call_token, f"Bearer {api_key}").alias if call_token is not None else model
+        effective_model: Final = (
+            decode_call(call_token, f"Bearer {api_key}").alias if call_token is not None else model or ""
+        )
         if call_token is not None:
             request.scope["litellm_pinned_realtime_model"] = effective_model
 

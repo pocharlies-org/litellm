@@ -80,7 +80,13 @@ class _LoadedSnapshot:
 
 @lru_cache(maxsize=1)
 def _loaded_snapshot(revision: str) -> _LoadedSnapshot:
-    raw: Final = _CATALOG_ADAPTER.validate_json(_apply_catalog_overlay(json.dumps(model_cost_inputs.loaded()).encode()))
+    overlaid: Final = NativeModelCostMap.finalize(
+        _apply_catalog_overlay(json.dumps(model_cost_inputs.loaded()).encode())
+    )
+    if isinstance(overlaid, NativeRejected):
+        raw: Final = model_cost_inputs.loaded()
+    else:
+        raw = _rows_with_rules_set(overlaid)
     return _LoadedSnapshot(
         rows=MappingProxyType({key: MappingProxyType(entry) for key, entry in raw.items()}),
         fields=frozenset(chain.from_iterable(entry.keys() for entry in raw.values())),
@@ -318,15 +324,21 @@ def adopt_model_cost_map(new_model_cost_map: dict) -> int:  # mutable-ok: main's
 def _install(installed: NativeInstalled) -> int:
     rows: Final = _rows_with_rules_set(installed)
     adopt_model_cost_map(rows)
-    return len(rows)
+    return installed.model_count
 
 
 def _install_bundled() -> int:
+    import litellm
+
     body: Final = GetModelCostMap.read_local_model_cost_map_bytes()
     installed: Final = model_cost_inputs.install(body)
     if isinstance(installed, NativeRejected):
         raise ValueError(installed.reason)
-    return _install(_overlay_installed(body, installed))
+    if hasattr(litellm, "add_known_models"):
+        return _install(_overlay_installed(body, installed))
+    rows: Final = _rows_with_rules_set(_overlay_installed(body, installed))
+    model_cost_host.publish(rows)
+    return len(rows)
 
 
 def install_model_cost_map(body: bytes, etag: str | None = None) -> ModelCostMapReloadResult:
@@ -460,13 +472,6 @@ def get_model_cost_map(
 
     fetched: Final = cost_map_source(url, None).fetch_blocking(fetch_policy(timeout, 1))
     if isinstance(fetched, NativeFetchFailed):
-        if fetched.retryable and max_attempts > 1:
-            threading.Thread(
-                target=_retry_remote_fetch_in_background,
-                args=(url, timeout, max_attempts, fetched),
-                name="litellm-model-cost-map-retry",
-                daemon=True,
-            ).start()
         verbose_logger.warning(
             "LiteLLM: Failed to fetch remote model cost map from %s: %s. Falling back to local backup.",
             url,
@@ -474,6 +479,13 @@ def get_model_cost_map(
         )
         _mark_rows_with_rules_set("local", url, False, f"Remote fetch failed: {fetched.reason}", started)
         _install_bundled()
+        if fetched.retryable and max_attempts > 1:
+            threading.Thread(
+                target=_retry_remote_fetch_in_background,
+                args=(url, timeout, max_attempts, fetched),
+                name="litellm-model-cost-map-retry",
+                daemon=True,
+            ).start()
         return litellm.model_cost
 
     installed: Final = model_cost_inputs.install(fetched.body, fetched.etag)
@@ -514,7 +526,6 @@ def _finalize_model_cost_map(  # pyright: ignore[reportUnusedFunction]  # main's
         case NativeRejected(reason=reason):
             raise ValueError(reason)
         case installed:
-            model_cost.pop("fallback_generalizations", None)
             return _rows_with_rules_set(installed)
 
 

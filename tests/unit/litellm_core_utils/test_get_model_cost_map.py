@@ -27,6 +27,7 @@ from litellm.litellm_core_utils.get_model_cost_map import (
     ModelCostMapReloadUnavailable,
     get_model_cost_map_provenance,
     install_model_cost_map,
+    model_cost_inputs,
     refetch_model_cost_map,
 )
 from litellm.rust_bridge._native import NativeInstalled, NativeModelCostMap, NativeRegistered
@@ -246,7 +247,10 @@ def test_a_reload_counts_the_rows_it_serves_and_not_the_registrations():
     result: Final = install_model_cost_map(_BUNDLED)
 
     assert isinstance(result, ModelCostMapReloaded)
-    assert result.model_count == len(GetModelCostMap.loaded_model_cost_map()) == len(litellm.model_cost) - 1
+    assert result.model_count == len(GetModelCostMap.loaded_model_cost_map())
+    assert "lit-only-registered" in litellm.model_cost
+    assert litellm.model_cost["lit-only-registered"]["mode"] == "chat"
+    assert len(litellm.model_cost) == result.model_count + 1
 
 
 @pytest.mark.usefixtures("own_model_cost")
@@ -423,6 +427,46 @@ def test_without_registrations_the_registered_catalog_is_the_loaded_catalog():
     assert {key: dict(row) for key, row in catalog.items()} == {
         key: dict(row) for key, row in GetModelCostMap.loaded_model_cost_map().items()
     }
+
+
+@pytest.mark.usefixtures("own_model_cost")
+def test_registered_catalog_excludes_router_only_live_rows(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setitem(litellm.model_cost, "router-only-row", {"input_cost_per_token": 99})
+
+    catalog: Final = catalog_with_runtime_registrations()
+
+    assert "router-only-row" not in catalog
+
+
+@pytest.mark.usefixtures("own_model_cost")
+def test_registered_catalog_does_not_follow_transient_live_mutation(monkeypatch: pytest.MonkeyPatch):
+    key: Final = "gpt-image-2.5-flare"
+    expected: Final = dict(GetModelCostMap.loaded_model_cost_map()[key])
+    monkeypatch.setitem(litellm.model_cost, key, {**expected, "input_cost_per_token": 99})
+
+    assert dict(catalog_with_runtime_registrations()[key]) == expected
+
+
+@pytest.mark.usefixtures("own_model_cost")
+def test_registered_catalog_applies_explicit_registration_over_private_overlay():
+    private_key: Final = "chatgpt/gpt-live-1-codex"
+    litellm.register_model({private_key: {"input_cost_per_second": 0.77}})
+
+    row: Final = catalog_with_runtime_registrations()[private_key]
+
+    assert row["input_cost_per_second"] == 0.77
+    assert row["mode"] == "realtime"
+
+
+@pytest.mark.usefixtures("own_model_cost")
+def test_registered_catalog_keeps_explicit_registration_even_when_value_matches_raw():
+    key: Final = "gpt-image-2.5-flare"
+    raw: Final = model_cost_inputs.loaded()[key]
+    assert raw["supports_pdf_input"] is True
+    assert "supports_pdf_input" not in GetModelCostMap.loaded_model_cost_map()[key]
+    litellm.register_model({key: {"supports_pdf_input": raw["supports_pdf_input"]}})
+
+    assert catalog_with_runtime_registrations()[key]["supports_pdf_input"] is True
 
 
 # ---------------------------------------------------------------------------

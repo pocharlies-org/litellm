@@ -561,7 +561,8 @@ def test_register_model_from_a_url_registers_the_served_rows_without_the_fallbac
     assert server.requests == 1
     assert litellm.model_cost["lit-url-model"]["input_cost_per_token"] == 4e-06
     assert FALLBACK_GENERALIZATIONS_KEY not in litellm.model_cost
-    assert model_cost_inputs.registered_keys() == [*GetModelCostMap.loaded_model_cost_map(), "lit-url-model"]
+    expected_keys: Final = [*model_cost_inputs.loaded(), "lit-url-model"]
+    assert model_cost_inputs.registered_keys() == expected_keys
 
 
 @pytest.mark.usefixtures("remote_source", "own_model_cost")
@@ -572,7 +573,8 @@ def test_register_model_from_a_url_that_fails_registers_nothing(reply: _Reply):
     with _serving(reply) as server:
         litellm.register_model(server.url)
 
-    assert model_cost_inputs.registered_keys() == list(GetModelCostMap.loaded_model_cost_map())
+    expected_keys: Final = list(model_cost_inputs.loaded())
+    assert model_cost_inputs.registered_keys() == expected_keys
 
 
 @pytest.mark.usefixtures("isolated_openai_model_sets")
