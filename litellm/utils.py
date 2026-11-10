@@ -4149,6 +4149,14 @@ def model_cost_registration_row(key: str, provider: object) -> Mapping[str, obje
 
 
 def registration_base(key: str, value: Mapping[str, object], custom_llm_provider: str | None) -> Landing:
+    if key.startswith("ft:") and (base_key := _strip_openai_finetune_model_name(key)) != key:
+        base_info: Final = _get_builtin_model_info_for_registration(base_key.removeprefix("ft:"), custom_llm_provider)
+        if not isinstance(base_info, ModelInfoLookupMiss):
+            return Landing(
+                key=key,
+                base=dict(_without_synthesized_costs(base_info, key=base_key, value=value)),
+                matched_builtin=True,
+            )
     provider: Final = str(value.get("litellm_provider") or "")
     if _skips_builtin_registration_lookup(key, provider):
         return Landing(key=key, base=dict(_builtin_cost_map().get(key, {})), matched_builtin=True)

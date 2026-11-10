@@ -142,10 +142,6 @@ def _billed_and_listed(rates: _Rates) -> list[object]:
 _P1: Final = _catalog(1.0)
 _P2: Final = _catalog(2.0)
 _P3: Final = _catalog(3.0)
-_FINETUNE_BUG: Final = pytest.mark.xfail(
-    strict=True,
-    reason="BUG: a fine-tune registered with only an input price bills output at 0 and cache reads at input",
-)
 
 
 @pytest.mark.parametrize(
@@ -164,9 +160,7 @@ _FINETUNE_BUG: Final = pytest.mark.xfail(
             [_charged(_custom_input_and_output(_P1)), True, _charged(_custom_input_and_output(_P2))],
         ),
         ("finetune_registration_bills_the_same_after_a_reload", [True, True, True]),
-        pytest.param(
-            "finetune_registration_inherits_the_base_prices", [_charged(_custom_input(_P1))], marks=_FINETUNE_BUG
-        ),
+        ("finetune_registration_inherits_the_base_prices", [_charged(_custom_input(_P1))]),
         ("new_row_after_a_miss_without_invalidating", [None, _charged(_P3)]),
         ("value_edited_in_place_then_invalidate", [_charged(_P1), _charged(_custom_input(_P1))]),
         ("table_swapped_then_invalidate", [_charged(_P1), _charged(_P2)]),

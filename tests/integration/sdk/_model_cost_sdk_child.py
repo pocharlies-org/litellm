@@ -22,6 +22,7 @@ from litellm.utils import (
     _cached_get_model_info_helper,  # pyright: ignore[reportPrivateUsage]  # downstream code clears it
     _invalidate_model_cost_lowercase_map,  # pyright: ignore[reportPrivateUsage]  # downstream code calls it
 )
+from staticduo_litellm.pricing.catalog import apply_catalog_overlay
 
 MODEL: Final = "lit-sdk-chat"
 ALIAS: Final = "lit-sdk-chat-alias"
@@ -165,8 +166,12 @@ def alias_registration_after_an_adopted_reload() -> list[object]:
 
 
 def small_map_finalizes_and_leaves_the_live_map() -> list[object]:
-    finalized: Final = _finalize_model_cost_map({ADDED: row(3.0)})
-    return [list(finalized) == [ADDED], bill(MODEL)]
+    source: Final = {ADDED: row(3.0)}
+    pristine: Final = json.loads(json.dumps(source))
+    live: Final = litellm.model_cost
+    finalized: Final = _finalize_model_cost_map(source)
+    expected: Final = apply_catalog_overlay(pristine)
+    return [finalized == expected and source == pristine and litellm.model_cost is live, bill(MODEL)]
 
 
 def popped_row_then_registered() -> list[object]:
