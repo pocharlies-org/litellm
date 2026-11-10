@@ -616,11 +616,12 @@ def test_main_cost_map_helpers_keep_their_side_effects(monkeypatch: pytest.Monke
     )
 
     document: Final = json.loads(_BUNDLED)
+    pristine: Final = json.loads(_BUNDLED)
     assert FALLBACK_GENERALIZATIONS_KEY in document
 
     rows: Final = _finalize_model_cost_map(document)
 
-    assert FALLBACK_GENERALIZATIONS_KEY not in document
+    assert document == pristine
     assert FALLBACK_GENERALIZATIONS_KEY not in rows
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
     with pytest.warns(DeprecationWarning, match="ignored"):
