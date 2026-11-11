@@ -2792,3 +2792,113 @@ def test_is_bad_request_without_fallback_only_stops_on_a_real_400_when_the_flag_
 ) -> None:
     assert is_bad_request_without_fallback(exception, fallback_on_unsupported_params=False) is stops_fallbacks
     assert is_bad_request_without_fallback(exception, fallback_on_unsupported_params=True) is False
+
+
+@pytest.mark.asyncio
+async def test_run_async_fallback_skips_a_target_the_rate_limit_check_rejects() -> None:
+    checked: Final = []  # mutable-ok: records the targets the check saw
+
+    async def refuse(*, model: str, request_kwargs: Mapping[str, object], ctx: object) -> bool:
+        checked.append(model)
+        return False
+
+    router: Final = Router(
+        model_list=[
+            {
+                "model_name": "primary",
+                "litellm_params": {"model": "openai/gpt-4o", "api_key": "k", "api_base": "http://127.0.0.1:9"},
+            },
+            {
+                "model_name": "fallback",
+                "litellm_params": {"model": "openai/gpt-4o", "api_key": "k", "mock_response": "served"},
+            },
+        ],
+        fallbacks=[{"primary": ["fallback"]}],
+        num_retries=0,
+        fallback_rate_limit_check=refuse,
+    )
+    with pytest.raises(
+        Exception, match="Fallback to fallback was skipped because the caller is over its per-model rate limit"
+    ):
+        await router.acompletion(model="primary", messages=[{"role": "user", "content": "hi"}])
+    assert checked == ["fallback"]
+
+
+@pytest.mark.asyncio
+async def test_run_async_fallback_serves_a_target_the_rate_limit_check_admits() -> None:
+    async def admit(*, model: str, request_kwargs: Mapping[str, object], ctx: object) -> bool:
+        return True
+
+    router: Final = Router(
+        model_list=[
+            {
+                "model_name": "primary",
+                "litellm_params": {"model": "openai/gpt-4o", "api_key": "k", "api_base": "http://127.0.0.1:9"},
+            },
+            {
+                "model_name": "fallback",
+                "litellm_params": {"model": "openai/gpt-4o", "api_key": "k", "mock_response": "served"},
+            },
+        ],
+        fallbacks=[{"primary": ["fallback"]}],
+        num_retries=0,
+        fallback_rate_limit_check=admit,
+    )
+    response: Final = await router.acompletion(model="primary", messages=[{"role": "user", "content": "hi"}])
+    assert response.choices[0].message.content == "served"
+
+
+@pytest.mark.asyncio
+async def test_run_async_fallback_reserves_a_repeated_target_once() -> None:
+    checked: Final = []  # mutable-ok: records the targets the check saw
+
+    async def admit(*, model: str, request_kwargs: Mapping[str, object], ctx: object) -> bool:
+        checked.append(model)
+        return True
+
+    router: Final = Router(
+        model_list=[
+            {
+                "model_name": "primary",
+                "litellm_params": {"model": "openai/gpt-4o", "api_key": "k", "api_base": "http://127.0.0.1:9"},
+            },
+            {
+                "model_name": "fallback",
+                "litellm_params": {"model": "openai/gpt-4o", "api_key": "k", "api_base": "http://127.0.0.1:9"},
+            },
+        ],
+        fallbacks=[{"primary": ["fallback", "fallback"]}],
+        num_retries=0,
+        fallback_rate_limit_check=admit,
+    )
+    with pytest.raises(Exception, match="model group 'primary' failed"):
+        await router.acompletion(model="primary", messages=[{"role": "user", "content": "hi"}])
+    assert checked == ["fallback"]
+
+
+@pytest.mark.asyncio
+async def test_run_async_fallback_never_re_reserves_the_requested_model_group() -> None:
+    checked: Final = []  # mutable-ok: records the targets the check saw
+
+    async def admit(*, model: str, request_kwargs: Mapping[str, object], ctx: object) -> bool:
+        checked.append(model)
+        return True
+
+    router: Final = Router(
+        model_list=[
+            {
+                "model_name": "primary",
+                "litellm_params": {"model": "openai/gpt-4o", "api_key": "k", "api_base": "http://127.0.0.1:9"},
+            },
+            {
+                "model_name": "fallback",
+                "litellm_params": {"model": "openai/gpt-4o", "api_key": "k", "api_base": "http://127.0.0.1:9"},
+            },
+        ],
+        fallbacks=[{"primary": ["fallback"]}, {"fallback": ["primary"]}],
+        num_retries=0,
+        fallback_rate_limit_check=admit,
+    )
+    with pytest.raises(Exception, match="model group 'primary' failed"):
+        await router.acompletion(model="primary", messages=[{"role": "user", "content": "hi"}])
+    assert checked == ["fallback"]
