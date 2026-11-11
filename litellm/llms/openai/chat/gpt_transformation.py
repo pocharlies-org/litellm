@@ -757,20 +757,6 @@ class OpenAIGPTConfig(BaseLLMModelInfo, BaseConfig):
             else messages
         )
         if not has_file_id_urls(request_messages, _PDF_URL_STARTS):
-            transformed_messages, tools = self._messages_and_tools_in_cache_mark_dialect(
-                model=model,
-                messages=await self._transform_messages(
-                    messages=self._prompt_cache_ordered_messages(request_messages, transport_params),
-                    model=model,
-                    is_async=True,
-                ),
-                tools=optional_params.get("tools", []),
-                prompt_cache_options=_prompt_cache_options(optional_params),
-                litellm_params=transport_params,
-                request_params=optional_params,
-            )
-            if tools is not None and len(tools) > 0:
-                optional_params["tools"] = tools
             return self.transform_request(model, messages, optional_params, litellm_params, headers)
 
         sent_messages: Final = self._with_provider_roles(
