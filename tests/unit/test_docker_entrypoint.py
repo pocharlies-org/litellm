@@ -56,6 +56,18 @@ def _write_stubs(bin_dir: Path, names: tuple[str, ...]) -> None:
         stub.chmod(0o755)
 
 
+def test_legacy_production_entrypoint_forwards_to_the_current_dispatcher(tmp_path: Path) -> None:
+    wrapper: Final = tmp_path / "prod_entrypoint.sh"
+    wrapper.write_text(
+        (REPO_ROOT / "docker" / "prod_entrypoint.sh")
+        .read_text()
+        .replace("/app/docker-entrypoint.sh", str(DOCKER_ENTRYPOINT))
+    )
+    record: Final = _run_entrypoint(("--port", "4000"), tmp_path, entrypoint=wrapper)
+    assert "exec=litellm" in record
+    assert "args=--port 4000" in record
+
+
 def _entrypoint_env(bin_dir: Path, record: Path, overrides: dict[str, str | None]) -> dict[str, str]:
     cleared = ("USE_DDTRACE", "DD_TRACE_OPENAI_ENABLED", "LITELLM_COMPONENT", "NUM_WORKERS", *overrides)
     return {

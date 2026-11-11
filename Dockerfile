@@ -235,6 +235,7 @@ COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/staticduo-release-manifest.json /app/staticduo-release-manifest.json
 COPY --from=liteadmin-builder /opt/liteadmin /opt/liteadmin
 COPY --from=builder /app/docker-entrypoint.sh /app/docker-entrypoint.sh
+COPY --chmod=755 docker/prod_entrypoint.sh /app/docker/prod_entrypoint.sh
 COPY --from=builder /app/schema.prisma /app/schema.prisma
 COPY --from=builder /app/litellm/proxy/prisma_migration.py /app/litellm/proxy/prisma_migration.py
 # enterprise/ is imported by source path at runtime (proxy_cli puts the
