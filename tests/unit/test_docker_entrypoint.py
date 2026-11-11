@@ -113,14 +113,18 @@ def _entrypoint_with_runtime_config(tmp_path: Path) -> tuple[Path, Path]:
     return entrypoint, runtime_dir / "runtime-config.json"
 
 
-@pytest.mark.parametrize("backend_url", ("https://backend.example.com///", "http://backend.example.com", None, "", "invalid"))
+@pytest.mark.parametrize(
+    "backend_url", ("https://backend.example.com///", "http://backend.example.com", None, "", "invalid")
+)
 def test_ui_runtime_config_is_refreshed_before_nginx_starts(tmp_path: Path, backend_url: str | None) -> None:
     entrypoint, runtime_file = _entrypoint_with_runtime_config(tmp_path)
     runtime_file.write_text('{"backend_url":"https://stale.example.com"}')
     recorded: Final = _run_entrypoint(("ui",), tmp_path, entrypoint=entrypoint, LITELLM_BACKEND_URL=backend_url)
     assert recorded[0] == "exec=nginx"
     assert (json.loads(runtime_file.read_text()) if runtime_file.exists() else None) == (
-        {"backend_url": backend_url.rstrip("/")} if backend_url and backend_url.startswith(("https://", "http://")) else None
+        {"backend_url": backend_url.rstrip("/")}
+        if backend_url and backend_url.startswith(("https://", "http://"))
+        else None
     )
 
 
