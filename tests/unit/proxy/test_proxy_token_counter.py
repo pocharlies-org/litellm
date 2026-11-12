@@ -38,7 +38,7 @@ load_dotenv()
 # this file is to test litellm/proxy
 
 
-from fastapi import Request
+from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from starlette.types import Message
 
@@ -234,17 +234,28 @@ async def test_native_sdk_counter_seals_owner_and_deployment_and_preserves_backe
         update={"via_virtual_key": True}
     )
     client: Final = AsyncHTTPHandler(transport=httpx.MockTransport(upstream))
-    request: Final = TokenCountRequest(
-        model="native-alias",
-        messages=[{"role": "user", "content": "hi"}],
-        system="original system",
-    )
+    request: Final = MagicMock(spec=Request)
+    request.headers = {}
+    request_body: Final = {
+        "model": "native-alias",
+        "messages": [{"role": "user", "content": "hi"}],
+        "system": "original system",
+    }
+    fastapi_response: Final = Response()
     try:
         with (
             patch("litellm.proxy.proxy_server.llm_router", router),
             patch(
+                "litellm.proxy.anthropic_endpoints.endpoints.read_request_body",
+                AsyncMock(return_value=request_body),
+            ),
+            patch(
                 "litellm.llms.anthropic.count_tokens.token_counter.anthropic_count_tokens_handler",
                 AnthropicCountTokensHandler(http_client=client),
+            ),
+            patch(
+                "litellm.llms.anthropic.count_tokens.handler.get_async_httpx_client",
+                return_value=client,
             ),
             patch.dict(
                 "os.environ",
@@ -256,15 +267,14 @@ async def test_native_sdk_counter_seals_owner_and_deployment_and_preserves_backe
             ),
         ):
             if broker_status != 200:
-                with pytest.raises(ProxyException, match="count unavailable") as raised:
-                    await token_counter(request=request, call_endpoint=call_endpoint, user_api_key_dict=caller)
-                assert raised.value.code == str(broker_status)
+                response: Final = await anthropic_count_tokens(request, fastapi_response, caller)
+                assert isinstance(response, JSONResponse)
+                assert response.status_code == broker_status
+                assert "count unavailable" in bytes(response.body).decode()
             else:
-                result: Final = await token_counter(
-                    request=request, call_endpoint=call_endpoint, user_api_key_dict=caller
-                )
-                assert result.total_tokens == 27
-                assert result.original_response == {"input_tokens": 27}
+                response: Final = await anthropic_count_tokens(request, fastapi_response, caller)
+                assert response == {"input_tokens": 27}
+                assert fastapi_response.headers.get("x-litellm-call-id")
     finally:
         await client.client.aclose()
 
@@ -308,12 +318,17 @@ async def test_managed_token_count_authorizes_virtual_key_alias_before_reading_p
             }
         ]
     )
-    app: Final = FastAPI()
-    app.add_exception_handler(ProxyException, openai_exception_handler)
-    app.add_api_route(
-        "/utils/token_counter", token_counter, methods=["POST"], dependencies=[Depends(user_api_key_auth)]
+    from litellm.proxy.anthropic_endpoints.endpoints import _count_tokens_with_oauth
+
+    request: Final = MagicMock(spec=Request)
+    request.headers = {}
+    request_body: Final = {
+        "model": "caller-alias",
+        "messages": [{"role": "user", "content": "hi"}],
+    }
+    caller: Final = UserAPIKeyAuth(
+        models=["managed-alias" if allowed else "other-alias"], aliases={"caller-alias": "managed-alias"}
     )
-    app.dependency_overrides[user_api_key_auth] = authenticated
     upstream_client: Final = AsyncHTTPHandler(transport=httpx.MockTransport(upstream))
     try:
         with (
@@ -323,26 +338,23 @@ async def test_managed_token_count_authorizes_virtual_key_alias_before_reading_p
                 partial(resolve_anthropic_oauth_access_token, token_provider=token_provider),
             ),
             patch(
-                "litellm.llms.anthropic.count_tokens.token_counter.anthropic_count_tokens_handler",
+                "litellm.proxy.anthropic_endpoints.endpoints.anthropic_count_tokens_handler",
                 AnthropicCountTokensHandler(http_client=upstream_client),
             ),
+            patch(
+                "litellm.llms.anthropic.count_tokens.handler.get_async_httpx_client",
+                return_value=upstream_client,
+            ),
         ):
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://proxy.test"
-            ) as client:
-                response: Final = await client.post(
-                    "/utils/token_counter",
-                    json={"model": "caller-alias", "messages": [{"role": "user", "content": "hi"}]},
-                    headers={"authorization": "Bearer proxy-test-key"},
-                )
+            if allowed:
+                response: Final = await _count_tokens_with_oauth(request, request_body, caller, None)
+                assert response == {"input_tokens": 273}
+            else:
+                with pytest.raises(ProxyException) as raised:
+                    await _count_tokens_with_oauth(request, request_body, caller, None)
+                assert raised.value.code == "403"
     finally:
         await upstream_client.client.aclose()
-    if allowed:
-        assert response.status_code == 200, response.text
-        assert response.json()["total_tokens"] == 273
-        assert response.json()["tokenizer_type"] == "anthropic_api"
-    else:
-        assert response.status_code == 403, response.text
 
 
 @pytest.mark.asyncio
@@ -392,12 +404,21 @@ async def test_managed_anthropic_token_count_always_calls_selected_oauth_profile
     )
     original_params: Final = dict(router.model_list[0]["litellm_params"])
     upstream_client: Final = AsyncHTTPHandler(transport=httpx.MockTransport(upstream))
-    request: Final = TokenCountRequest(
-        model="managed-alias", messages=[{"role": "user", "content": "hi"}], system="original instructions"
-    )
+    request: Final = MagicMock(spec=Request)
+    request.headers = {}
+    request_body: Final = {
+        "model": "managed-alias",
+        "messages": [{"role": "user", "content": "hi"}],
+        "system": "original instructions",
+    }
+    fastapi_response: Final = Response()
     try:
         with (
             patch("litellm.proxy.proxy_server.llm_router", router),
+            patch(
+                "litellm.proxy.anthropic_endpoints.endpoints.read_request_body",
+                AsyncMock(return_value=request_body),
+            ),
             patch.dict("os.environ", {"ANTHROPIC_API_KEY": "environment-api-key"}),
             patch(
                 "litellm.llms.anthropic.oauth_policy.resolve_anthropic_oauth_access_token",
@@ -407,17 +428,20 @@ async def test_managed_anthropic_token_count_always_calls_selected_oauth_profile
                 "litellm.llms.anthropic.count_tokens.token_counter.anthropic_count_tokens_handler",
                 AnthropicCountTokensHandler(http_client=upstream_client),
             ),
+            patch(
+                "litellm.llms.anthropic.count_tokens.handler.get_async_httpx_client",
+                return_value=upstream_client,
+            ),
         ):
             if upstream_status != 200:
-                with pytest.raises(ProxyException) as raised:
-                    await token_counter(request=request, call_endpoint=call_endpoint)
-                assert raised.value.code == str(upstream_status)
-                assert "managed rejection" in raised.value.message
+                response: Final = await anthropic_count_tokens(request, fastapi_response, UserAPIKeyAuth())
+                assert isinstance(response, JSONResponse)
+                assert response.status_code == upstream_status
+                assert "managed rejection" in bytes(response.body).decode()
             else:
-                response: Final = await token_counter(request=request, call_endpoint=call_endpoint)
-                assert response.total_tokens == 273
-                assert response.tokenizer_type == "anthropic_api"
-                assert response.original_response == {"input_tokens": 273}
+                response: Final = await anthropic_count_tokens(request, fastapi_response, UserAPIKeyAuth())
+                assert response == {"input_tokens": 273}
+                assert fastapi_response.headers.get("x-litellm-call-id")
     finally:
         await upstream_client.client.aclose()
     assert router.model_list[0]["litellm_params"] == original_params
@@ -461,12 +485,15 @@ async def test_managed_anthropic_token_count_rejects_failures_without_local_or_a
             partial(resolve_anthropic_oauth_access_token, token_provider=token_provider),
         ),
     ):
-        with pytest.raises(ProxyException) as raised:
-            await token_counter(
-                request=TokenCountRequest(model="managed-alias", messages=[{"role": "user", "content": "hi"}])
-            )
-    expected_status: Final = "401" if failure == "missing_profile" else "500" if failure == "mixed_group" else "400"
-    assert raised.value.code == expected_status
+        response: Final = await _messages_endpoint_count(
+            router,
+            {"model": "managed-alias", "messages": [{"role": "user", "content": "hi"}]},
+            UserAPIKeyAuth(models=["managed-alias"]),
+        )
+    expected_status: Final = 401 if failure == "missing_profile" else 500 if failure == "mixed_group" else 400
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == expected_status
+    assert json.loads(bytes(response.body))["error"]["message"]
 
 
 @pytest.mark.asyncio
@@ -492,7 +519,7 @@ async def test_vLLM_token_counting():
 
     setattr(litellm.proxy.proxy_server, "llm_router", llm_router)
 
-    response = await token_counter(
+    response = await count_request_tokens(
         request=TokenCountRequest(
             model="special-alias",
             messages=[{"role": "user", "content": "hello"}],
@@ -525,7 +552,7 @@ async def test_token_counting_model_not_in_model_list():
 
     setattr(litellm.proxy.proxy_server, "llm_router", llm_router)
 
-    response = await token_counter(
+    response = await count_request_tokens(
         request=TokenCountRequest(
             model="special-alias",
             messages=[{"role": "user", "content": "hello"}],
@@ -562,8 +589,8 @@ async def test_asking_the_provider_endpoint_leaves_an_openrouter_deployments_cou
         model="or-gpt", messages=[{"role": "user", "content": "Count these tokens, ünïcödé 你好 🙂"}]
     )
 
-    via_provider_endpoint: Final = await token_counter(request=request, call_endpoint=True)
-    counted_locally: Final = await token_counter(request=request, call_endpoint=False)
+    via_provider_endpoint: Final = await count_request_tokens(request=request, call_endpoint=True)
+    counted_locally: Final = await count_request_tokens(request=request, call_endpoint=False)
 
     assert (via_provider_endpoint.total_tokens, via_provider_endpoint.model_used) == (
         counted_locally.total_tokens,
@@ -591,7 +618,7 @@ async def test_gpt_token_counting():
 
     setattr(litellm.proxy.proxy_server, "llm_router", llm_router)
 
-    response = await token_counter(
+    response = await count_request_tokens(
         request=TokenCountRequest(
             model="gpt-4",
             messages=[{"role": "user", "content": "hello"}],
@@ -634,7 +661,7 @@ async def test_token_counter_leaves_the_routers_deployment_without_the_credentia
     )
     monkeypatch.setattr(litellm.proxy.proxy_server, "llm_router", llm_router)
 
-    response = await token_counter(
+    response = await count_request_tokens(
         request=TokenCountRequest(model="devstral", messages=[{"role": "user", "content": "hello"}])
     )
 
@@ -665,10 +692,10 @@ async def test_token_counter_reads_an_oidc_api_key_only_when_it_calls_the_provid
     request = TokenCountRequest(model="claude", messages=[{"role": "user", "content": "hello"}])
 
     if not call_endpoint:
-        assert (await token_counter(request=request, call_endpoint=call_endpoint)).total_tokens > 0
+        assert (await count_request_tokens(request=request, call_endpoint=call_endpoint)).total_tokens > 0
         return
     with pytest.raises(ProxyException) as excinfo:
-        await token_counter(request=request, call_endpoint=call_endpoint)
+        await count_request_tokens(request=request, call_endpoint=call_endpoint)
     assert excinfo.value.code == "401"
     assert str(tmp_path) not in excinfo.value.message
 
@@ -696,7 +723,7 @@ async def test_token_counter_answers_503_when_the_metadata_server_behind_an_oidc
             500, text="metadata server unavailable"
         )
         with pytest.raises(ProxyException) as excinfo:
-            await token_counter(
+            await count_request_tokens(
                 request=TokenCountRequest(model="claude", messages=[{"role": "user", "content": "hello"}]),
                 call_endpoint=True,
             )
@@ -818,7 +845,7 @@ async def test_anthropic_messages_count_tokens_endpoint():
 
     try:
         # Call the endpoint
-        response = await count_tokens(mock_request, mock_user_api_key_dict)
+        response = await count_tokens(mock_request, Response(), mock_user_api_key_dict)
 
         # Verify response format matches Anthropic spec
         assert isinstance(response, dict)
@@ -902,7 +929,7 @@ async def test_anthropic_messages_count_tokens_with_non_anthropic_model():
 
     try:
         # Call the endpoint
-        response = await count_tokens(mock_request, mock_user_api_key_dict)
+        response = await count_tokens(mock_request, Response(), mock_user_api_key_dict)
 
         # Verify response format matches Anthropic spec
         assert isinstance(response, dict)
@@ -955,7 +982,7 @@ async def test_internal_token_counter_anthropic_provider_detection(monkeypatch: 
     # The provider counter is engaged: its API error surfaces instead of a local count
     try:
         with pytest.raises(ProxyException) as exc_info:
-            await token_counter(
+            await count_request_tokens(
                 request=TokenCountRequest(
                     model="claude-test",
                     messages=[{"role": "user", "content": "hello"}],
@@ -982,7 +1009,7 @@ async def test_internal_token_counter_anthropic_provider_detection(monkeypatch: 
     monkeypatch.setattr(litellm.proxy.proxy_server, "llm_router", llm_router)
 
     with pytest.raises(ProxyException) as missing_key:
-        await token_counter(
+        await count_request_tokens(
             request=TokenCountRequest(
                 model="gpt-test",
                 messages=[{"role": "user", "content": "hello"}],
@@ -1025,7 +1052,7 @@ async def test_anthropic_endpoint_error_handling():
     anthropic_endpoints.read_request_body = mock_read_request_body
 
     try:
-        response = await count_tokens(mock_request, mock_user_api_key_dict)
+        response = await count_tokens(mock_request, Response(), mock_user_api_key_dict)
 
         assert response.status_code == 400
         assert json.loads(response.body) == {
@@ -1319,7 +1346,7 @@ async def test_vertex_ai_anthropic_token_counting():
         mock_handle_count_tokens.return_value = mock_token_response
 
         # Test with messages format and call_endpoint=True
-        response = await token_counter(
+        response = await count_request_tokens(
             request=TokenCountRequest(
                 model="vertex_ai/claude-3-5-sonnet-20241022",
                 messages=[
@@ -1533,7 +1560,7 @@ async def test_token_counter_httpx_status_error_raises_proxy_exception():
         litellm.proxy.proxy_server.llm_router = mock_router
 
         with pytest.raises(ProxyException) as exc_info:
-            await token_counter(
+            await count_request_tokens(
                 request=TokenCountRequest(
                     model="claude-4-6-sonnet",
                     messages=[{"role": "user", "content": "hello"}],
@@ -1599,7 +1626,7 @@ async def test_proxy_token_counter_error_raises_exception_when_disabled():
         litellm.proxy.proxy_server._get_provider_token_counter = mock_get_provider_token_counter
 
         with pytest.raises(ProxyException) as exc_info:
-            await token_counter(
+            await count_request_tokens(
                 request=TokenCountRequest(
                     model="claude-bedrock",
                     messages=[{"role": "user", "content": "hello"}],
@@ -1664,7 +1691,7 @@ async def test_proxy_token_counter_error_raises_when_enabled():
 
         with patch("litellm.token_counter") as mock_local_counter:
             with pytest.raises(ProxyException) as exc_info:
-                await token_counter(
+                await count_request_tokens(
                     request=TokenCountRequest(
                         model="claude-bedrock",
                         messages=[{"role": "user", "content": "hello"}],
@@ -1729,7 +1756,7 @@ async def test_anthropic_endpoint_returns_anthropic_error_format():
     proxy_server.count_request_tokens = mock_token_counter_error
 
     try:
-        response: Final[object] = await anthropic_count_tokens(mock_request, mock_user_api_key_dict)
+        response: Final[object] = await anthropic_count_tokens(mock_request, Response(), mock_user_api_key_dict)
 
         assert isinstance(response, JSONResponse)
         assert response.status_code == 400
@@ -1789,7 +1816,7 @@ async def test_anthropic_endpoint_403_permission_error_format():
     proxy_server.count_request_tokens = mock_token_counter_error
 
     try:
-        response: Final[object] = await anthropic_count_tokens(mock_request, mock_user_api_key_dict)
+        response: Final[object] = await anthropic_count_tokens(mock_request, Response(), mock_user_api_key_dict)
 
         assert isinstance(response, JSONResponse)
         assert response.status_code == 403
@@ -1849,7 +1876,7 @@ async def test_anthropic_endpoint_429_rate_limit_error_format():
     proxy_server.count_request_tokens = mock_token_counter_error
 
     try:
-        response: Final[object] = await anthropic_count_tokens(mock_request, mock_user_api_key_dict)
+        response: Final[object] = await anthropic_count_tokens(mock_request, Response(), mock_user_api_key_dict)
 
         assert isinstance(response, JSONResponse)
         assert response.status_code == 429
@@ -1925,7 +1952,7 @@ async def test_anthropic_count_tokens_drops_a_malformed_tool_result_text_when_dr
         route: Final = respx.post("https://api.openai.com/v1/responses/input_tokens").mock(
             return_value=httpx.Response(200, json={"input_tokens": 9})
         )
-        response: Final = await anthropic_count_tokens(request, UserAPIKeyAuth())
+        response: Final = await anthropic_count_tokens(request, Response(), UserAPIKeyAuth())
 
     assert response["input_tokens"] == 9
     sent: Final = json.loads(route.calls.last.request.content)
@@ -1970,7 +1997,7 @@ async def _count_on_a_model_without_a_count_api(
     monkeypatch.setattr(proxy_server, "llm_router", router)
     monkeypatch.setattr(proxy_server, "proxy_config", proxy_server.ProxyConfig())
     with respx.mock:
-        return await anthropic_count_tokens(request, UserAPIKeyAuth())
+        return await anthropic_count_tokens(request, Response(), UserAPIKeyAuth())
 
 
 @pytest.mark.asyncio
@@ -2051,7 +2078,7 @@ async def test_anthropic_count_tokens_on_a_claude_deployment_drops_a_malformed_t
         route: Final = respx.post("https://api.anthropic.com/v1/messages/count_tokens").mock(
             return_value=httpx.Response(200, json={"input_tokens": 7})
         )
-        response: Final = await anthropic_count_tokens(request, UserAPIKeyAuth())
+        response: Final = await anthropic_count_tokens(request, Response(), UserAPIKeyAuth())
 
     assert response["input_tokens"] == 7
     sent: Final = json.loads(route.calls.last.request.content)
@@ -2566,8 +2593,8 @@ async def test_framed_estimate_that_cannot_read_the_body_answers_the_provider_er
     )
 
     with pytest.raises(ProxyException) as raised:
-        await token_counter(request=TokenCountRequest(model="kimi", **unreadable_body), call_endpoint=True)
-    readable: Final = await token_counter(
+        await count_request_tokens(request=TokenCountRequest(model="kimi", **unreadable_body), call_endpoint=True)
+    readable: Final = await count_request_tokens(
         request=TokenCountRequest(model="kimi", messages=[{"role": "user", "content": "What is new?"}]),
         call_endpoint=True,
     )
@@ -2598,7 +2625,7 @@ async def test_framed_estimate_counts_a_json_schema_shorthand_like_its_explicit_
     )
 
     async def count(schema: object) -> TokenCountResponse:
-        return await token_counter(
+        return await count_request_tokens(
             request=TokenCountRequest(
                 model="kimi",
                 messages=[{"role": "user", "content": "What is new?"}],
@@ -2652,8 +2679,8 @@ async def test_framed_estimate_counts_google_contents_like_the_same_conversation
     _framed_kimi(monkeypatch)
     google_request: Final = _google_count_tokens_request("kimi", {"contents": contents})
 
-    from_google: Final = await token_counter(request=google_request, call_endpoint=True)
-    from_messages: Final = await token_counter(
+    from_google: Final = await count_request_tokens(request=google_request, call_endpoint=True)
+    from_messages: Final = await count_request_tokens(
         request=TokenCountRequest(model="kimi", messages=google_request.messages), call_endpoint=True
     )
 
@@ -2684,7 +2711,7 @@ async def test_framed_deployment_whose_custom_tokenizer_cannot_load_answers_the_
     )
 
     with pytest.raises(ProxyException) as raised:
-        await token_counter(
+        await count_request_tokens(
             request=TokenCountRequest(model="kimi", messages=[{"role": "user", "content": "What is new?"}]),
             call_endpoint=True,
         )
@@ -2736,7 +2763,7 @@ def _framed_kimi_with_custom_tokenizer(monkeypatch: pytest.MonkeyPatch, identifi
 
 async def _count_status(model: str = "kimi") -> str:
     try:
-        response: Final = await token_counter(
+        response: Final = await count_request_tokens(
             request=TokenCountRequest(model=model, messages=[{"role": "user", "content": "What is new?"}]),
             call_endpoint=True,
         )
@@ -3000,8 +3027,8 @@ async def test_local_count_loads_the_tokenizer_again_after_a_failed_load(monkeyp
     request: Final = TokenCountRequest(model="kimi", messages=[{"role": "user", "content": "What is new?"}])
 
     with pytest.raises(OSError, match="hub unreachable"):
-        await token_counter(request=request)
-    retried: Final = await token_counter(request=request)
+        await count_request_tokens(request=request)
+    retried: Final = await count_request_tokens(request=request)
 
     assert retried.count_source == "local_estimate" and retried.total_tokens > 0
 
@@ -3031,15 +3058,15 @@ async def test_framed_count_loads_the_tokenizer_again_only_after_the_window_of_a
     monkeypatch.setattr(litellm.proxy.proxy_server, "TOKENIZER_LOAD_MAX_RUNNING", 1)
     request: Final = TokenCountRequest(model="kimi", messages=[{"role": "user", "content": "What is new?"}])
 
-    first: Final = await token_counter(request=request, call_endpoint=True)
-    second: Final = await token_counter(request=request, call_endpoint=True)
+    first: Final = await count_request_tokens(request=request, call_endpoint=True)
+    second: Final = await count_request_tokens(request=request, call_endpoint=True)
 
     assert (first.tokenizer_type, second.tokenizer_type) == tokenizer_types
 
 
 async def _fork_guard_traceback_frames() -> int:
     with pytest.raises(ForkedAfterNativeRuntimeStarted) as raised:
-        await token_counter(
+        await count_request_tokens(
             request=TokenCountRequest(model="kimi", messages=[{"role": "user", "content": "What is new?"}]),
             call_endpoint=True,
         )
@@ -3078,7 +3105,7 @@ async def test_swallowed_estimate_error_is_logged_by_type_without_the_request_co
     verbose_proxy_logger.addHandler(caplog.handler)
     try:
         with caplog.at_level(logging.WARNING, logger=verbose_proxy_logger.name), pytest.raises(ProxyException):
-            await token_counter(
+            await count_request_tokens(
                 request=TokenCountRequest(
                     model="kimi",
                     messages=[
@@ -3123,9 +3150,9 @@ async def test_local_estimate_adds_the_configured_framing_once_per_request(monke
     )
     messages: Final = [{"role": "system", "content": "be brief"}, {"role": "user", "content": "hello there"}]
 
-    plain: Final = await token_counter(request=TokenCountRequest(model="plain", messages=messages))
-    framed: Final = await token_counter(request=TokenCountRequest(model="framed", messages=messages))
-    framed_prompt: Final = await token_counter(request=TokenCountRequest(model="framed", prompt="hello there"))
+    plain: Final = await count_request_tokens(request=TokenCountRequest(model="plain", messages=messages))
+    framed: Final = await count_request_tokens(request=TokenCountRequest(model="framed", messages=messages))
+    framed_prompt: Final = await count_request_tokens(request=TokenCountRequest(model="framed", prompt="hello there"))
 
     assert plain.total_tokens == litellm.token_counter(model="gpt-5.4-mini", messages=messages)
     assert framed.total_tokens == plain.total_tokens + 100
@@ -3157,9 +3184,9 @@ async def test_framing_comes_from_the_row_the_deployment_provider_or_base_model_
     messages: Final = [{"role": "user", "content": "hello there"}]
     framing: Final = cost_map_entry(kimi)["token_count_framing"]
 
-    prefixed: Final = await token_counter(request=TokenCountRequest(model="prefixed", messages=messages))
-    split: Final = await token_counter(request=TokenCountRequest(model="split", messages=messages))
-    aliased: Final = await token_counter(request=TokenCountRequest(model="aliased", messages=messages))
+    prefixed: Final = await count_request_tokens(request=TokenCountRequest(model="prefixed", messages=messages))
+    split: Final = await count_request_tokens(request=TokenCountRequest(model="split", messages=messages))
+    aliased: Final = await count_request_tokens(request=TokenCountRequest(model="aliased", messages=messages))
 
     assert prefixed.total_tokens == litellm.token_counter(model="system.ai.kimi-k3", messages=messages) + framing
     assert split.total_tokens == prefixed.total_tokens
@@ -3339,7 +3366,7 @@ async def test_local_estimate_matches_the_billed_prompt_with_the_shipped_framing
         ),
     )
 
-    counted: Final = await token_counter(
+    counted: Final = await count_request_tokens(
         request=TokenCountRequest(
             model="billed",
             messages=[{"role": "user", "content": "What is the weather in Paris?"}],
@@ -3738,7 +3765,9 @@ async def test_bedrock_kimi_k3_deployment_with_a_custom_tokenizer_keeps_counting
     monkeypatch.setattr(litellm.utils, "select_tokenizer", lambda model, custom_tokenizer=None: custom)
     messages: Final = [{"role": "user", "content": "What is new?"}]
 
-    counted: Final = await token_counter(request=TokenCountRequest(model="kimi", messages=messages), call_endpoint=True)
+    counted: Final = await count_request_tokens(
+        request=TokenCountRequest(model="kimi", messages=messages), call_endpoint=True
+    )
 
     assert counted.total_tokens == (
         litellm.token_counter(model=counted.model_used, messages=messages, custom_tokenizer=custom)
@@ -3773,7 +3802,7 @@ async def test_bedrock_kimi_k3_without_its_tokenizer_adds_the_template_offsets_t
 ):
     _framed_kimi(monkeypatch)
 
-    counted: Final = await token_counter(
+    counted: Final = await count_request_tokens(
         request=TokenCountRequest(model="kimi", messages=messages, tools=tools), call_endpoint=True
     )
     estimate: Final = litellm.token_counter(
@@ -3802,7 +3831,7 @@ async def test_slow_cost_map_lookup_does_not_stall_other_requests_on_the_worker(
     monkeypatch.setattr(litellm.proxy.proxy_server, "llm_router", None)
     monkeypatch.setattr(litellm, "get_model_info", slow_get_model_info)
     counting: Final = asyncio.create_task(
-        token_counter(
+        count_request_tokens(
             request=TokenCountRequest(model="slow-lookup-model", messages=[{"role": "user", "content": "hi"}])
         )
     )
@@ -3837,7 +3866,7 @@ async def test_uncountable_model_keeps_the_provider_error_when_local_counting_is
     monkeypatch.setattr(litellm, "disable_token_counter", True)
 
     with pytest.raises(ProxyException) as raised:
-        await token_counter(
+        await count_request_tokens(
             request=TokenCountRequest(model="kimi", messages=[{"role": "user", "content": "hi"}]), call_endpoint=True
         )
 
@@ -3887,7 +3916,7 @@ async def test_configured_token_count_model_overrides_the_shipped_one_and_an_emp
         litellm.proxy.proxy_server, "_get_provider_token_counter", lambda deployment, model: (counter, model, "bedrock")
     )
 
-    counted: Final = await token_counter(
+    counted: Final = await count_request_tokens(
         request=TokenCountRequest(model="sonnet", messages=[{"role": "user", "content": "hi"}]), call_endpoint=True
     )
 
@@ -3925,7 +3954,7 @@ async def test_shipped_token_count_model_keeps_the_prompt_in_the_deployment_geog
         litellm.proxy.proxy_server, "_get_provider_token_counter", lambda deployment, model: (counter, model, "bedrock")
     )
 
-    await token_counter(
+    await count_request_tokens(
         request=TokenCountRequest(model="sonnet", messages=[{"role": "user", "content": "hi"}]), call_endpoint=True
     )
 
@@ -3983,7 +4012,7 @@ async def test_region_lookup_for_a_shipped_count_model_leaves_the_event_loop_fre
     monkeypatch.setattr(litellm, "_key_management_settings", KeyManagementSettings(access_mode="read_only"))
 
     async def count() -> TokenCountResponse:
-        return await token_counter(
+        return await count_request_tokens(
             request=TokenCountRequest(model="sonnet", messages=[{"role": "user", "content": "hi"}]),
             call_endpoint=True,
         )
@@ -4011,7 +4040,7 @@ async def test_framing_still_applies_while_the_deployment_is_cooling_down(monkey
     )
     monkeypatch.setattr(litellm.proxy.proxy_server, "llm_router", router)
     messages: Final = [{"role": "user", "content": "hello there"}]
-    warm: Final = await token_counter(request=TokenCountRequest(model="framed", messages=messages))
+    warm: Final = await count_request_tokens(request=TokenCountRequest(model="framed", messages=messages))
 
     router.cooldown_cache.add_deployment_to_cooldown(
         model_id="framed-deployment",
@@ -4019,7 +4048,7 @@ async def test_framing_still_applies_while_the_deployment_is_cooling_down(monkey
         exception_status=429,
         cooldown_time=60,
     )
-    cooling: Final = await token_counter(request=TokenCountRequest(model="framed", messages=messages))
+    cooling: Final = await count_request_tokens(request=TokenCountRequest(model="framed", messages=messages))
 
     assert warm.total_tokens == litellm.token_counter(model="gpt-5.4-mini", messages=messages) + 100
     assert cooling.total_tokens - 100 == litellm.token_counter(model="framed", messages=messages)
@@ -4103,6 +4132,7 @@ async def _count_through_the_messages_endpoint(
     }
     mock_request: Final = MagicMock(spec=Request)
     mock_request.headers = {}
+    fastapi_response: Final = Response()
 
     with (
         patch.object(proxy_server, "llm_router", router),
@@ -4113,8 +4143,8 @@ async def _count_through_the_messages_endpoint(
             return_value=AsyncHTTPHandler(transport=httpx.MockTransport(peer)),
         ),
     ):
-        response: Final = await anthropic_count_tokens(mock_request, UserAPIKeyAuth())
-    return response, peer.request_bodies
+        response: Final = await anthropic_count_tokens(mock_request, fastapi_response, UserAPIKeyAuth())
+    return _decoded_messages_count(response, fastapi_response), peer.request_bodies
 
 
 @pytest.mark.asyncio
@@ -4168,6 +4198,7 @@ async def test_gemini_messages_count_tokens_applies_the_context_edits_inference_
         router, {**request_options, "model": requested_model}
     )
 
+    assert isinstance(response, dict)
     assert response == {"input_tokens": 41, "litellm_count_source": "provider"}
     assert len(sent_bodies) == 1
     assert sent_bodies[0].decode().count(_GEMINI_TOOL_OUTPUT) == expected_tool_outputs_sent
@@ -4234,6 +4265,7 @@ async def test_gemini_messages_count_tokens_keeps_tool_results_when_a_routable_d
         Router(model_list=model_list), {"model": requested_model}
     )
 
+    assert isinstance(response, dict)
     assert response == {"input_tokens": 41, "litellm_count_source": "provider"}
     assert sent_bodies[0].decode().count(_GEMINI_TOOL_OUTPUT) == 3
 
@@ -4301,6 +4333,7 @@ async def test_gemini_messages_count_tokens_reads_the_opt_out_of_the_deployment_
         make_router(), {**request_options, "model": requested_model}
     )
 
+    assert isinstance(response, dict)
     assert response == {"input_tokens": 41, "litellm_count_source": "provider"}
     assert sent_bodies[0].decode().count(_GEMINI_TOOL_OUTPUT) == expected_tool_outputs_sent
 
@@ -4325,6 +4358,7 @@ async def test_gemini_messages_count_tokens_reads_the_opt_out_of_the_completion_
     with patch.object(proxy_server, "general_settings", {"completion_model": completion_model}):
         response, sent_bodies = await _count_through_the_messages_endpoint(router, {"model": requested_model})
 
+    assert isinstance(response, dict)
     assert response == {"input_tokens": 41, "litellm_count_source": "provider"}
     assert sent_bodies[0].decode().count(_GEMINI_TOOL_OUTPUT) == expected_tool_outputs_sent
 
@@ -4406,6 +4440,7 @@ async def test_gemini_messages_count_tokens_counts_the_unedited_body_when_drop_p
             router, {**request_options, "model": "gemini-agent", "context_management": _INVALID_COMPACT_EDIT}
         )
 
+    assert isinstance(response, dict)
     assert response == {"input_tokens": 41, "litellm_count_source": "provider"}
     assert sent_bodies[0].decode().count(_GEMINI_TOOL_OUTPUT) == 3
 
@@ -4463,17 +4498,35 @@ def _mistral_router(
     )
 
 
-async def _messages_endpoint_count(router: Router, request_body: Mapping[str, JsonValue]) -> object:
+async def _messages_endpoint_count(
+    router: Router, request_body: Mapping[str, JsonValue], user_api_key_dict: UserAPIKeyAuth | None = None
+) -> dict[str, object] | JSONResponse:
     import litellm.proxy.anthropic_endpoints.endpoints as anthropic_endpoints
     import litellm.proxy.proxy_server as proxy_server
 
     mock_request: Final = MagicMock(spec=Request)
     mock_request.headers = {}
+    fastapi_response: Final = Response()
     with (
         patch.object(proxy_server, "llm_router", router),
         patch.object(anthropic_endpoints, "read_request_body", AsyncMock(return_value=dict(request_body))),
     ):
-        return await anthropic_count_tokens(mock_request, MagicMock())
+        response: Final = await anthropic_count_tokens(
+            mock_request,
+            fastapi_response,
+            user_api_key_dict
+            or UserAPIKeyAuth(models=[str(request_body.get("model", ""))], aliases={}),
+        )
+    return _decoded_messages_count(response, fastapi_response)
+
+
+def _decoded_messages_count(
+    response: object, fastapi_response: Response
+) -> dict[str, object] | JSONResponse:
+    if isinstance(response, JSONResponse):
+        return response
+    assert fastapi_response.headers.get("x-litellm-call-id")
+    return TypeAdapter(dict[str, object]).validate_python(response)
 
 
 class _MessagesCountReply(BaseModel):
@@ -4482,7 +4535,10 @@ class _MessagesCountReply(BaseModel):
 
 
 async def _input_tokens(router: Router, request_body: Mapping[str, JsonValue]) -> int:
-    return _MessagesCountReply.model_validate(await _messages_endpoint_count(router, request_body)).input_tokens
+    response: Final = await _messages_endpoint_count(router, request_body)
+    if isinstance(response, JSONResponse):
+        raise AssertionError(bytes(response.body).decode())
+    return _MessagesCountReply.model_validate(response).input_tokens
 
 
 async def _messages_the_inference_polyfill_sends(model: str) -> list[dict[str, JsonValue]]:
@@ -4770,7 +4826,11 @@ async def _count_on_a_bridged_provider_count_api(
         patch.object(bedrock_count_tokens_handler, "get_async_httpx_client", return_value=client),
         patch.object(bedrock_mantle_count_tokens_handler, "get_async_httpx_client", return_value=client),
     ):
-        response: Final = await _messages_endpoint_count(router, {**request_body, "model": "nova-agent"})
+        response: Final = await _messages_endpoint_count(
+            router,
+            {**request_body, "model": "nova-agent"},
+            UserAPIKeyAuth(models=["nova-agent"]),
+        )
     return response, peer.requests
 
 
@@ -4787,6 +4847,7 @@ async def test_messages_count_tokens_sends_the_edited_messages_to_a_bridged_prov
         monkeypatch,
     )
 
+    assert isinstance(response, dict)
     assert response == {"input_tokens": 57, "litellm_count_source": "provider"}
     assert len(sent_bodies) == 1
     assert _bedrock_counted_request(sent_bodies[0].content).count(_GEMINI_TOOL_OUTPUT) == 1
@@ -4800,6 +4861,7 @@ async def test_messages_count_tokens_sends_a_body_with_only_empty_text_to_the_br
 
     response, sent_bodies = await _count_on_a_bridged_provider_count_api({"messages": [empty_turn]}, monkeypatch)
 
+    assert isinstance(response, dict)
     assert response == {"input_tokens": 57, "litellm_count_source": "provider"}
     assert len(sent_bodies) == 1
 
@@ -4919,6 +4981,7 @@ async def test_messages_count_tokens_applies_a_responses_api_deployment_edits_on
             },
         )
 
+    assert isinstance(response, dict)
     assert response == {"input_tokens": 71, "litellm_count_source": "provider"}
     assert len(peer.requests) == 1
     assert peer.requests[0].content.decode().count(_GEMINI_TOOL_OUTPUT) == 1
@@ -5010,6 +5073,7 @@ async def test_messages_count_tokens_leaves_the_edits_to_a_native_messages_deplo
             },
         )
 
+    assert isinstance(response, dict)
     assert response == {"input_tokens": 63, "litellm_count_source": "provider"}
     assert len(peer.requests) == 1
     assert peer.requests[0].content.decode().count(_GEMINI_TOOL_OUTPUT) == 3
@@ -5026,10 +5090,10 @@ async def test_call_endpoint_counts_a_prompt_like_the_same_text_sent_as_a_user_m
     client: Final = AsyncHTTPHandler(transport=httpx.MockTransport(_gemini_word_counting_peer))
 
     with patch.object(gemini_count_tokens_handler, "get_async_httpx_client", return_value=client):
-        from_prompt: Final = await token_counter(
+        from_prompt: Final = await count_request_tokens(
             request=TokenCountRequest(model="gemini-counted", prompt=text), call_endpoint=True
         )
-        from_message: Final = await token_counter(
+        from_message: Final = await count_request_tokens(
             request=TokenCountRequest(model="gemini-counted", messages=[{"role": "user", "content": text}]),
             call_endpoint=True,
         )
@@ -5075,7 +5139,7 @@ async def test_call_endpoint_counts_a_prompt_on_a_vertex_ai_deployment(monkeypat
     with patch.object(
         VertexAIPartnerModelsTokenCounter, "handle_count_tokens_request", side_effect=_vertex_partner_word_count
     ):
-        from_prompt: Final = await token_counter(
+        from_prompt: Final = await count_request_tokens(
             request=TokenCountRequest(model="vertex-counted", prompt=text), call_endpoint=True
         )
 
@@ -5104,7 +5168,7 @@ async def test_prompt_next_to_a_conversation_answers_400_without_drop_params(
         patch.object(gemini_count_tokens_handler, "get_async_httpx_client", return_value=client),
         pytest.raises(ProxyException) as rejected,
     ):
-        await token_counter(
+        await count_request_tokens(
             request=TokenCountRequest(model="gemini-counted", prompt="hi", **conversation), call_endpoint=call_endpoint
         )
 
@@ -5139,10 +5203,10 @@ async def test_drop_params_counts_a_conversation_without_the_prompt(
     client: Final = AsyncHTTPHandler(transport=httpx.MockTransport(_gemini_word_counting_peer))
 
     with patch.object(gemini_count_tokens_handler, "get_async_httpx_client", return_value=client):
-        with_prompt: Final = await token_counter(
+        with_prompt: Final = await count_request_tokens(
             request=TokenCountRequest(model="gemini-counted", prompt="hi", **conversation), call_endpoint=call_endpoint
         )
-        conversation_only: Final = await token_counter(
+        conversation_only: Final = await count_request_tokens(
             request=TokenCountRequest(model="gemini-counted", **conversation), call_endpoint=call_endpoint
         )
 
@@ -5159,7 +5223,7 @@ async def test_call_endpoint_prompt_next_to_an_empty_conversation_counts_the_pro
     client: Final = AsyncHTTPHandler(transport=httpx.MockTransport(_gemini_word_counting_peer))
 
     with patch.object(gemini_count_tokens_handler, "get_async_httpx_client", return_value=client):
-        counted: Final = await token_counter(
+        counted: Final = await count_request_tokens(
             request=TokenCountRequest(model="gemini-counted", prompt=_FOX, **empty_conversation), call_endpoint=True
         )
 
@@ -5172,8 +5236,10 @@ async def test_local_count_of_a_prompt_next_to_empty_messages_counts_the_prompt(
 ) -> None:
     monkeypatch.setattr(litellm.proxy.proxy_server, "llm_router", _gemini_router())
 
-    with_empty: Final = await token_counter(request=TokenCountRequest(model="gemini-counted", prompt=_FOX, messages=[]))
-    alone: Final = await token_counter(request=TokenCountRequest(model="gemini-counted", prompt=_FOX))
+    with_empty: Final = await count_request_tokens(
+        request=TokenCountRequest(model="gemini-counted", prompt=_FOX, messages=[])
+    )
+    alone: Final = await count_request_tokens(request=TokenCountRequest(model="gemini-counted", prompt=_FOX))
 
     assert with_empty.error is False
     assert with_empty.total_tokens == alone.total_tokens > 0
@@ -5201,13 +5267,13 @@ async def test_local_count_of_a_prompt_with_system_or_tools_counts_them_like_the
 ) -> None:
     monkeypatch.setattr(litellm.proxy.proxy_server, "llm_router", _gemini_router())
 
-    from_prompt: Final = await token_counter(
+    from_prompt: Final = await count_request_tokens(
         request=TokenCountRequest(model="gemini-counted", prompt=_FOX, **empty_conversation, **chat_fields)
     )
-    from_message: Final = await token_counter(
+    from_message: Final = await count_request_tokens(
         request=TokenCountRequest(model="gemini-counted", messages=[{"role": "user", "content": _FOX}], **chat_fields)
     )
-    prompt_alone: Final = await token_counter(request=TokenCountRequest(model="gemini-counted", prompt=_FOX))
+    prompt_alone: Final = await count_request_tokens(request=TokenCountRequest(model="gemini-counted", prompt=_FOX))
 
     assert from_prompt.error is False
     assert from_prompt.total_tokens == from_message.total_tokens > prompt_alone.total_tokens
@@ -5278,8 +5344,8 @@ async def test_call_endpoint_sends_a_prompt_to_the_provider_as_one_user_message(
         )
 
     with _count_apis_answering(count_api):
-        from_prompt: Final = await token_counter(request=_FOX_AS_PROMPT, call_endpoint=True)
-        from_message: Final = await token_counter(request=_FOX_AS_MESSAGE, call_endpoint=True)
+        from_prompt: Final = await count_request_tokens(request=_FOX_AS_PROMPT, call_endpoint=True)
+        from_message: Final = await count_request_tokens(request=_FOX_AS_MESSAGE, call_endpoint=True)
 
     assert (from_prompt.total_tokens, from_prompt.error) == (41, False)
     assert from_prompt.count_source != "local_estimate"
@@ -5300,9 +5366,9 @@ async def test_call_endpoint_answers_a_provider_error_on_a_prompt_like_on_the_sa
 
     with _count_apis_answering(count_api):
         with pytest.raises(ProxyException) as from_prompt:
-            await token_counter(request=_FOX_AS_PROMPT, call_endpoint=True)
+            await count_request_tokens(request=_FOX_AS_PROMPT, call_endpoint=True)
         with pytest.raises(ProxyException) as from_message:
-            await token_counter(request=_FOX_AS_MESSAGE, call_endpoint=True)
+            await count_request_tokens(request=_FOX_AS_MESSAGE, call_endpoint=True)
 
     assert from_prompt.value.code == str(status)
     assert f"scripted {status}" in from_prompt.value.message
@@ -5319,11 +5385,11 @@ async def test_framed_stand_in_counts_a_prompt_like_the_same_text_sent_as_a_user
 ) -> None:
     _framed_kimi(monkeypatch)
 
-    from_prompt: Final = await token_counter(request=TokenCountRequest(model="kimi", prompt=_FOX), call_endpoint=True)
-    from_message: Final = await token_counter(
+    from_prompt: Final = await count_request_tokens(request=TokenCountRequest(model="kimi", prompt=_FOX), call_endpoint=True)
+    from_message: Final = await count_request_tokens(
         request=TokenCountRequest(model="kimi", messages=[{"role": "user", "content": _FOX}]), call_endpoint=True
     )
-    local_prompt: Final = await token_counter(request=TokenCountRequest(model="kimi", prompt=_FOX))
+    local_prompt: Final = await count_request_tokens(request=TokenCountRequest(model="kimi", prompt=_FOX))
 
     assert (from_prompt.count_source, from_prompt.error) == ("local_estimate", False)
     assert from_prompt.total_tokens == from_message.total_tokens > local_prompt.total_tokens
@@ -5345,9 +5411,9 @@ async def test_call_endpoint_counts_a_prompt_on_a_provider_without_a_count_api_a
         return httpx.Response(200, json={"input_tokens": 41}, request=request)
 
     with _count_apis_answering(count_api):
-        from_prompt: Final = await token_counter(request=_FOX_AS_PROMPT, call_endpoint=True)
-        from_message: Final = await token_counter(request=_FOX_AS_MESSAGE, call_endpoint=True)
-    local_prompt: Final = await token_counter(request=_FOX_AS_PROMPT, call_endpoint=False)
+        from_prompt: Final = await count_request_tokens(request=_FOX_AS_PROMPT, call_endpoint=True)
+        from_message: Final = await count_request_tokens(request=_FOX_AS_MESSAGE, call_endpoint=True)
+    local_prompt: Final = await count_request_tokens(request=_FOX_AS_PROMPT, call_endpoint=False)
 
     assert sent == []
     assert (from_prompt.count_source, from_prompt.error) == ("local_estimate", False)
@@ -5383,8 +5449,8 @@ async def test_call_endpoint_counts_a_prompt_on_a_non_chat_deployment_as_raw_tex
         return httpx.Response(200, json={"input_tokens": 41}, request=request)
 
     with _count_apis_answering(count_api):
-        from_endpoint: Final = await token_counter(request=_FOX_AS_PROMPT, call_endpoint=True)
-    local: Final = await token_counter(request=_FOX_AS_PROMPT, call_endpoint=False)
+        from_endpoint: Final = await count_request_tokens(request=_FOX_AS_PROMPT, call_endpoint=True)
+    local: Final = await count_request_tokens(request=_FOX_AS_PROMPT, call_endpoint=False)
 
     assert sent == []
     assert (from_endpoint.total_tokens, from_endpoint.error) == (local.total_tokens, False)
@@ -5419,7 +5485,7 @@ async def test_call_endpoint_sends_a_prompt_on_a_chat_mode_deployment_to_the_pro
         return httpx.Response(200, json={"object": "response.input_tokens", "input_tokens": 41}, request=request)
 
     with _count_apis_answering(count_api):
-        from_prompt: Final = await token_counter(request=_FOX_AS_PROMPT, call_endpoint=True)
+        from_prompt: Final = await count_request_tokens(request=_FOX_AS_PROMPT, call_endpoint=True)
 
     assert (from_prompt.total_tokens, from_prompt.error) == (41, False)
     assert len(sent) == 1
@@ -5436,8 +5502,8 @@ async def test_call_endpoint_counts_a_prompt_for_a_model_without_a_deployment_as
     )
     request: Final = TokenCountRequest(model="deepseek/deepseek-v4-flash", prompt=_FOX)
 
-    from_endpoint: Final = await token_counter(request=request, call_endpoint=True)
-    local: Final = await token_counter(request=request, call_endpoint=False)
+    from_endpoint: Final = await count_request_tokens(request=request, call_endpoint=True)
+    local: Final = await count_request_tokens(request=request, call_endpoint=False)
 
     assert (from_endpoint.total_tokens, from_endpoint.error) == (local.total_tokens, False)
 
@@ -5477,7 +5543,7 @@ async def test_call_endpoint_answers_a_timeout_when_a_stalled_count_api_outlasts
 
         with pytest.raises(ProxyException) as error:
             async with asyncio.timeout(10):
-                await token_counter(request=_FOX_AS_PROMPT, call_endpoint=True)
+                await count_request_tokens(request=_FOX_AS_PROMPT, call_endpoint=True)
 
     assert error.value.code == "408"
 
@@ -5519,7 +5585,7 @@ async def test_call_endpoint_names_the_status_of_a_count_api_error_with_an_empty
 
     with _count_apis_answering(lambda request: httpx.Response(404, request=request)):
         with pytest.raises(ProxyException) as error:
-            await token_counter(request=_FOX_AS_PROMPT, call_endpoint=True)
+            await count_request_tokens(request=_FOX_AS_PROMPT, call_endpoint=True)
 
     assert error.value.code == "404"
     assert "404" in error.value.message
@@ -5869,8 +5935,8 @@ async def test_token_counter_counts_a_custom_azure_deployment_name_with_its_base
     )
     messages: Final = [{"role": "user", "content": "日本語のテキストとहिन्दी पाठ और русский текст. " * 20}]
 
-    named: Final = await token_counter(request=TokenCountRequest(model="named", messages=messages))
-    served: Final = await token_counter(request=TokenCountRequest(model="served", messages=messages))
+    named: Final = await count_request_tokens(request=TokenCountRequest(model="named", messages=messages))
+    served: Final = await count_request_tokens(request=TokenCountRequest(model="served", messages=messages))
 
     assert named.total_tokens == served.total_tokens
 
@@ -5902,7 +5968,9 @@ def _utils_token_counter(
         ),
     )
     monkeypatch.setitem(app.dependency_overrides, user_api_key_auth, lambda: UserAPIKeyAuth(api_key="sk-test"))
-    return TestClient(app).post("/utils/token_counter", json=dict(body), headers=dict(headers))
+    return TestClient(app, raise_server_exceptions=False).post(
+        "/utils/token_counter", json=dict(body), headers=dict(headers)
+    )
 
 
 def test_utils_token_counter_logs_one_line_with_the_callers_call_id_model_and_count(
@@ -5982,6 +6050,38 @@ def test_utils_token_counter_failed_count_logs_its_status_in_place_of_a_count(
             "status_code": 400,
         },
     )
+
+
+@pytest.mark.parametrize(
+    ("body", "headers", "status_code"),
+    [
+        (_COUNTED_HELLO, {}, 200),
+        (_COUNTED_HELLO, {"x-litellm-call-id": "count-echo-utils"}, 200),
+        ({"model": "count-log-gpt"}, {}, 400),
+        ({**_COUNTED_HELLO, "prompt": "and a prompt"}, {"x-litellm-call-id": "count-echo-utils"}, 400),
+        (
+            {"model": "count-log-gpt", "messages": [{"role": "user", "content": "hi", "tool_calls": "x"}]},
+            {"x-litellm-call-id": "count-echo-utils"},
+            500,
+        ),
+    ],
+    ids=["counted", "counted-with-client-id", "no-messages", "failed-count-with-client-id", "crash-with-client-id"],
+)
+def test_utils_token_counter_answers_the_call_id_its_count_line_names(
+    monkeypatch: pytest.MonkeyPatch,
+    token_count_log_lines: Callable[[], tuple[dict[str, object], ...]],
+    body: Mapping[str, JsonValue],
+    headers: Mapping[str, str],
+    status_code: int,
+) -> None:
+    response: Final = _utils_token_counter(monkeypatch, body, headers)
+
+    (line,) = token_count_log_lines()
+    assert (response.status_code, response.headers.get("x-litellm-call-id")) == (
+        status_code,
+        line["litellm_call_id"],
+    ), response.text
+    assert headers.get("x-litellm-call-id") in (None, line["litellm_call_id"])
 
 
 def test_utils_token_counter_json_line_keeps_its_own_fields_when_the_call_id_is_a_dict(

@@ -79,6 +79,64 @@ from typing import List, Optional
 from litellm.types.utils import LiteLLMCommonStrings
 
 
+@pytest.mark.parametrize("metadata_key", ("metadata", "litellm_metadata"))
+def test_free_usage_uses_deployment_metadata_prices(metadata_key: str) -> None:
+    obj: Final = Logging(
+        model="metadata-free-deployment",
+        messages=[],
+        stream=True,
+        call_type="completion",
+        start_time=1.0,
+        litellm_call_id="metadata-free",
+        function_id="test",
+    )
+    obj.litellm_params = {metadata_key: {"model_info": {"input_cost_per_token": 0.0, "output_cost_per_token": 0.0}}}
+    response: Final = ModelResponse(
+        model="metadata-free-deployment", usage=Usage(prompt_tokens=10, completion_tokens=5, total_tokens=15)
+    )
+
+    assert obj.is_usage_explicitly_free(response) is True
+
+
+@pytest.mark.parametrize("pricing_source", ("model_info", "token_rates"))
+@pytest.mark.parametrize("rate", (0.0, 0.001))
+@pytest.mark.parametrize("calculation_failed", (False, True))
+def test_per_call_free_prices_override_catalog_unless_pricing_failed(
+    monkeypatch: pytest.MonkeyPatch, pricing_source: str, rate: float, calculation_failed: bool
+) -> None:
+    model: Final = "per-call-free-price-test"
+    monkeypatch.setitem(
+        litellm.model_cost,
+        model,
+        {"litellm_provider": "openai", "mode": "chat", "input_cost_per_token": 0.01, "output_cost_per_token": 0.02},
+    )
+    obj: Final = Logging(
+        model=model,
+        messages=[],
+        stream=True,
+        call_type="completion",
+        start_time=1.0,
+        litellm_call_id="per-call-free",
+        function_id="test",
+    )
+    obj.litellm_params = {"input_cost_per_token": rate, "output_cost_per_token": rate}
+    if pricing_source == "model_info":
+        obj.set_per_call_pricing(
+            {
+                **litellm.get_model_info(model=model, custom_llm_provider="openai"),
+                "input_cost_per_token": rate,
+                "output_cost_per_token": rate,
+            }
+        )
+    else:
+        obj.custom_cost_per_token = {"input_cost_per_token": rate, "output_cost_per_token": rate}
+    if calculation_failed:
+        obj.model_call_details["response_cost_failure_debug_information"] = {"error": "pricing failed"}
+    response: Final = ModelResponse(model=model, usage=Usage(prompt_tokens=10, completion_tokens=5, total_tokens=15))
+
+    assert obj.is_usage_explicitly_free(response) is (rate == 0.0 and not calculation_failed)
+
+
 @pytest.fixture
 def logging_obj():
     return LitellmLogging(
@@ -2318,6 +2376,7 @@ async def test_anthropic_messages_marks_litellm_params_async():
 
     import litellm
     from litellm.integrations.custom_logger import CustomLogger
+    from litellm.llms.anthropic.messages.native import handler as python_messages
 
     captured = {}
     logged = asyncio.Event()
@@ -2332,7 +2391,7 @@ async def test_anthropic_messages_marks_litellm_params_async():
     original_callbacks = getattr(litellm, "callbacks", [])
     try:
         litellm.callbacks = [logger]
-        await litellm.anthropic_messages(
+        await python_messages.anthropic_messages(
             max_tokens=100,
             messages=[{"role": "user", "content": "Hey"}],
             model="anthropic/claude-sonnet-4-5",
@@ -10454,6 +10513,126 @@ _PUBLISHED_OUTPUT_BATCH_KEYS: Final = (
     "output_cost_per_token_above_200k_tokens_batches",
     "output_cost_per_token_above_272k_tokens_batches",
 )
+
+_PUBLISHED_LONG_CONTEXT_MODEL: Final = "lit-published-long-context-tier-model"
+_PUBLISHED_LONG_CONTEXT_DEPLOYMENT: Final = f"openai/{_PUBLISHED_LONG_CONTEXT_MODEL}"
+_PUBLISHED_LONG_CONTEXT_RATES: Final = MappingProxyType(
+    {
+        "litellm_provider": "openai",
+        "mode": "chat",
+        "input_cost_per_token": 2e-6,
+        "output_cost_per_token": 8e-6,
+        "input_cost_per_token_above_200k_tokens": 4e-6,
+        "output_cost_per_token_above_200k_tokens": 16e-6,
+    }
+)
+
+
+@pytest.fixture
+def _published_long_context_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(litellm, "model_cost", litellm.get_model_cost_map(url=""))
+    litellm.register_model(
+        model_cost={_PUBLISHED_LONG_CONTEXT_MODEL: dict(_PUBLISHED_LONG_CONTEXT_RATES)}, persist_across_reloads=False
+    )
+
+
+def test_tier_only_deployment_pricing_uses_published_flat_rate_for_short_usage(
+    _published_long_context_model: None,
+) -> None:
+    from litellm import Router
+    from litellm.cost_calculator import completion_cost
+    from litellm.litellm_core_utils.litellm_logging import deployment_pricing_model_info
+
+    deployment_id: Final = Router(
+        model_list=[
+            {
+                "model_name": "long-context-override",
+                "litellm_params": {"model": _PUBLISHED_LONG_CONTEXT_DEPLOYMENT, "api_key": "sk-test"},
+                "model_info": {
+                    "id": "long-context-tier-only-deployment",
+                    "input_cost_per_token_above_200k_tokens": 1e-3,
+                    "output_cost_per_token_above_200k_tokens": 2e-3,
+                },
+            }
+        ]
+    ).model_list[0]["model_info"]["id"]
+    info: Final = deployment_pricing_model_info(deployment_id, _PUBLISHED_LONG_CONTEXT_DEPLOYMENT)
+    assert info is not None
+    assert info["input_cost_per_token"] == _PUBLISHED_LONG_CONTEXT_RATES["input_cost_per_token"]
+    assert info["output_cost_per_token"] == _PUBLISHED_LONG_CONTEXT_RATES["output_cost_per_token"]
+    assert info["input_cost_per_token_above_200k_tokens"] == 1e-3
+    assert info["output_cost_per_token_above_200k_tokens"] == 2e-3
+
+    from litellm.types.utils import ModelResponse, Usage
+
+    short: Final = ModelResponse(
+        model=_PUBLISHED_LONG_CONTEXT_DEPLOYMENT,
+        usage=Usage(prompt_tokens=100, completion_tokens=20, total_tokens=120),
+    )
+    assert completion_cost(
+        model=_PUBLISHED_LONG_CONTEXT_DEPLOYMENT,
+        completion_response=short,
+        custom_llm_provider="openai",
+        custom_pricing=True,
+        router_model_id=deployment_id,
+        requested_model_info_override=info,
+    ) == pytest.approx(100 * 2e-6 + 20 * 8e-6)
+
+
+def test_tier_only_deployment_pricing_override_isolated_to_that_deployment(
+    _published_long_context_model: None,
+) -> None:
+    from litellm import Router
+    from litellm.cost_calculator import completion_cost
+    from litellm.litellm_core_utils.litellm_logging import deployment_pricing_model_info
+    from litellm.types.utils import ModelResponse, Usage
+
+    router: Final = Router(
+        model_list=[
+            {
+                "model_name": "long-context-override",
+                "litellm_params": {"model": _PUBLISHED_LONG_CONTEXT_DEPLOYMENT, "api_key": "sk-test"},
+                "model_info": {
+                    "id": "long-context-tier-only-isolated",
+                    "input_cost_per_token_above_200k_tokens": 1e-3,
+                    "output_cost_per_token_above_200k_tokens": 2e-3,
+                },
+            },
+            {
+                "model_name": "long-context-sibling",
+                "litellm_params": {"model": _PUBLISHED_LONG_CONTEXT_DEPLOYMENT, "api_key": "sk-test"},
+                "model_info": {"id": "long-context-tier-only-sibling"},
+            },
+        ]
+    )
+    override_id: Final = router.model_list[0]["model_info"]["id"]
+    sibling_id: Final = router.model_list[1]["model_info"]["id"]
+    override_info: Final = deployment_pricing_model_info(override_id, _PUBLISHED_LONG_CONTEXT_DEPLOYMENT)
+    sibling_info: Final = deployment_pricing_model_info(sibling_id, _PUBLISHED_LONG_CONTEXT_DEPLOYMENT)
+    assert override_info is not None and sibling_info is None
+
+    response: Final = ModelResponse(
+        model=_PUBLISHED_LONG_CONTEXT_DEPLOYMENT,
+        usage=Usage(prompt_tokens=300_000, completion_tokens=20, total_tokens=300_020),
+    )
+    override_cost: Final = completion_cost(
+        model=_PUBLISHED_LONG_CONTEXT_DEPLOYMENT,
+        completion_response=response,
+        custom_llm_provider="openai",
+        custom_pricing=True,
+        router_model_id=override_id,
+        requested_model_info_override=override_info,
+    )
+    sibling_cost: Final = completion_cost(
+        model=_PUBLISHED_LONG_CONTEXT_DEPLOYMENT,
+        completion_response=response,
+        custom_llm_provider="openai",
+        custom_pricing=False,
+    )
+    assert override_cost == pytest.approx(300_000 * 1e-3 + 20 * 2e-3)
+    assert sibling_cost == pytest.approx(300_000 * 4e-6 + 20 * 16e-6)
+    assert sibling_cost < override_cost
+    assert litellm.model_cost[_PUBLISHED_LONG_CONTEXT_MODEL]["input_cost_per_token_above_200k_tokens"] == 4e-6
 
 
 @pytest.fixture
