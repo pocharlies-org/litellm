@@ -36,6 +36,7 @@ from litellm.proxy.common_utils.http_parsing_utils import (
     read_raw_json_body,
     read_request_body,
     safe_get_request_headers,
+    read_request_path_params,
 )
 from tests._vcr_conftest_common import install_live_call_probe, record_vcr_outcome
 
@@ -1814,3 +1815,22 @@ async def test_convert_upload_files_to_file_data_reads_every_upload_into_file_tu
         "tags": ["red", "blue"],
         "display_title": "My skill",
     }
+
+
+@pytest.mark.parametrize(
+    "scope_path_params, expected",
+    [
+        ({"model": "deployment/name"}, {"model": "deployment/name"}),
+        ({}, {}),
+        (None, None),
+    ],
+)
+def test_read_request_path_params_returns_mappings_and_drops_non_mapping_metadata(
+    scope_path_params: Mapping[str, object] | None, expected: Mapping[str, object] | None
+) -> None:
+    request: Final = Request({"type": "http", "path_params": scope_path_params})
+    assert read_request_path_params(request) == expected
+
+
+def test_read_request_path_params_without_request_is_none() -> None:
+    assert read_request_path_params(None) is None
