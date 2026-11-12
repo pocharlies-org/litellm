@@ -31,11 +31,13 @@ _POLICY_NO_BREACH_CHECK = {"password_policy_check_breached_passwords": False}
 class _AsyncTx:
     def __init__(self, db: MagicMock):
         self.db = db
+        self.exit_exception: BaseException | None = None
 
     async def __aenter__(self) -> MagicMock:
         return self.db
 
     async def __aexit__(self, exc_type, exc, tb):
+        self.exit_exception = exc
         return False
 
 
@@ -198,7 +200,7 @@ async def test_get_token_returns_onboarding_token_without_minting_ui_key():
             "litellm.proxy.proxy_server.master_key", "sk-test"
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.general_settings", {}
+            "litellm.proxy.proxy_server.general_settings", _POLICY_NO_BREACH_CHECK
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
             "litellm.proxy.proxy_server.premium_user", False
@@ -323,11 +325,13 @@ async def test_claim_token_rejects_missing_user():
 
     invite = _make_invite(is_accepted=False)
     prisma = _make_prisma(invite, user=None)
+    transaction = _AsyncTx(prisma.db)
+    prisma.db.tx.return_value = transaction
     request = _make_claim_request(_make_onboarding_token())
     data = InvitationClaim(
         invitation_link="invite-abc",
         user_id="user-123",
-        password="NewP@ssw0rd",
+        password="NewP@ssw0rd-2026",
     )
 
     with (
@@ -338,7 +342,7 @@ async def test_claim_token_rejects_missing_user():
             "litellm.proxy.proxy_server.master_key", "sk-test"
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.general_settings", {}
+            "litellm.proxy.proxy_server.general_settings", _POLICY_NO_BREACH_CHECK
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
     ):
         with pytest.raises(HTTPException) as exc_info:
@@ -346,8 +350,9 @@ async def test_claim_token_rejects_missing_user():
 
     assert exc_info.value.status_code == 401
     assert "User does not exist" in exc_info.value.detail["error"]
-    prisma.db.litellm_invitationlink.update_many.assert_not_called()
-    prisma.db.litellm_usertable.update.assert_not_called()
+    prisma.db.litellm_invitationlink.update_many.assert_awaited_once()
+    prisma.db.litellm_usertable.update.assert_awaited_once()
+    assert transaction.exit_exception is exc_info.value
 
 
 @pytest.mark.asyncio
@@ -823,13 +828,16 @@ async def test_claim_token_fails_open_when_hibp_unreachable(httpx_transport):
 
 
 @pytest.mark.asyncio
-async def test_claim_token_rolls_back_invite_when_password_update_raises():
+async def test_claim_token_rolls_back_transaction_when_password_update_raises():
     from litellm.proxy.proxy_server import claim_onboarding_link
 
     invite = _make_invite(is_accepted=False)
     user = _make_user()
     prisma = _make_prisma(invite, user)
-    prisma.db.litellm_usertable.update = AsyncMock(side_effect=Exception("db failed"))
+    transaction = _AsyncTx(prisma.db)
+    prisma.db.tx.return_value = transaction
+    database_error = Exception("db failed")
+    prisma.db.litellm_usertable.update = AsyncMock(side_effect=database_error)
     request = _make_claim_request(_make_onboarding_token())
 
     data = InvitationClaim(
@@ -853,39 +861,34 @@ async def test_claim_token_rolls_back_invite_when_password_update_raises():
             new_callable=AsyncMock,
         ) as mock_generate_key,
     ):
-        with pytest.raises(HTTPException) as exc_info:
+        with pytest.raises(Exception, match="db failed") as exc_info:
             await claim_onboarding_link(data=data, request=request)
 
-    assert exc_info.value.status_code == 500
-    assert "Failed to claim onboarding invitation" in exc_info.value.detail["error"]
-    assert prisma.db.litellm_invitationlink.update_many.call_count == 2
-    rollback_kwargs = prisma.db.litellm_invitationlink.update_many.call_args_list[1].kwargs
-    assert rollback_kwargs["where"] == {
-        "id": "invite-abc",
-        "is_accepted": True,
-    }
-    assert rollback_kwargs["data"]["accepted_at"] is None
-    assert rollback_kwargs["data"]["is_accepted"] is False
+    assert exc_info.value is database_error
+    prisma.db.litellm_invitationlink.update_many.assert_awaited_once()
+    prisma.db.litellm_usertable.update.assert_awaited_once()
+    assert transaction.exit_exception is database_error
     mock_generate_key.assert_not_called()
 
 
 
 @pytest.mark.asyncio
-async def test_claim_token_returns_session_when_final_invite_update_fails():
+async def test_claim_token_rolls_back_transaction_when_final_invite_update_fails():
     from litellm.proxy.proxy_server import claim_onboarding_link
 
     invite = _make_invite(is_accepted=False)
     user = _make_user()
     prisma = _make_prisma(invite, user)
-    prisma.db.litellm_invitationlink.update = AsyncMock(side_effect=Exception("accepted_at refresh failed"))
+    transaction = _AsyncTx(prisma.db)
+    prisma.db.tx.return_value = transaction
+    database_error = Exception("accepted_at update failed")
+    prisma.db.litellm_invitationlink.update = AsyncMock(side_effect=database_error)
     request = _make_claim_request(_make_onboarding_token())
     data = InvitationClaim(
         invitation_link="invite-abc",
         user_id="user-123",
         password="NewP@ssw0rd-2026",
     )
-    mock_token_response = {"token": "sk-generated-key", "user_id": "user-123"}
-
     with (
         patch(
             "litellm.proxy.proxy_server.prisma_client", prisma
@@ -902,7 +905,6 @@ async def test_claim_token_returns_session_when_final_invite_update_fails():
         patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
             "litellm.proxy.proxy_server.generate_key_helper_fn",
             new_callable=AsyncMock,
-            return_value=mock_token_response,
         ),
         patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
             "litellm.proxy.proxy_server.get_custom_url",
@@ -915,13 +917,18 @@ async def test_claim_token_returns_session_when_final_invite_update_fails():
         patch(
             "litellm.proxy.proxy_server.get_server_root_path", return_value=""
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
+        patch(
+            "litellm.proxy.management_endpoints.session_endpoints.revoke_ui_session_keys",
+            new_callable=AsyncMock,
+        ) as revoke_mock,
     ):
-        result = await claim_onboarding_link(data=data, request=request)
+        with pytest.raises(Exception, match="accepted_at update failed") as exc_info:
+            await claim_onboarding_link(data=data, request=request)
 
-    outer_claims = jwt.decode(result["token"], "sk-test", algorithms=["HS256"])
-    assert outer_claims["key"] == "sk-generated-key"
-    prisma.db.litellm_invitationlink.update_many.assert_called_once()
-    reserve_kwargs = prisma.db.litellm_invitationlink.update_many.call_args.kwargs
-    assert reserve_kwargs["data"]["accepted_at"] is not None
-    assert reserve_kwargs["data"]["is_accepted"] is True
+    assert exc_info.value is database_error
+    prisma.db.litellm_invitationlink.update_many.assert_awaited_once()
+    prisma.db.litellm_usertable.update.assert_awaited_once()
+    prisma.db.litellm_invitationlink.update.assert_awaited_once()
+    assert transaction.exit_exception is database_error
+    revoke_mock.assert_not_awaited()
 

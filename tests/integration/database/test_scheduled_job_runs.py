@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
@@ -97,6 +98,7 @@ class _Job:
 
 @asynccontextmanager
 async def _scratch() -> AsyncIterator[_Database]:
+    import_module("litellm.proxy.proxy_server")
     with scratch_database("scheduled_jobs") as url:
         with psycopg.connect(url, autocommit=True) as setup:
             setup.execute(_MIGRATION.read_text())
@@ -240,7 +242,14 @@ async def test_an_interval_already_overdue_when_the_pods_restart_runs_on_the_fir
         await _tick_all(_runners(job), database)
 
         assert job.started == 1
-        assert [row["status"] for row in database.rows("\"id\" <> 'yesterday'")] == ["SUCCEEDED", "PENDING"]
+        (finished,) = database.rows("\"id\" <> 'yesterday' AND \"status\" = 'SUCCEEDED'")
+        (pending,) = database.rows("\"status\" = 'PENDING'")
+        (yesterday,) = database.rows("\"id\" = 'yesterday'")
+        assert len(database.rows()) == 3
+        assert finished["id"] != pending["id"]
+        assert finished["schedule"] == pending["schedule"] == "interval:86400s"
+        assert finished["scheduled_for"] == yesterday["finished_at"] + timedelta(days=1)
+        assert pending["scheduled_for"] == finished["finished_at"] + timedelta(days=1)
 
 
 async def test_a_schedule_change_replaces_the_pending_run_planned_from_the_old_schedule() -> None:
