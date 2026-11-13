@@ -184,16 +184,16 @@ $ui_eslint_files
 EOF
         cd litellm/ui/litellm-dashboard
         if [ ${#prettier_rel[@]} -gt 0 ]; then
-            npx prettier --check "${prettier_rel[@]}" || rc=1
+            node_modules/.bin/prettier --check "${prettier_rel[@]}" || { echo "✗ Dashboard Prettier exited $?" >&2; rc=1; }
         fi
         if [ ${#eslint_rel[@]} -gt 0 ]; then
-            npx eslint --no-warn-ignored --pass-on-unpruned-suppressions "${eslint_rel[@]}" || rc=1
+            node_modules/.bin/eslint --no-warn-ignored --pass-on-unpruned-suppressions "${eslint_rel[@]}" || { echo "✗ Dashboard ESLint exited $?" >&2; rc=1; }
         fi
         # Whole-folder lint budgets, exactly as the ui job runs them: the
         # counts are not diff-scoped, so a local pass here means the budget step will
         # pass in CI too.
         report=$(mktemp "$check_tmp_dir/dashboard-report.XXXXXX")
-        npx eslint . -f json -o "$report" || true
+        node_modules/.bin/eslint . -f json -o "$report" || true
         node scripts/check-lint-budgets.mjs "$report" eslint-budgets.json || rc=1
         exit $rc
     )

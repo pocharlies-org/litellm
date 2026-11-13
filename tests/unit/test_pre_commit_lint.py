@@ -125,6 +125,10 @@ def _sandbox(tmp_path: Path) -> tuple[Path, Path]:
     (bin_dir / "barrier.sh").write_text(BARRIER_HELPER)
     _write_executable(bin_dir / "make", MAKE_STUB)
     _write_executable(bin_dir / "npx", NPX_STUB)
+    local_bins = dashboard / "node_modules" / ".bin"
+    local_bins.mkdir()
+    for tool in ("prettier", "eslint"):
+        _write_executable(local_bins / tool, '#!/bin/sh\nexec "$STUB_BIN/npx" ' + tool + ' "$@"\n')
     _write_executable(bin_dir / "uv", UV_STUB)
     _write_executable(bin_dir / "npm", NPM_STUB)
     _write_executable(bin_dir / "node", NODE_STUB)
@@ -446,6 +450,23 @@ def test_a_failing_block_fails_the_whole_run(tmp_path: Path, fail: str, message:
     assert message in proc.stdout + proc.stderr
 
 
+def test_dashboard_runs_installed_bins_when_npx_cannot_launch_a_large_scope(tmp_path: Path) -> None:
+    repo, bin_dir = _sandbox(tmp_path)
+    launcher = bin_dir / "npx"
+    launcher.rename(bin_dir / "installed-tool")
+    _write_executable(launcher, "#!/bin/sh\nexit 249\n")
+    for tool in ("prettier", "eslint"):
+        _write_executable(
+            repo / "litellm/ui/litellm-dashboard/node_modules/.bin" / tool,
+            '#!/bin/sh\nexec "$STUB_BIN/installed-tool" ' + tool + ' "$@"\n',
+        )
+    proc = _run(repo, bin_dir, {})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    failed = _run(repo, bin_dir, {"STUB_FAIL": "eslint"})
+    assert failed.returncode == 1
+    assert "Dashboard ESLint exited 1" in failed.stdout + failed.stderr
+
+
 def test_run_ends_with_a_summary_of_ran_and_skipped_blocks(tmp_path: Path) -> None:
     repo, bin_dir = _sandbox(tmp_path)
     proc = _run(repo, bin_dir, {})
@@ -690,7 +711,7 @@ def test_linked_worktree_hook_accepts_its_absolute_canonical_index(tmp_path: Pat
     try:
         hooks = linked / ".githooks"
         hooks.mkdir()
-        (linked / "litellm" / "ui" / "litellm-dashboard" / "node_modules").mkdir(parents=True)
+        (linked / "litellm" / "ui" / "litellm-dashboard" / "node_modules").mkdir(parents=True, exist_ok=True)
         index_marker = tmp_path / "linked-index"
         hook = hooks / "pre-commit"
         _write_executable(
