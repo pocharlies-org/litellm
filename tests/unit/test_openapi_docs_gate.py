@@ -14,6 +14,17 @@ import openapi_docs_gate as gate
 import pytest
 
 
+def test_base_native_build_never_reuses_candidate_cargo_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    candidate: Final = tmp_path / "candidate"
+    baseline: Final = tmp_path / "baseline" / "wt"
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(candidate / "target"))
+    with patch("openapi_docs_gate.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+        gate._install_base_native(baseline, candidate)
+    target: Final = Path(run.call_args.kwargs["env"]["CARGO_TARGET_DIR"])
+    assert target == baseline.parent / "cargo-target"
+    assert not target.is_relative_to(candidate)
+
+
 def test_base_counts_stops_when_the_native_build_fails(tmp_path: Path) -> None:
     parent: Final = tmp_path / "oa_base"
     parent.mkdir()

@@ -415,13 +415,13 @@ const MCPToolsViewer = ({
                           ["preflighting", "authorizing", "waiting", "exchanging"].includes(dbOAuthStatus)
                         }
                       >
-                        {dbOAuthStatus === "preflighting" && "Checking tunnel..."}
-                        {dbOAuthStatus === "waiting" && "Waiting for provider..."}
+                        {dbOAuthStatus === "preflighting" && t("mcpServers.tools.checkingTunnel")}
+                        {dbOAuthStatus === "waiting" && t("mcpServers.tools.waitingForProvider")}
                         {!["preflighting", "waiting"].includes(dbOAuthStatus) && t("mcpServers.tools.authorize")}
                       </Button>
                       {["preflighting", "authorizing", "waiting", "exchanging"].includes(dbOAuthStatus) && (
                         <Button size="sm" variant="outline" onClick={cancelDbOAuthFlow}>
-                          Cancel
+                          {t("mcpServers.tools.cancel")}
                         </Button>
                       )}
                     </div>

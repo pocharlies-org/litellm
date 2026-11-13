@@ -7,6 +7,7 @@ from typing import Final, Protocol, TypeAlias, cast  # noqa: TID251  # typed cor
 
 from mcp.types import CallToolResult
 from mcp.types import Tool as MCPTool
+from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from litellm._internal_context import with_service_target
 from litellm._logging import verbose_logger
@@ -24,6 +25,7 @@ from .mcp_bindings import CoreMCPBindings, ServerList, ToolList
 from .mcp_types import MCPServer, UserAPIKeyAuth
 
 CacheEntries: TypeAlias = dict[str, object]
+_CACHE_JSON: Final = TypeAdapter(JsonValue)
 
 
 class MemoryCache(Protocol):
@@ -62,7 +64,7 @@ class CoreMCPAdapter:
 
             await user_api_key_cache.async_set_cache(
                 key=key,
-                value=value,
+                value=value if isinstance(value, BaseModel) else _CACHE_JSON.validate_python(value),
                 ttl=LAZYMCP_CACHE_TTL_SECONDS,
             )
         except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome

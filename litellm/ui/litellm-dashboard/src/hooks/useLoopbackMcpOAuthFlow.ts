@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "react-i18next";
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { getMCPLoopbackOAuthStatus, markMCPLoopbackTunnelReady, startMCPLoopbackOAuth } from "@/components/networking";
 import { toast } from "@/lib/toast";
@@ -24,6 +25,7 @@ export const useLoopbackMcpOAuthFlow = ({
   setStatus,
   setError,
 }: LoopbackFlowOptions) => {
+  const { t } = useTranslation();
   const loopbackAbortRef = useRef<AbortController | null>(null);
   const loopbackWindowRef = useRef<Window | null>(null);
 
@@ -89,7 +91,7 @@ export const useLoopbackMcpOAuthFlow = ({
           popup.close();
           loopbackWindowRef.current = null;
           setStatus("success");
-          toast.success("Connected successfully");
+          toast.success(t("mcpOAuthFlow.connected"));
           onSuccess();
           return;
         }
@@ -108,7 +110,7 @@ export const useLoopbackMcpOAuthFlow = ({
     } finally {
       if (loopbackAbortRef.current === abortController) loopbackAbortRef.current = null;
     }
-  }, [accessToken, onSuccess, serverId, setError, setStatus]);
+  }, [accessToken, onSuccess, serverId, setError, setStatus, t]);
 
   useEffect(
     () => () => {

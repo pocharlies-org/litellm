@@ -1,6 +1,8 @@
 """Exercise the configured callback through LiteLLM's leaf-method dispatcher."""
 
 import json
+from types import ModuleType
+from typing import Final
 from unittest.mock import patch
 
 import pytest
@@ -12,8 +14,26 @@ from litellm.proxy.common_utils.callback_utils import initialize_callbacks_on_pr
 from litellm.proxy.hooks import portable_codex_agents as configured_module
 from litellm.proxy.utils import ProxyLogging
 from staticduo_litellm.compatibility.hooks import PortableCodexAgents
+from staticduo_litellm.compatibility.mcp import CoreMCPAdapter
 
 from tests.unit.proxy.hooks.test_portable_codex_agents import MemoryStore, call, tools
+
+
+@pytest.mark.asyncio
+async def test_mcp_adapter_roundtrips_its_json_catalog_and_skips_invalid_cache_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from litellm.proxy import proxy_server
+    from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
+
+    cache: Final = UserApiKeyCache()
+    monkeypatch.setattr(proxy_server, "user_api_key_cache", cache)
+    adapter: Final = CoreMCPAdapter(ModuleType("core"))
+    catalog: Final = {"servers": [], "description": "Available servers", "server_count": 0, "tool_count": 0}
+    await adapter.cache_set("lazymcp:valid", catalog)
+    assert await adapter.cache_get("lazymcp:valid") == catalog
+    await adapter.cache_set("lazymcp:invalid", object())
+    assert await adapter.cache_get("lazymcp:invalid") is None
 
 
 @pytest.mark.asyncio

@@ -2,7 +2,7 @@ import React from "react";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import MCPAppsPanel from "./MCPAppsPanel";
+import MCPAppsPanel, { OAuth2ConnectButton } from "./MCPAppsPanel";
 import { fetchMCPServers, listMCPTools } from "../networking";
 import type { MCPServer } from "../mcp_tools/types";
 import { setServerRootPath } from "@/lib/serverRootPath";
@@ -46,6 +46,32 @@ const renderPanel = () =>
       <MCPAppsPanel accessToken="tok" selectedServers={[]} onChange={vi.fn()} />
     </QueryClientProvider>,
   );
+
+describe("OAuth2ConnectButton translated cancellation", () => {
+  it.each(["badge", "button"] as const)("cancels a waiting connection from the %s variant", (variant) => {
+    const cancelOAuthFlow = vi.fn();
+    const waitingFlow = {
+      startOAuthFlow: vi.fn(),
+      cancelOAuthFlow,
+      status: "waiting",
+      error: null,
+    };
+    oauthHook.mockReturnValueOnce(waitingFlow);
+
+    render(
+      <OAuth2ConnectButton
+        server={{ server_id: "server-1", server_name: "Lovable" }}
+        accessToken="tok"
+        onConnect={vi.fn()}
+        variant={variant}
+      />,
+    );
+
+    expect(screen.getByText("Waiting for Lovable…")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: variant === "badge" ? "Cancel Lovable connection" : "Cancel" }));
+    expect(cancelOAuthFlow).toHaveBeenCalledOnce();
+  });
+});
 
 describe("MCPAppsPanel logos", () => {
   afterEach(() => {

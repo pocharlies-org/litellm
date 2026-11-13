@@ -578,7 +578,7 @@ const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, i
               {t("mcpServers.servers.tabs.connect")}
             </TabsTrigger>
             <TabsTrigger value="lazymcp-connect" className="flex-none rounded-none px-4 py-2">
-              LazyMCP Connect
+              {t("mcpServers.servers.tabs.lazyMcpConnect")}
             </TabsTrigger>
             {isAdminRole(userRole) && (
               <>

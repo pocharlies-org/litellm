@@ -982,6 +982,7 @@ async def get_filtered_server_tools(
     params: PaginatedRequestParams | None = None,
     record_listing: bool = False,
     listing_updates: ExitStack | None = None,
+    use_tool_list_cache: bool = True,
 ) -> tuple[ListToolsResult, ServerOutcome]:
     """Bound each server listing while preserving its scoped auth/catalog behavior."""
     with anyio.fail_after(MCP_TOOL_LISTING_TIMEOUT):
@@ -993,6 +994,7 @@ async def get_filtered_server_tools(
             params=params,
             record_listing=record_listing,
             listing_updates=listing_updates,
+            use_tool_list_cache=use_tool_list_cache,
         )
 
 

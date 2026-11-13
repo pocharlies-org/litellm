@@ -106,9 +106,7 @@ def _install_termination_handlers() -> None:
 def _install_base_native(worktree: Path, repo_root: Path) -> None:
     env: Final = {
         **os.environ,
-        "CARGO_TARGET_DIR": str(
-            Path(os.environ.get("CARGO_TARGET_DIR", repo_root / "litellm/rust" / "target")).resolve()
-        ),
+        "CARGO_TARGET_DIR": str((worktree.parent / "cargo-target").resolve()),
     }
     _run(
         [

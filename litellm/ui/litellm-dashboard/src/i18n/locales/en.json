@@ -9384,7 +9384,12 @@
       "tabs": {
         "all": "All",
         "connected": "Connected"
-      }
+      },
+      "cancel": "Cancel",
+      "cancelConnection": "Cancel {{name}} connection",
+      "connectServer": "Connect {{name}}",
+      "checkingTunnel": "Checking tunnel…",
+      "waitingForLovable": "Waiting for Lovable…"
     },
     "connectFlowBanner": {
       "defaultClient": "the application",
@@ -13257,7 +13262,8 @@
         "toolSearch": "Tool Search",
         "networkSettings": "Network Settings",
         "submitted": "Submitted MCPs",
-        "liveConnections": "Live Connections"
+        "liveConnections": "Live Connections",
+        "lazyMcpConnect": "LazyMCP Connect"
       },
       "searchPlaceholder": "Search by name, alias, URL, or ID",
       "resultCount": "{{shown}} of {{total}} servers",
@@ -14158,7 +14164,10 @@
         "title": "Tool Testing Playground",
         "emptyTitle": "Select a Tool to Test",
         "emptyDescription": "Choose a tool from the left sidebar to start testing its functionality with custom inputs."
-      }
+      },
+      "checkingTunnel": "Checking tunnel...",
+      "waitingForProvider": "Waiting for provider...",
+      "cancel": "Cancel"
     },
     "toolArgumentsForm": {
       "boolean": {

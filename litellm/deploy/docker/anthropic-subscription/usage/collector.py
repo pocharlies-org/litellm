@@ -18,7 +18,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 Json: TypeAlias = None | bool | int | float | str | list["Json"] | dict[str, "Json"]
 Transport: TypeAlias = Callable[[str], tuple[int, bytes]]
 MAX_BODY: Final = 262144
-SCOPED_WINDOWS: Final = ("seven_day_opus", "seven_day_sonnet", "seven_day_oauth_apps", "seven_day_cowork", "seven_day_omelette")
+SCOPED_WINDOWS: Final = (
+    "seven_day_opus",
+    "seven_day_sonnet",
+    "seven_day_oauth_apps",
+    "seven_day_cowork",
+    "seven_day_omelette",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,14 +118,20 @@ def credentials(home: Path) -> Credentials | Error:
 
 
 def request(token: str) -> tuple[int, bytes]:
-    connection: Final = http.client.HTTPSConnection("api.anthropic.com", timeout=15, context=ssl.create_default_context())
+    connection: Final = http.client.HTTPSConnection(
+        "api.anthropic.com", timeout=15, context=ssl.create_default_context()
+    )
     try:
-        connection.request("GET", "/api/oauth/usage", headers={
-            "Authorization": "Bearer " + token,
-            "anthropic-beta": "oauth-2025-04-20",
-            "User-Agent": "claude-usage/1.0",
-            "Accept": "application/json",
-        })
+        connection.request(
+            "GET",
+            "/api/oauth/usage",
+            headers={
+                "Authorization": "Bearer " + token,
+                "anthropic-beta": "oauth-2025-04-20",
+                "User-Agent": "claude-usage/1.0",
+                "Accept": "application/json",
+            },
+        )
         response: Final = connection.getresponse()
         return response.status, response.read(MAX_BODY + 1)
     finally:
@@ -161,10 +173,16 @@ def parse_usage(name: str, plan: str | None, raw: bytes) -> Profile:
         return Profile(name, plan, error=Error("usage_missing"))
     extra: Final = usage.get("extra_usage")
     enabled: Final = extra.get("is_enabled") if isinstance(extra, dict) else None
-    extra_usage: Final = ExtraUsage(
-        enabled if isinstance(enabled, bool) else None,
-        number(extra.get("monthly_limit")), number(extra.get("used_credits")), number(extra.get("utilization")),
-    ) if isinstance(extra, dict) else None
+    extra_usage: Final = (
+        ExtraUsage(
+            enabled if isinstance(enabled, bool) else None,
+            number(extra.get("monthly_limit")),
+            number(extra.get("used_credits")),
+            number(extra.get("utilization")),
+        )
+        if isinstance(extra, dict)
+        else None
+    )
     return Profile(name, plan, "ok", five, weekly, cast(tuple[tuple[str, Window | None], ...], scoped), extra_usage)
 
 
@@ -185,32 +203,58 @@ def fetch(name: str, home: Path, transport: Transport = request) -> Profile:
 
 
 def profile_json(profile: Profile) -> dict[str, object]:
-    return {**asdict(profile), "scoped_windows": {key: asdict(value) if value is not None else None
-                                                 for key, value in profile.scoped_windows}}
+    return {
+        **asdict(profile),
+        "scoped_windows": {key: asdict(value) if value is not None else None for key, value in profile.scoped_windows},
+    }
 
 
 def render_window(label: str, value: Window | None, timezone: ZoneInfo) -> str:
     if value is None:
         return f"  {label}: N/D"
-    reset: Final = dt.datetime.fromisoformat(value.reset_at).astimezone(timezone).strftime("%Y-%m-%d %H:%M %Z") \
-        if value.reset_at is not None else "N/D"
+    reset: Final = (
+        dt.datetime.fromisoformat(value.reset_at).astimezone(timezone).strftime("%Y-%m-%d %H:%M %Z")
+        if value.reset_at is not None
+        else "N/D"
+    )
     return f"  {label}: {value.used_percent:g}% usado, reinicia {reset}"
 
 
 def render(profile: Profile, timezone: ZoneInfo) -> str:
     title: Final = f"{profile.name} ({profile.plan or 'plan desconocido'})"
     if profile.error is not None:
-        login: Final = f"\n  Ejecuta: claude_{profile.name} auth login --claudeai" \
-            if profile.error.code in ("auth_missing", "auth_expired", "auth_rejected") else ""
+        login: Final = (
+            f"\n  Ejecuta: claude_{profile.name} auth login --claudeai"
+            if profile.error.code in ("auth_missing", "auth_expired", "auth_rejected")
+            else ""
+        )
         return f"{title}\n  No disponible: {profile.error.code}{login}"
-    scoped: Final = tuple(render_window(key.removeprefix("seven_day_"), value, timezone)
-                         for key, value in profile.scoped_windows if value is not None)
-    extra: Final = "activado" if profile.extra_usage is not None and profile.extra_usage.enabled is True else \
-        "desactivado" if profile.extra_usage is not None and profile.extra_usage.enabled is False else "N/D"
-    extra_percent: Final = f", {profile.extra_usage.utilization:g}% usado" \
-        if profile.extra_usage is not None and profile.extra_usage.utilization is not None else ""
-    return "\n".join((title, render_window("5 horas", profile.five_hour, timezone),
-                      render_window("Semana", profile.weekly, timezone), *scoped, f"  Uso extra: {extra}{extra_percent}"))
+    scoped: Final = tuple(
+        render_window(key.removeprefix("seven_day_"), value, timezone)
+        for key, value in profile.scoped_windows
+        if value is not None
+    )
+    extra: Final = (
+        "activado"
+        if profile.extra_usage is not None and profile.extra_usage.enabled is True
+        else "desactivado"
+        if profile.extra_usage is not None and profile.extra_usage.enabled is False
+        else "N/D"
+    )
+    extra_percent: Final = (
+        f", {profile.extra_usage.utilization:g}% usado"
+        if profile.extra_usage is not None and profile.extra_usage.utilization is not None
+        else ""
+    )
+    return "\n".join(
+        (
+            title,
+            render_window("5 horas", profile.five_hour, timezone),
+            render_window("Semana", profile.weekly, timezone),
+            *scoped,
+            f"  Uso extra: {extra}{extra_percent}",
+        )
+    )
 
 
 def profile_name(value: str) -> str:
@@ -223,8 +267,11 @@ def main(argv: tuple[str, ...] | None = None, transport: Transport = request) ->
     parser: Final = argparse.ArgumentParser(description="Claude subscription usage, without inference or token refresh")
     parser.add_argument("--json", action="store_true", help="emit schema-v1 JSON")
     parser.add_argument("--profile", "--account", action="append", type=profile_name, dest="profiles")
-    parser.add_argument("--profiles-dir", type=Path, default=Path(os.environ.get("CLAUDE_USAGE_PROFILES_DIR",
-                                                                                str(Path.home() / ".claude-homes"))))
+    parser.add_argument(
+        "--profiles-dir",
+        type=Path,
+        default=Path(os.environ.get("CLAUDE_USAGE_PROFILES_DIR", str(Path.home() / ".claude-homes"))),
+    )
     parser.add_argument("--timezone", default="Europe/Brussels")
     args: Final = parser.parse_args(argv, namespace=Options())
     try:
@@ -234,8 +281,17 @@ def main(argv: tuple[str, ...] | None = None, transport: Transport = request) ->
     names: Final = tuple(dict.fromkeys(args.profiles or ("staticduo", "defend1")))
     profiles: Final = tuple(fetch(name, args.profiles_dir / name, transport) for name in names)
     if args.json:
-        sys.stdout.write(json.dumps({"schema_version": 1, "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-                                     "profiles": tuple(profile_json(profile) for profile in profiles)}, allow_nan=False) + "\n")
+        sys.stdout.write(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                    "profiles": tuple(profile_json(profile) for profile in profiles),
+                },
+                allow_nan=False,
+            )
+            + "\n"
+        )
     else:
         sys.stdout.write("Claude usage\n\n" + "\n\n".join(render(profile, timezone) for profile in profiles) + "\n")
         sys.stdout.write("\nAnthropic publica porcentajes de cuota, no limites exactos de tokens\n")
