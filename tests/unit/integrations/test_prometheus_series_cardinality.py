@@ -5,7 +5,7 @@ from threading import Thread
 from typing import Final
 
 import pytest
-from prometheus_client import REGISTRY, CollectorRegistry, Counter, generate_latest
+from prometheus_client import REGISTRY, CollectorRegistry, Counter, Gauge, generate_latest
 
 import litellm
 from litellm.constants import PROMETHEUS_ADMITTED_SERIES_FILE_PREFIX
@@ -91,6 +91,19 @@ def _observe_latency(logger: PrometheusLogger, user: str) -> None:
         enum_values=UserAPIKeyLabelValues(user=user),
     )
     logger.litellm_request_total_latency_metric.labels(**labels).observe(0.5)
+
+
+@pytest.mark.parametrize("bounded", [False, True])
+def test_gauge_factory_preserves_the_requested_multiprocess_mode(monkeypatch, bounded: bool) -> None:
+    monkeypatch.setattr(litellm, "prometheus_metrics_max_series_per_metric", 2 if bounded else None)
+    logger: Final = PrometheusLogger()
+    gauge: Final = logger._create_metric_factory(Gauge)(
+        "test_latest_gauge", "Latest gauge reading", labelnames=("team",), multiprocess_mode="livemostrecent"
+    )
+    gauge.labels(team="one").set(7)
+    assert REGISTRY.get_sample_value("test_latest_gauge", {"team": "one"}) == 7
+    with pytest.raises(RuntimeError, match="mostrecent"):
+        gauge.labels(team="one").inc()
 
 
 def test_label_sets_past_the_cap_are_counted_on_one_other_series():

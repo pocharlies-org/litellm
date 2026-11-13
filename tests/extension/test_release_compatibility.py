@@ -25,7 +25,7 @@ from staticduo_litellm.compatibility.release_manifest import (
     load_manifest,
 )
 
-from scripts.check_staticduo_compatibility import check_candidate, check_wheel, extension_inventory
+from check_staticduo_compatibility import check_candidate, check_wheel, extension_inventory
 
 
 def test_reviewed_source_contract():
@@ -57,7 +57,7 @@ def test_missing_extension_module_rejected():
         check_interfaces(manifest, read)
 
 
-@pytest.mark.parametrize("core,extension", [("1.111.0", "0.1.0"), ("1.105.9", "0.1.0"), ("1.106.0", "0.2.0")])
+@pytest.mark.parametrize("core,extension", [("1.112.0", "0.1.0"), ("1.105.9", "0.1.0"), ("1.106.0", "0.2.0")])
 def test_version_mismatch_rejected(core, extension):
     with pytest.raises(CompatibilityError):
         check_versions(load_manifest(), {"litellm": core, "staticduo-litellm": extension})
@@ -65,7 +65,10 @@ def test_version_mismatch_rejected(core, extension):
 
 @pytest.mark.parametrize(
     "core",
-    ["1.106.0", "1.106.99", "1.107.0", "1.107.99", "1.108.0", "1.108.99", "1.109.0", "1.109.99", "1.110.0", "1.110.99"],
+    [
+        "1.106.0", "1.106.99", "1.107.0", "1.107.99", "1.108.0", "1.108.99",
+        "1.109.0", "1.109.99", "1.110.0", "1.110.99", "1.111.0", "1.111.99",
+    ],
 )
 def test_reviewed_minor_and_patch_releases_allowed(core):
     assert check_versions(load_manifest(), {"litellm": core, "staticduo-litellm": "0.1.0"}) is None
@@ -138,7 +141,7 @@ def make_wheel(tmp_path, *, omit=None, version="0.1.0"):
     with zipfile.ZipFile(wheel, "w") as archive:
         archive.writestr("staticduo_litellm-0.1.0.dist-info/METADATA", f"Name: staticduo-litellm\nVersion: {version}\n")
         for name in extension_inventory(ROOT):
-            path = "extensions/staticduo-litellm/src/" + name
+            path = "litellm/extensions/staticduo-litellm/src/" + name
             if name != omit:
                 archive.writestr(name, (ROOT / path).read_bytes())
     return wheel
@@ -167,7 +170,7 @@ def test_current_source_and_historical_provider_provenance():
 
 
 def test_declared_historical_provider_hash_rejected(monkeypatch):
-    from scripts import check_staticduo_compatibility as gate
+    import check_staticduo_compatibility as gate
 
     original = gate.git
 
@@ -225,7 +228,7 @@ def test_critical_interface_missing_rejected(symbol):
 
 
 def test_release_rejects_catalog_source_tampering(tmp_path, monkeypatch):
-    from scripts import staticduo_release as release
+    import staticduo_release as release
 
     manifest = load_manifest()
     monkeypatch.setattr(
@@ -252,14 +255,15 @@ def test_release_rejects_catalog_source_tampering(tmp_path, monkeypatch):
 
 
 def test_complete_release_binds_catalog_wheel_and_native(tmp_path, monkeypatch):
-    from scripts import generate_staticduo_catalog as generator
-    from scripts import staticduo_release as release
+    import generate_staticduo_catalog as generator
+    import staticduo_release as release
 
     candidate = check_candidate(ROOT, load_manifest().upstream_baseline_commit)
     monkeypatch.setattr(release, "check_candidate", lambda *args: candidate)
 
     def source_git(repo, *arguments):
         if arguments[0] == "rev-parse":
+            assert arguments[1] == f"{candidate.candidate_revision}:litellm/rust"
             return b"a" * 40
         path = arguments[1].split(":", 1)[1]
         return (ROOT / path).read_bytes()
@@ -321,8 +325,8 @@ def test_wheel_frozen_candidate_inventory_rejects_worktree_delta(tmp_path):
 def test_catalog_self_declared_hash_cannot_hide_wrong_generated_output(tmp_path, monkeypatch):
     import hashlib
 
-    from scripts import generate_staticduo_catalog as generator
-    from scripts import staticduo_release as release
+    import generate_staticduo_catalog as generator
+    import staticduo_release as release
 
     candidate = check_candidate(ROOT, load_manifest().upstream_baseline_commit)
     monkeypatch.setattr(release, "check_candidate", lambda *args: candidate)
@@ -348,11 +352,21 @@ def test_catalog_self_declared_hash_cannot_hide_wrong_generated_output(tmp_path,
 def test_baker_rejects_installed_source_and_catalog_drift(tmp_path, monkeypatch):
     from staticduo_litellm.compatibility import release_manifest as contracts
 
-    from scripts import generate_staticduo_catalog as generator
-    from scripts import staticduo_release as release
-    from scripts.check_staticduo_compatibility import inventory_sha256
+    import generate_staticduo_catalog as generator
+    import staticduo_release as release
+    from check_staticduo_compatibility import inventory_sha256
 
-    source = release.prepare_source(ROOT, "upstream/main", "HEAD")
+    candidate = check_candidate(ROOT, "upstream/main")
+    monkeypatch.setattr(release, "check_candidate", lambda *args: candidate)
+
+    def source_git(repo, *arguments):
+        if arguments[0] == "rev-parse":
+            assert arguments[1] == f"{candidate.candidate_revision}:litellm/rust"
+            return b"a" * 40
+        return (ROOT / arguments[1].split(":", 1)[1]).read_bytes()
+
+    monkeypatch.setattr(release, "git", source_git)
+    source = release.prepare_source(ROOT, "upstream/main", "candidate")
     inventory = extension_inventory(ROOT)
     source = source.model_copy(
         update={
@@ -364,7 +378,7 @@ def test_baker_rejects_installed_source_and_catalog_drift(tmp_path, monkeypatch)
     paths = []
     for name in inventory:
         path = metadata.PackagePath(name)
-        path.dist = SimpleNamespace(locate_file=lambda item: ROOT / "extensions/staticduo-litellm/src" / str(item))
+        path.dist = SimpleNamespace(locate_file=lambda item: ROOT / "litellm/extensions/staticduo-litellm/src" / str(item))
         paths.append(path)
     monkeypatch.setattr(contracts.metadata, "files", lambda name: paths)
     monkeypatch.setattr(
@@ -394,7 +408,7 @@ def test_baker_rejects_installed_source_and_catalog_drift(tmp_path, monkeypatch)
 
 
 def test_prepare_source_cli_rejects_mixed_artifacts_and_release_requires_artifacts(monkeypatch, tmp_path):
-    from scripts import staticduo_release as release
+    import staticduo_release as release
 
     base = [
         "release",

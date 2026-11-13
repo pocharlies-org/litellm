@@ -1,9 +1,10 @@
 import asyncio
 import json
 import unittest.mock as mock
+from typing import Final
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from litellm_enterprise.enterprise_callbacks.send_emails.endpoints import (
     _get_email_settings,
@@ -22,6 +23,18 @@ from litellm_enterprise.types.enterprise_callbacks.send_emails import (
 
 from litellm._service_logger import ServiceTypes
 from tests.unit.proxy.db.fake_prisma_engine import engine_call
+
+
+def test_reset_email_settings_schema_documents_optional_body_and_message_response() -> None:
+    app: Final = FastAPI()
+    app.include_router(router)
+    spec: Final = app.openapi()
+    operation: Final = spec["paths"]["/email/event_settings/reset"]["post"]
+    assert operation["requestBody"]["required"] is False
+    assert operation["requestBody"]["content"]["application/json"]["schema"]["type"] == "object"
+    response: Final = operation["responses"]["200"]["content"]["application/json"]["schema"]
+    assert response["type"] == "object"
+    assert response["additionalProperties"] == {"type": "string"}
 
 
 # Mock user_api_key_auth dependency

@@ -14,11 +14,14 @@ from litellm.rust_bridge import diagnostics
 
 REDACTED: Final = "REDACTED"
 
+_PEM_PRIVATE_KEY_BLOCK: Final = r"-----BEGIN[A-Z \-]*PRIVATE KEY-----[\s\S]*?-----END[A-Z \-]*PRIVATE KEY-----"
+_CONNECTION_CREDENTIALS: Final = r"(?<=://)[^\s'\":]{0,4096}:[^\s'\"]{1,4096}(?=@)"
 
-def _build_secret_patterns() -> "re.Pattern[str]":
+
+def _build_secret_patterns(*, connection_credentials: bool = True) -> "re.Pattern[str]":
     patterns: Final[list[str]] = [
         # PEM private key / certificate blocks
-        r"-----BEGIN[A-Z \-]*PRIVATE KEY-----[\s\S]*?-----END[A-Z \-]*PRIVATE KEY-----",
+        _PEM_PRIVATE_KEY_BLOCK,
         # GCP OAuth2 access tokens (ya29.*)
         r"\bya29\.[A-Za-z0-9_.~+/-]+",
         # Credential %s formatting (space separator, no key= prefix)
@@ -53,7 +56,7 @@ def _build_secret_patterns() -> "re.Pattern[str]":
         # Database connection string credentials (scheme://user:pass@host).
         # The user half stops at the ":" separator and both halves are length-capped,
         # so a long attacker-supplied URL cannot backtrack quadratically.
-        r"(?<=://)[^\s'\":]{0,4096}:[^\s'\"]{1,4096}(?=@)",
+        _CONNECTION_CREDENTIALS,
         # Databricks personal access tokens
         r"dapi[0-9a-f]{32}",
         # Module-level provider keys logged as litellm.<provider>_key=<value>
@@ -81,14 +84,19 @@ def _build_secret_patterns() -> "re.Pattern[str]":
         # Full JSON service-account blobs (single-line and multi-line)
         r'\{[^{}]*"type"\s*:\s*"service_account"[^{}]*(?:\{[^{}]*\}[^{}]*)*\}',
     ]
-    return re.compile("|".join(patterns), re.IGNORECASE)
+    return re.compile(
+        "|".join(pattern for pattern in patterns if connection_credentials or pattern != _CONNECTION_CREDENTIALS),
+        re.IGNORECASE,
+    )
 
 
 _SECRET_RE: Final = _build_secret_patterns()
+_SECRET_WITHOUT_CONNECTION_RE: Final = _build_secret_patterns(connection_credentials=False)
 
 
 def python_redact_string(value: str) -> str:
-    return _SECRET_RE.sub(REDACTED, value)
+    pattern: Final = _SECRET_RE if "@" in value else _SECRET_WITHOUT_CONNECTION_RE
+    return pattern.sub(REDACTED, value)
 
 
 _python_redact_string = python_redact_string
@@ -97,6 +105,57 @@ _python_redact_string = python_redact_string
 def redact_string(value: str) -> str:
     """Scrub known secret/credential patterns from *value* and return the result."""
     return diagnostics.run(lambda native: native.redact_text(value), lambda: python_redact_string(value))
+
+
+_TOKEN_SHAPES: Final = (
+    r"ya29\.[A-Za-z0-9_.~+/-]{20,}",
+    r"(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+    rf"sk-[A-Za-z0-9\-_]{{{MINIMUM_CUSTOM_KEY_LENGTH - len('sk-')},}}",
+    r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{24,}",
+    r"AIza[0-9A-Za-z\-_]{35}",
+    r"dapi[0-9a-f]{32}\b",
+    r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}",
+    r"github_pat_[A-Za-z0-9_]{82}",
+    r"glpat-[A-Za-z0-9\-_]{20,}",
+    r"lin_api_[A-Za-z0-9]{40}\b",
+    r"xox[abposr]-[A-Za-z0-9-]{10,}",
+    r"hf_[A-Za-z0-9]{34,}",
+    r"npm_[A-Za-z0-9]{36}\b",
+    r"pypi-AgEIcHlwaS5vcmc[A-Za-z0-9\-_]{50,}",
+    r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])",
+    r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
+)
+# Tokens start at a word boundary or right after a JSON escape like "\n", since tool output is often serialized JSON
+_TOKEN_START: Final = r"(?:(?<!\w)|(?<=\\[nrt])|(?<=\\u[0-9A-Fa-f]{4}))"
+_TOKEN_PEM_PRIVATE_KEY_BLOCK: Final = (
+    r"-----BEGIN(?:[A-Z ]|-(?!----))*?PRIVATE KEY-----"
+    r"(?:[^-]|-(?!----))*?-----END(?:[A-Z ]|-(?!----))*?PRIVATE KEY-----"
+)
+_NON_JWT_TOKEN_RE: Final = re.compile(
+    f"{_TOKEN_PEM_PRIVATE_KEY_BLOCK}|{_TOKEN_START}(?:{'|'.join(_TOKEN_SHAPES[:-1])})"
+)
+_DOTTED_TOKEN: Final = f"{_TOKEN_START}(?:{_TOKEN_SHAPES[0]}|{_TOKEN_SHAPES[-2]})"
+# Consume failed JWT headers once, including dotted keys and their boundary so the second pass sees them whole.
+_UNMATCHED_JWT: Final = (
+    rf"(?P<unmatched_jwt>eyJ(?:(?!-----BEGIN|{_DOTTED_TOKEN})[A-Za-z0-9_-])*"
+    rf"(?:{_DOTTED_TOKEN})?[^A-Za-z0-9_-]?)"
+)
+_TOKEN_RE: Final = re.compile(f"{_NON_JWT_TOKEN_RE.pattern}|{_TOKEN_START}(?:{_TOKEN_SHAPES[-1]}|{_UNMATCHED_JWT})")
+
+
+def redact_tokens(value: str, replacement: str = REDACTED) -> str:
+    """Replace substrings shaped like a credential (provider key prefixes, JWTs, PEM private keys).
+
+    Unlike redact_string() this never matches on surrounding words such as ``password:`` or ``Basic``,
+    so it is safe to run over free-form prompt and tool content.
+    """
+
+    def replace(match: re.Match[str]) -> str:
+        if match.lastgroup == "unmatched_jwt":
+            return _NON_JWT_TOKEN_RE.sub(replacement, match.group())
+        return match.expand(replacement)
+
+    return _TOKEN_RE.sub(replace, value)
 
 
 _UNIX_SYSTEM_PATH: Final = r"/(?:etc|var|opt|usr|home|root|private|Users|tmp|mnt|srv)/[^\s'\"\)\]}>,]+"
