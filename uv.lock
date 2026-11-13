@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.10, <3.16"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -5035,7 +5035,7 @@ wheels = [
 
 [[package]]
 name = "litellm"
-version = "1.110.0"
+version = "1.111.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
@@ -5369,8 +5369,8 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.0.0,<5.0" },
     { name = "keyring", marker = "extra == 'cli'", specifier = ">=25.6.0,<26.0" },
     { name = "langfuse", marker = "extra == 'proxy-runtime'", specifier = ">=4.7,<5.0" },
-    { name = "litellm-enterprise", marker = "extra == 'proxy'", editable = "enterprise" },
-    { name = "litellm-proxy-extras", marker = "extra == 'proxy'", editable = "litellm-proxy-extras" },
+    { name = "litellm-enterprise", marker = "extra == 'proxy'", editable = "litellm/enterprise" },
+    { name = "litellm-proxy-extras", marker = "extra == 'proxy'", editable = "litellm/proxy-extras" },
     { name = "llm-sandbox", marker = "extra == 'proxy-runtime'", specifier = ">=0.3.39,<1.0" },
     { name = "mangum", marker = "extra == 'proxy-runtime'", specifier = ">=0.17.0,<1.0" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3.0,<3" },
@@ -5422,8 +5422,8 @@ requires-dist = [
     { name = "soundfile", marker = "extra == 'proxy'", specifier = ">=0.12.1,<1.0" },
     { name = "soundfile", marker = "extra == 'stt-nvidia-riva'", specifier = ">=0.12.1" },
     { name = "starlette", marker = "extra == 'proxy'", specifier = ">=1.0.1,<2.0" },
-    { name = "staticduo-litellm", editable = "extensions/staticduo-litellm" },
-    { name = "staticduo-litellm", extras = ["proxy"], marker = "extra == 'proxy'", editable = "extensions/staticduo-litellm" },
+    { name = "staticduo-litellm", editable = "litellm/extensions/staticduo-litellm" },
+    { name = "staticduo-litellm", extras = ["proxy"], marker = "extra == 'proxy'", editable = "litellm/extensions/staticduo-litellm" },
     { name = "tiktoken", marker = "python_full_version < '3.14'", specifier = ">=0.8.0,<1.0" },
     { name = "tiktoken", marker = "python_full_version == '3.14.*'", specifier = ">=0.12.0,<1.0" },
     { name = "tiktoken", marker = "python_full_version >= '3.15'", specifier = ">=0.14.0,<1.0" },
@@ -5578,18 +5578,18 @@ provides-extras = ["test"]
 
 [[package]]
 name = "litellm-enterprise"
-version = "0.1.83"
-source = { editable = "enterprise" }
+version = "0.1.84"
+source = { editable = "litellm/enterprise" }
 
 [[package]]
 name = "litellm-proxy"
 version = "1.109.0"
-source = { editable = "packaging/litellm-proxy" }
+source = { editable = "litellm/packaging/litellm-proxy" }
 
 [[package]]
 name = "litellm-proxy-extras"
-version = "0.4.114"
-source = { editable = "litellm-proxy-extras" }
+version = "0.4.115"
+source = { editable = "litellm/proxy-extras" }
 dependencies = [
     { name = "psycopg" },
     { name = "psycopg-binary" },
@@ -10884,7 +10884,7 @@ wheels = [
 [[package]]
 name = "staticduo-litellm"
 version = "0.1.0"
-source = { editable = "extensions/staticduo-litellm" }
+source = { editable = "litellm/extensions/staticduo-litellm" }
 dependencies = [
     { name = "httpx", extra = ["http2"] },
     { name = "openai" },

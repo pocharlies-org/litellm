@@ -1,4 +1,4 @@
-"""Tests for scripts/type_discipline_gate.py.
+"""Tests for litellm/scripts/type_discipline_gate.py.
 
 The gate compares each LIT rule's codebase count against the merge-base count, so
 what is pinned here is the identity that keys those base counts and the diff scan
@@ -40,13 +40,7 @@ def test_parse_changed_lines_groups_hunks_under_their_own_file() -> None:
 
 
 def test_parse_changed_lines_handles_several_hunks_in_one_file() -> None:
-    diff: Final = (
-        "+++ b/litellm/a.py\n"
-        "@@ -0,0 +1,2 @@\n"
-        "+a\n"
-        "@@ -9,0 +20,1 @@\n"
-        "+b\n"
-    )
+    diff: Final = "+++ b/litellm/a.py\n@@ -0,0 +1,2 @@\n+a\n@@ -9,0 +20,1 @@\n+b\n"
     assert gate.parse_changed_lines(diff)["litellm/a.py"] == {1, 2, 20}
 
 
@@ -62,3 +56,27 @@ def test_introduced_keeps_only_violations_on_changed_lines() -> None:
     )
     kept: Final = gate.introduced(violations, {"litellm/a.py": {3}})
     assert kept == [gate.Violation("litellm/a.py", 3, "LIT006")]
+
+
+def test_relocating_extension_preserves_each_violation_once(tmp_path: Path) -> None:
+    extension: Final = tmp_path / "extensions/staticduo-litellm/src/example.py"
+    extension.parent.mkdir(parents=True)
+    extension.write_text("value = []\n")
+    (tmp_path / "litellm").mkdir()
+    before: Final = gate._check(tmp_path, gate.CHECKER)
+    relocated: Final = tmp_path / "litellm/extensions"
+    (tmp_path / "extensions").rename(relocated)
+    after: Final = gate._check(tmp_path, gate.CHECKER)
+    assert before
+    assert tuple(item.code for item in before) == tuple(item.code for item in after)
+    assert all(item.file.startswith("litellm/extensions/") for item in after)
+
+
+def test_relocated_deploy_keeps_its_existing_exemption_without_exempting_extension(tmp_path: Path) -> None:
+    for name in ("litellm/deploy/tool.py", "litellm/extensions/staticduo-litellm/src/example.py"):
+        path: Final = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("value = []\n")
+    violations: Final = gate._check(tmp_path, gate.CHECKER)
+    assert violations
+    assert {item.file for item in violations} == {"litellm/extensions/staticduo-litellm/src/example.py"}

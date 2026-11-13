@@ -20,7 +20,7 @@ def test_wheel_contains_policies_and_runs_without_litellm(tmp_path: Path):
     wheel = next((tmp_path / "wheels").glob("*.whl"))
     with zipfile.ZipFile(wheel) as archive:
         packaged = frozenset(archive.namelist())
-        source = root / "extensions/staticduo-litellm/src"
+        source = root / "litellm/extensions/staticduo-litellm/src"
         modules = frozenset(
             path.relative_to(source).as_posix()
             for path in (source / "staticduo_litellm").rglob("*")

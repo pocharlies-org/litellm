@@ -58,7 +58,7 @@ def test_explicit_row_deletion_and_fresh_reload():
 def test_build_generator_has_deterministic_provenance_and_preserves_source(tmp_path):
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("catalog_generator", ROOT / "scripts/generate_staticduo_catalog.py")
+    spec = importlib.util.spec_from_file_location("catalog_generator", ROOT / "litellm/scripts/generate_staticduo_catalog.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     source = ROOT / "model_prices_and_context_window.json"
