@@ -11,6 +11,7 @@ from pydantic import JsonValue, TypeAdapter
 import litellm
 from litellm._logging import verbose_logger
 from litellm.exceptions import AuthenticationError
+from litellm.litellm_core_utils.asyncify import asyncify
 from litellm.litellm_core_utils.core_helpers import drops_unsupported_params
 from litellm.llms.anthropic import oauth_policy
 from litellm.llms.anthropic.count_tokens.handler import AnthropicCountTokensHandler
@@ -19,8 +20,12 @@ from litellm.llms.anthropic.count_tokens.transformation import (
     AnthropicCountFields,
     ChatCountTranslationError,
     anthropic_count_fields,
+    messages_count_options,
 )
-from litellm.llms.base_llm.base_utils import BaseTokenCounter, deployment_timeout
+from litellm.llms.base_llm.base_utils import (
+    BaseTokenCounter,
+    deployment_timeout,
+)
 from litellm.types.utils import CountContextManagement, LlmProviders, TokenCountMessagesFormat, TokenCountResponse
 
 # Global handler instance - reuse across all token counting requests
@@ -73,15 +78,13 @@ class AnthropicTokenCounter(BaseTokenCounter):
         Returns:
             TokenCountResponse with token count, or None if counting fails
         """
-        from litellm.llms.anthropic.common_utils import AnthropicError, AnthropicModelInfo
-
         litellm_params: Final = _COUNT_PARAMS.validate_python(
             deployment.get("litellm_params", _EMPTY_COUNT_PARAMS) if deployment else _EMPTY_COUNT_PARAMS
         )
         managed: Final = oauth_policy.is_anthropic_oauth_managed(litellm_params)
         if not messages and not managed:
             return None
-        if managed and messages is None:
+        if messages is None:
             return TokenCountResponse(
                 total_tokens=0,
                 request_model=request_model,
@@ -93,6 +96,7 @@ class AnthropicTokenCounter(BaseTokenCounter):
             )
 
         from litellm.llms.anthropic.chat.transformation import AnthropicConfig
+        from litellm.llms.anthropic.messages.native.transformation import AnthropicMessagesConfig
 
         match translated := await anthropic_count_fields(
             model_to_use, messages, system, tools, messages_format, AnthropicConfig(), chat_params
@@ -100,21 +104,54 @@ class AnthropicTokenCounter(BaseTokenCounter):
             case ChatCountTranslationError():
                 return translated.response(request_model, model_to_use, "anthropic_api")
             case AnthropicCountFields():
-                return await self.count_tokens(
+                return await self._count(
                     model_to_use=model_to_use,
-                    messages=[dict(message) for message in translated.messages],
-                    contents=contents,
-                    deployment=deployment,
+                    messages=translated.messages,
+                    litellm_params=litellm_params,
                     request_model=request_model,
-                    tools=[dict(tool) for tool in translated.tools] if translated.tools is not None else None,
+                    tools=translated.tools,
                     system=translated.system,
-                    messages_format="anthropic",
-                    output_format=output_format,
-                    context_management=context_management,
                     count_options=translated.options,
+                    context_management=context_management,
                 )
             case None:
                 pass
+
+        match options := await asyncify(messages_count_options)(
+            AnthropicMessagesConfig(),
+            model_to_use,
+            messages,
+            count_options,
+            litellm_params,
+        ):
+            case ChatCountTranslationError():
+                return options.response(request_model, model_to_use, "anthropic_api")
+            case _:
+                return await self._count(
+                    model_to_use=model_to_use,
+                    messages=messages,
+                    litellm_params=litellm_params,
+                    request_model=request_model,
+                    tools=tools,
+                    system=system,
+                    count_options=options,
+                    context_management=context_management,
+                )
+
+    async def _count(
+        self,
+        model_to_use: str,
+        messages: Sequence[Mapping[str, JsonValue]],
+        litellm_params: Mapping[str, object],
+        request_model: str,
+        tools: Sequence[Mapping[str, JsonValue]] | None,
+        system: JsonValue,
+        count_options: Mapping[str, JsonValue],
+        context_management: CountContextManagement | None,
+    ) -> TokenCountResponse | None:
+        from litellm.llms.anthropic.common_utils import AnthropicError, AnthropicModelInfo
+
+        managed: Final = oauth_policy.is_anthropic_oauth_managed(litellm_params)
 
         try:
             from litellm.llms.anthropic.native_transport import is_anthropic_native_sdk
