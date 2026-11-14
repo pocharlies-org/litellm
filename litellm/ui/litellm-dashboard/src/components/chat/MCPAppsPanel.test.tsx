@@ -176,7 +176,8 @@ const renderConnectPanel = (connectMode: boolean, selectedServers: string[] = []
 describe("MCPAppsPanel connected-app reachability (LIT-4861)", () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    oauthHook.mockReturnValue({ startOAuthFlow: vi.fn(), cancelOAuthFlow: vi.fn(), status: "idle", error: null });
+    const idleFlow = { startOAuthFlow: vi.fn(), cancelOAuthFlow: vi.fn(), status: "idle", error: null };
+    oauthHook.mockReturnValue(idleFlow);
   });
 
   it("requests the connected-app view and hides unreachable servers in connect mode", async () => {
