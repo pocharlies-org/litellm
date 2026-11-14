@@ -473,13 +473,9 @@ async def test_count_tokens_without_oauth_preserves_generic_counter():
     assert response.json() == {"input_tokens": 999}
     assert isinstance(generic_counter.await_args.kwargs["user_api_key_dict"], UserAPIKeyAuth)
     assert generic_counter.await_args.kwargs["call_endpoint"] is True
-    assert generic_counter.await_args.kwargs["request"].model_dump() == {
+    assert generic_counter.await_args.kwargs["request"].model_dump(exclude_none=True) == {
         "model": "subscription-alias",
-        "prompt": None,
         "messages": [{"role": "user", "content": "hi"}],
-        "contents": None,
-        "tools": None,
-        "system": None,
     }
 
 

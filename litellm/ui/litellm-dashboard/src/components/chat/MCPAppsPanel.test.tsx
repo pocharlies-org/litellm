@@ -17,6 +17,7 @@ vi.mock("../networking", () => ({
 }));
 
 vi.mock("@/hooks/useUserMcpOAuthFlow", () => ({
+  pendingUserMcpOAuthServerId: () => null,
   useUserMcpOAuthFlow: (options: unknown) => oauthHook(options),
 }));
 
@@ -68,7 +69,7 @@ describe("OAuth2ConnectButton translated cancellation", () => {
     );
 
     expect(screen.getByText("Waiting for Lovable…")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: variant === "badge" ? "Cancel Lovable connection" : "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel Lovable connection" }));
     expect(cancelOAuthFlow).toHaveBeenCalledOnce();
   });
 });
@@ -174,7 +175,9 @@ const renderConnectPanel = (connectMode: boolean, selectedServers: string[] = []
 
 describe("MCPAppsPanel connected-app reachability (LIT-4861)", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    const idleFlow = { startOAuthFlow: vi.fn(), cancelOAuthFlow: vi.fn(), status: "idle", error: null };
+    oauthHook.mockReturnValue(idleFlow);
   });
 
   it("requests the connected-app view and hides unreachable servers in connect mode", async () => {
@@ -186,7 +189,7 @@ describe("MCPAppsPanel connected-app reachability (LIT-4861)", () => {
     expect(await screen.findByText("reachable_srv")).toBeInTheDocument();
     expect(vi.mocked(fetchMCPServers)).toHaveBeenCalledWith("tok", undefined, true);
     expect(screen.queryByText("unreachable_srv")).not.toBeInTheDocument();
-    expect(screen.getByText("Connected (1)")).toBeInTheDocument();
+    expect(screen.getByText("On (2)")).toBeInTheDocument();
     expect(screen.getByText("service_tool")).toBeInTheDocument();
     expect(screen.queryByText("Connect", { exact: true })).not.toBeInTheDocument();
     const toolCountFetchedIds = vi.mocked(listMCPTools).mock.calls.map((call) => call[1]);
@@ -280,7 +283,7 @@ describe("MCPAppsPanel connected-app reachability (LIT-4861)", () => {
     expect(screen.getByText("reachable_srv")).toBeInTheDocument();
   });
 
-  it("does not select a server whose Connect finishes after a refetch removed it", async () => {
+  it("does not restore a revoked server when its tool request finishes after a refetch", async () => {
     vi.mocked(fetchMCPServers).mockResolvedValueOnce(revocable(true)).mockResolvedValueOnce(revocable(false));
     vi.mocked(listMCPTools).mockResolvedValue({ tools: [] });
 
@@ -288,12 +291,13 @@ describe("MCPAppsPanel connected-app reachability (LIT-4861)", () => {
     const client = newClient();
     const { rerender } = render(<ConnectPanel token="tok" onChange={onChange} client={client} />);
 
-    fireEvent.click(await screen.findByText("revoked_srv"));
-    expect(await screen.findByRole("heading", { name: "revoked_srv" })).toBeInTheDocument();
+    await screen.findByText("revoked_srv");
+    await waitFor(() => expect(listMCPTools).toHaveBeenCalledWith("tok", "s-drop"));
 
     let finishConnect: (result: { tools: never[] }) => void = () => {};
     vi.mocked(listMCPTools).mockImplementationOnce(() => new Promise((resolve) => (finishConnect = resolve)));
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    fireEvent.click(screen.getByText("revoked_srv"));
+    expect(await screen.findByRole("heading", { name: "revoked_srv" })).toBeInTheDocument();
 
     rerender(<ConnectPanel token="tok-refreshed" onChange={onChange} client={client} />);
     await waitFor(() => expect(screen.queryByRole("heading", { name: "revoked_srv" })).not.toBeInTheDocument());
@@ -304,10 +308,10 @@ describe("MCPAppsPanel connected-app reachability (LIT-4861)", () => {
 
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.queryByText("revoked_srv")).not.toBeInTheDocument();
-    expect(screen.getByText("Connected", { exact: false })).toHaveTextContent("Connected");
+    expect(screen.getByRole("tab", { name: "On (1)" })).toBeInTheDocument();
   });
 
-  it("does not select a server when Connect resolves in the same tick the refetch drops it", async () => {
+  it("does not restore a revoked server when tools resolve in the same tick as a refetch", async () => {
     let finishRefetch: (servers: MCPServer[]) => void = () => {};
     vi.mocked(fetchMCPServers)
       .mockResolvedValueOnce(revocable(true))
@@ -318,12 +322,13 @@ describe("MCPAppsPanel connected-app reachability (LIT-4861)", () => {
     const client = newClient();
     const { rerender } = render(<ConnectPanel token="tok" onChange={onChange} client={client} />);
 
-    fireEvent.click(await screen.findByText("revoked_srv"));
-    expect(await screen.findByRole("heading", { name: "revoked_srv" })).toBeInTheDocument();
+    await screen.findByText("revoked_srv");
+    await waitFor(() => expect(listMCPTools).toHaveBeenCalledWith("tok", "s-drop"));
 
     let finishConnect: (result: { tools: never[] }) => void = () => {};
     vi.mocked(listMCPTools).mockImplementationOnce(() => new Promise((resolve) => (finishConnect = resolve)));
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    fireEvent.click(screen.getByText("revoked_srv"));
+    expect(await screen.findByRole("heading", { name: "revoked_srv" })).toBeInTheDocument();
 
     rerender(<ConnectPanel token="tok-refreshed" onChange={onChange} client={client} />);
 

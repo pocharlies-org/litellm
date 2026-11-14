@@ -116,7 +116,10 @@ class AnthropicCountTokensHandler(AnthropicCountTokensConfig):
                 native_connection.headers
                 if native_connection is not None
                 else self.get_count_tokens_headers(
-                    resolved_auth_header or MappingProxyType({}), messages, context_management
+                    resolved_auth_header or MappingProxyType({}),
+                    messages,
+                    context_management,
+                    request_body.get("thinking"),
                 )
             )
             client_beta: Final = next(
