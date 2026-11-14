@@ -465,7 +465,7 @@ def test_a_registration_document_reads_as_its_rows_without_the_rules_block(encod
     "body", [b"not json", b"[1, 2]", b'{"lit-url-model": "not a row"}'], ids=["text", "list", "row"]
 )
 def test_a_registration_document_that_is_not_an_object_of_rows_is_a_value_error(body: bytes):
-    with pytest.raises(ValueError, match="."):
+    with pytest.raises(ValueError, match=r".+"):
         registration_rows(body)
 
 

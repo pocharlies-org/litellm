@@ -1498,10 +1498,11 @@ def test_reset_budget_windows_paginates_key_rows_with_raw_sql(monkeypatch):
         if '"LiteLLM_VerificationToken"' in call.args[0]
     ]
     assert len(key_calls) == 2
-    assert "ORDER BY token ASC LIMIT $1" in key_calls[0].args[0]
-    assert key_calls[0].args[1:] == (2,)
+    assert "token > $1" in key_calls[0].args[0]
+    assert "ORDER BY token LIMIT $2" in key_calls[0].args[0]
+    assert key_calls[0].args[1:] == ("", 2)
     assert "token > $1" in key_calls[1].args[0]
-    assert "ORDER BY token ASC LIMIT $2" in key_calls[1].args[0]
+    assert "ORDER BY token LIMIT $2" in key_calls[1].args[0]
     assert key_calls[1].args[1:] == ("key-2", 2)
 
 
@@ -1533,10 +1534,11 @@ def test_reset_budget_windows_paginates_team_rows_with_raw_sql(monkeypatch):
         call for call in prisma_client.db.query_raw.await_args_list if '"LiteLLM_TeamTable"' in call.args[0]
     ]
     assert len(team_calls) == 2
-    assert "ORDER BY team_id ASC LIMIT $1" in team_calls[0].args[0]
-    assert team_calls[0].args[1:] == (2,)
+    assert "team_id > $1" in team_calls[0].args[0]
+    assert "ORDER BY team_id LIMIT $2" in team_calls[0].args[0]
+    assert team_calls[0].args[1:] == ("", 2)
     assert "team_id > $1" in team_calls[1].args[0]
-    assert "ORDER BY team_id ASC LIMIT $2" in team_calls[1].args[0]
+    assert "ORDER BY team_id LIMIT $2" in team_calls[1].args[0]
     assert team_calls[1].args[1:] == ("team-2", 2)
 
 
