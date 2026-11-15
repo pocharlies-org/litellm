@@ -15,12 +15,16 @@ def has_client_tool_search(tools: Sequence[Mapping[str, object]] | None) -> bool
     return any(tool.get("type") == "tool_search" and tool.get("execution") == "client" for tool in tools or ())
 
 
-def merge_discovered_tools(tools: Sequence[Mapping[str, object]]) -> tuple[Mapping[str, object], ...]:
+def merge_discovered_tools(
+    tools: Sequence[Mapping[str, object]], *, depth: int = 0
+) -> tuple[Mapping[str, object], ...]:
     """Combine discovery history and current definitions, keeping the latest schema.
 
     A namespace may be discovered in separate searches with different children.
     Merge those children too, instead of losing an earlier search's tools.
     """
+    if depth >= 32:
+        raise ValueError("Discovered tool nesting exceeds 32 levels.")
     merged: Final[dict[tuple[object, object], Mapping[str, object]]] = {}  # mutable-ok: ordered merge
     for tool in tools:
         key = (tool.get("type"), tool.get("name"))
@@ -32,7 +36,8 @@ def merge_discovered_tools(tools: Sequence[Mapping[str, object]]) -> tuple[Mappi
                 **tool,
                 "tools": list(
                     merge_discovered_tools(
-                        (*_TOOLS_ADAPTER.validate_python(prior_children), *_TOOLS_ADAPTER.validate_python(children))
+                        (*_TOOLS_ADAPTER.validate_python(prior_children), *_TOOLS_ADAPTER.validate_python(children)),
+                        depth=depth + 1,
                     )
                 ),
             }

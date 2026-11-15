@@ -73,12 +73,14 @@ def _calls(item: Mapping[str, object], request_format: NativeRequestFormat) -> t
     )
 
 
-def _has_cache_control(value: object) -> bool:
+def _has_cache_control(value: object, depth: int = 0) -> bool:
+    if depth >= 32:
+        return True
     fields: Final = _mapping(value)
     if fields is not None:
-        return "cache_control" in fields or any(_has_cache_control(part) for part in fields.values())
+        return "cache_control" in fields or any(_has_cache_control(part, depth + 1) for part in fields.values())
     parts: Final = _sequence(value)
-    return parts is not None and any(_has_cache_control(part) for part in parts)
+    return parts is not None and any(_has_cache_control(part, depth + 1) for part in parts)
 
 
 def _leaf_slots(value: object, path: TextPath, role: str, call_id: str | None) -> tuple[NativeTextSlot, ...]:
@@ -224,7 +226,9 @@ def patch_native_text_slots(
 
 
 def has_native_retrieve_tool(request: Mapping[str, object]) -> bool:
-    def contains(value: object) -> bool:
+    def _contains_native_retrieve_tool(value: object, depth: int = 0) -> bool:
+        if depth >= 32:
+            return True
         entries: Final = _sequence(value)
         if entries is None:
             return False
@@ -233,16 +237,16 @@ def has_native_retrieve_tool(request: Mapping[str, object]) -> bool:
             or (
                 (function := _mapping(tool.get("function"))) is not None and function.get("name") == "headroom_retrieve"
             )
-            or contains(tool.get("tools"))
+            or _contains_native_retrieve_tool(tool.get("tools"), depth + 1)
             for entry in entries
             if (tool := _mapping(entry)) is not None
         )
 
-    if contains(request.get("tools")):
+    if _contains_native_retrieve_tool(request.get("tools")):
         return True
     raw_input: Final = _sequence(request.get("input"))
     return raw_input is not None and any(
-        contains(item.get("tools"))
+        _contains_native_retrieve_tool(item.get("tools"))
         for raw in raw_input
         if (item := _mapping(raw)) is not None and item.get("type") == "additional_tools"
     )

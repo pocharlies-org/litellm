@@ -50,10 +50,12 @@ def items(value: object) -> tuple[object, ...]:
     return tuple(_ITEMS.validate_python(value)) if isinstance(value, list) else ()
 
 
-def _has_collaboration_tool(value: object) -> bool:
+def _has_collaboration_tool(value: object, depth: int = 0) -> bool:
+    if depth >= 32:
+        raise PortableTransportError(400, "Portable collaboration tool nesting exceeds 32 levels.")
     tool: Final = object_mapping(value)
     return (tool.get("type") == "namespace" and tool.get("name") in ("collaboration", _NAMESPACE)) or any(
-        _has_collaboration_tool(item) for item in items(tool.get("tools"))
+        _has_collaboration_tool(item, depth + 1) for item in items(tool.get("tools"))
     )
 
 
@@ -127,14 +129,16 @@ def _replay_key(owner: str, item: Mapping[str, object]) -> str:
     return "litellm:portable_codex_agents:v1:" + digest
 
 
-def _rewrite_tool(value: object) -> tuple[object, frozenset[str]]:
+def _rewrite_tool(value: object, depth: int = 0) -> tuple[object, frozenset[str]]:
+    if depth >= 32:
+        raise PortableTransportError(400, "Portable collaboration tool nesting exceeds 32 levels.")
     tool: Final = object_mapping(value)
     if tool.get("type") == "namespace" and tool.get("name") == _NAMESPACE:
         raise PortableTransportError(400, "Portable collaboration namespace is reserved by the adapter.")
     if tool.get("type") != "namespace":
         return value, frozenset()
     if tool.get("name") != "collaboration":
-        nested: Final = tuple(_rewrite_tool(item) for item in items(tool.get("tools")))
+        nested: Final = tuple(_rewrite_tool(item, depth + 1) for item in items(tool.get("tools")))
         return {**tool, "tools": [item for item, _ in nested]}, frozenset(
             chain.from_iterable(names for _, names in nested)
         )

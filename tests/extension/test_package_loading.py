@@ -6,6 +6,36 @@ import sys
 import zipfile
 from pathlib import Path
 
+import pytest
+
+
+def test_extension_tool_walks_reject_cyclic_namespaces() -> None:
+    from staticduo_litellm.codex.portable import PortableTransportError, needs_transport
+    from staticduo_litellm.codex.tool_search import merge_discovered_tools
+    from staticduo_litellm.compression.native_text import has_native_retrieve_tool
+
+    cyclic = {"type": "namespace", "name": "nested"}
+    cyclic["tools"] = [cyclic]
+    with pytest.raises(PortableTransportError, match="nesting exceeds"):
+        needs_transport({"tools": [cyclic]})
+    with pytest.raises(ValueError, match="nesting exceeds"):
+        merge_discovered_tools([cyclic, cyclic])
+    assert has_native_retrieve_tool({"tools": [cyclic]})
+
+
+def test_extension_cache_scan_preserves_deep_history() -> None:
+    from staticduo_litellm.compression.native_text import extract_native_text_slots
+
+    cyclic = {}
+    cyclic["nested"] = cyclic
+    assert (
+        extract_native_text_slots(
+            {"messages": [{"role": "user", "content": "first", "extra": cyclic}, {"role": "user", "content": "last"}]},
+            "chat",
+        )
+        == ()
+    )
+
 
 def test_wheel_contains_policies_and_runs_without_litellm(tmp_path: Path):
     root = Path(__file__).resolve().parents[2]
