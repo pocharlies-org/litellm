@@ -83,14 +83,14 @@ class GoogleAIStudioTokenCounter:
         if not contents:
             return contents
 
-        from google.genai.types import FunctionResponse
-
         cleaned_contents: Final = copy.deepcopy(contents)
 
         for content in cleaned_contents:
             parts = content["parts"]
             for part in iter_items(parts):
                 if json_contains(part, "functionResponse"):
+                    from google.genai.types import FunctionResponse
+
                     function_response_data = _subscript(part, "functionResponse")
                     function_response_part = FunctionResponse(**_function_response_kwargs(function_response_data))
                     function_response_part.id = None
