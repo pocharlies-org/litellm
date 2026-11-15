@@ -2383,6 +2383,7 @@ def token_endpoint_certificates(tmp_path_factory: pytest.TempPathFactory) -> _To
     now: Final = datetime.datetime.now(datetime.timezone.utc)
     ca_key: Final = ec.generate_private_key(ec.SECP256R1())
     ca_name: Final = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "entra test CA")])
+    ca_subject_key_identifier: Final = x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key())
     ca: Final = (
         x509.CertificateBuilder()
         .subject_name(ca_name)
@@ -2392,6 +2393,25 @@ def token_endpoint_certificates(tmp_path_factory: pytest.TempPathFactory) -> _To
         .not_valid_before(now - datetime.timedelta(days=1))
         .not_valid_after(now + datetime.timedelta(days=1))
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=True,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(ca_subject_key_identifier, critical=False)
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_subject_key_identifier),
+            critical=False,
+        )
         .sign(ca_key, hashes.SHA256())
     )
 
@@ -2406,6 +2426,11 @@ def token_endpoint_certificates(tmp_path_factory: pytest.TempPathFactory) -> _To
             .not_valid_before(not_after - datetime.timedelta(days=30))
             .not_valid_after(not_after)
             .add_extension(x509.SubjectAlternativeName([x509.DNSName("login.microsoftonline.com")]), critical=False)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+            .add_extension(
+                x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_subject_key_identifier),
+                critical=False,
+            )
             .sign(ca_key, hashes.SHA256())
         )
         (directory / f"{name}.pem").write_bytes(certificate.public_bytes(serialization.Encoding.PEM))

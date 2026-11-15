@@ -112,7 +112,7 @@ class _OAuthCountTokensRoutingMetadata(TypedDict):
 
 async def _count_tokens_with_oauth(
     request: Request,
-    request_data: Mapping[str, JsonValue],
+    request_data: Mapping[str, object],
     user_api_key_dict: UserAPIKeyAuth,
     oauth_header: str | None,
 ) -> Mapping[str, JsonValue] | JSONResponse | None:
@@ -550,11 +550,10 @@ async def _count_tokens(
             raise rejected_token_count(
                 HTTPException(status_code=400, detail="model parameter is required"), litellm_call_id, None
             )
-        native_data: Final = _NATIVE_COUNT_BODY.validate_python(request_data)
         oauth_header: Final = request.headers.get("authorization")
         oauth_response: Final = await _count_tokens_with_oauth(
             request,
-            native_data,
+            request_data,
             user_api_key_dict,
             oauth_header if is_anthropic_oauth_key(oauth_header) else None,
         )
