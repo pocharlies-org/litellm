@@ -136,7 +136,8 @@ async def _count_tokens_with_oauth(
     routed_model: Final = key_aliases.get(global_model, global_model)
     if oauth_header is None and not llm_router.anthropic_oauth_model_group_is_managed(routed_model):
         return None
-    body: Final = _OAuthCountTokensBody.model_validate(data)
+    validated_data: Final = _NATIVE_COUNT_BODY.validate_python(data)
+    body: Final = _OAuthCountTokensBody.model_validate(validated_data)
     await can_key_call_resolved_model(
         model=body.model,
         llm_model_list=None,
@@ -187,7 +188,7 @@ async def _count_tokens_with_oauth(
                 api_key="",
                 tools=_NATIVE_COUNT_MESSAGES.validate_python(body.tools) if body.tools is not None else None,
                 system=body.system,
-                optional_params=MappingProxyType(data),
+                optional_params=MappingProxyType(validated_data),
                 native_params=native_params,
             )
         oauth_headers: Final = MappingProxyType({"authorization": oauth_header}) if oauth_header else None
@@ -207,7 +208,7 @@ async def _count_tokens_with_oauth(
             system=oauth_policy.apply_anthropic_oauth_system(body.system, oauth_params),
             optional_params=oauth_policy.native_client_request_body(data, oauth_params, upstream_model)
             if oauth_policy.is_anthropic_native_client(oauth_params)
-            else MappingProxyType(data),
+            else MappingProxyType(validated_data),
             extra_headers=request.headers,
             native_client=oauth_policy.is_anthropic_native_client(oauth_params),
         )
