@@ -45,8 +45,15 @@ COMPARED_HEADERS: Final = (
     "x-amz-server-side-encryption-aws-kms-key-id",
     "x-amz-security-token",
 )
+# The legacy callback contract keeps wall-clock datetimes naive, while the
+# golden payloads contain POSIX timestamps generated in UTC.
 START: Final = datetime(2026, 11, 13, 9, 5, 7, 42)
 GOLDEN_FILE: Final = Path(__file__).parent / "s3_v2_golden" / "python_s3_v2.json"
+
+
+def _utc_timestamp(value: datetime) -> float:
+    """Convert a fixture wall-clock value to a deterministic UTC timestamp."""
+    return value.replace(tzinfo=timezone.utc).timestamp()
 
 
 @dataclass(frozen=True)
@@ -398,8 +405,8 @@ def _payload(response_id: str = "chatcmpl-1", **overrides: object) -> dict[str, 
     return {
         "id": response_id,
         "call_type": "acompletion",
-        "startTime": START.timestamp(),
-        "endTime": START.timestamp() + 1.25,
+        "startTime": _utc_timestamp(START),
+        "endTime": _utc_timestamp(START) + 1.25,
         "response_cost": 0.000123,
         "metadata": {
             "user_api_key_team_alias": "team-α",
@@ -601,7 +608,7 @@ async def test_audit_events_and_line_items_land_at_the_same_keys(
     line_items: Final = {
         "batch_id": "batch/1",
         "part": 3,
-        "finished_at": START.timestamp(),
+        "finished_at": _utc_timestamp(START),
         "lines": [{"custom_id": "x", "status": "ok", "text": "ünïcode"}],
     }
     await logger.async_log_batch_line_items(line_items)  # pyright: ignore[reportArgumentType]  # a partial line items payload is enough here
@@ -1281,7 +1288,7 @@ AWARE_START: Final = datetime(2026, 11, 13, 23, 30, 0, 5, tzinfo=timezone(timede
     [
         pytest.param(AWARE_START, AWARE_START.timestamp(), AWARE_START, id="aware"),
         pytest.param(START, None, START, id="payload-without-start"),
-        pytest.param(START, START.timestamp(), START + timedelta(seconds=3), id="handler-start-differs"),
+        pytest.param(START, _utc_timestamp(START), START + timedelta(seconds=3), id="handler-start-differs"),
     ],
 )
 async def test_both_loggers_name_the_object_from_the_same_start_time(
