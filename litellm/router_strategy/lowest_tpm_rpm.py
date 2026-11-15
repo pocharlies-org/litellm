@@ -1,6 +1,7 @@
 #### What this does ####
 #   identifies lowest tpm deployment
 import traceback
+from collections.abc import Mapping
 from datetime import datetime
 from functools import partial
 from typing import Final
@@ -19,6 +20,18 @@ from litellm.utils import print_verbose
 
 class RoutingArgs(LiteLLMPydanticObjectBase):
     ttl: int = 1 * 60  # 1min (RPM/TPM expire key)
+
+
+def _valid_total_tokens(response_obj: object) -> int | None:
+    usage: Final = (
+        response_obj.get("usage") if isinstance(response_obj, Mapping) else getattr(response_obj, "usage", None)
+    )
+    total_tokens: Final = (
+        usage.get("total_tokens") if isinstance(usage, Mapping) else getattr(usage, "total_tokens", None)
+    )
+    if isinstance(total_tokens, int) and not isinstance(total_tokens, bool) and total_tokens >= 0:
+        return total_tokens
+    return None
 
 
 class LowestTPMLoggingHandler(CustomLogger):
@@ -52,7 +65,7 @@ class LowestTPMLoggingHandler(CustomLogger):
                 elif isinstance(id, int):
                     id = str(id)
 
-                total_tokens: Final = response_obj["usage"]["total_tokens"]
+                total_tokens: Final = _valid_total_tokens(response_obj)
 
                 # ------------
                 # Setup values
@@ -66,10 +79,11 @@ class LowestTPMLoggingHandler(CustomLogger):
                 # ------------
 
                 ## TPM
-                request_count_dict = self.router_cache.get_cache(key=tpm_key) or {}
-                request_count_dict[id] = request_count_dict.get(id, 0) + total_tokens
+                if total_tokens is not None:
+                    request_count_dict = self.router_cache.get_cache(key=tpm_key) or {}
+                    request_count_dict[id] = request_count_dict.get(id, 0) + total_tokens
 
-                self.router_cache.set_cache(key=tpm_key, value=request_count_dict, ttl=self.routing_args.ttl)
+                    self.router_cache.set_cache(key=tpm_key, value=request_count_dict, ttl=self.routing_args.ttl)
 
                 ## RPM
                 request_count_dict = self.router_cache.get_cache(key=rpm_key) or {}
@@ -110,9 +124,7 @@ class LowestTPMLoggingHandler(CustomLogger):
                 elif isinstance(id, int):
                     id = str(id)
 
-                if "usage" not in response_obj:
-                    return
-                total_tokens: Final = response_obj["usage"]["total_tokens"]
+                total_tokens: Final = _valid_total_tokens(response_obj)
 
                 # ------------
                 # Setup values
@@ -127,12 +139,13 @@ class LowestTPMLoggingHandler(CustomLogger):
                 # update cache
 
                 ## TPM
-                request_count_dict = await self.router_cache.async_get_cache(key=tpm_key) or {}
-                request_count_dict[id] = request_count_dict.get(id, 0) + total_tokens
+                if total_tokens is not None:
+                    request_count_dict = await self.router_cache.async_get_cache(key=tpm_key) or {}
+                    request_count_dict[id] = request_count_dict.get(id, 0) + total_tokens
 
-                await self.router_cache.async_set_cache(
-                    key=tpm_key, value=request_count_dict, ttl=self.routing_args.ttl
-                )
+                    await self.router_cache.async_set_cache(
+                        key=tpm_key, value=request_count_dict, ttl=self.routing_args.ttl
+                    )
 
                 ## RPM
                 request_count_dict = await self.router_cache.async_get_cache(key=rpm_key) or {}

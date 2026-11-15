@@ -5,7 +5,9 @@ from typing import Final
 import pytest
 
 from litellm import Router, token_counter
+from litellm.caching.dual_cache import DualCache
 from litellm.redis.stores.router_usage import UsageCounter
+from litellm.router_strategy.lowest_tpm_rpm import LowestTPMLoggingHandler
 from litellm.router_strategy.lowest_tpm_rpm_v2 import LowestTPMLoggingHandler_v2, PrefetchedUsage
 from litellm.types.router import DeploymentTypedDict, LiteLLMParamsTypedDict, RouterErrors
 from litellm.utils import get_utc_datetime
@@ -44,14 +46,11 @@ def test_usage_based_routing_v1_selects_the_lowest_recorded_tpm() -> None:
     }
     now: Final = datetime.now()
     cache_keys: Final = tuple(
-        f"{MODEL_GROUP}:tpm:{(now + timedelta(minutes=offset)).strftime('%H-%M')}"
-        for offset in range(60)
+        f"{MODEL_GROUP}:tpm:{(now + timedelta(minutes=offset)).strftime('%H-%M')}" for offset in range(60)
     )
 
     for cache_key in cache_keys:
-        router.cache.set_cache(
-            key=cache_key, value=usage_by_deployment, ttl=float("inf")
-        )
+        router.cache.set_cache(key=cache_key, value=usage_by_deployment, ttl=float("inf"))
 
     deployment: Final = router.get_available_deployment(
         model=MODEL_GROUP,
@@ -208,3 +207,62 @@ def test_usage_based_routing_v1_rejects_a_deployment_that_reached_its_recorded_r
     router: Final = _router_with_recorded_rpm(recorded=RPM_LIMIT, enable_pre_call_checks=enable_pre_call_checks)
     with pytest.raises(ValueError, match=RouterErrors.no_deployments_available.value):
         router.completion(model=MODEL_GROUP, messages=[{"role": "user", "content": "hello"}])
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    ("response_obj", "expected_tokens"),
+    [
+        (None, None),
+        ({}, None),
+        ({"usage": None}, None),
+        ({"usage": {}}, None),
+        ({"usage": {"total_tokens": None}}, None),
+        ({"usage": {"total_tokens": "12"}}, None),
+        ({"usage": {"total_tokens": True}}, None),
+        ({"usage": {"total_tokens": -1}}, None),
+        ({"usage": {"total_tokens": 12}}, 12),
+    ],
+    ids=[
+        "no response",
+        "missing usage",
+        "null usage",
+        "empty usage",
+        "null total",
+        "string total",
+        "bool total",
+        "negative total",
+        "valid usage",
+    ],
+)
+def test_usage_based_routing_v1_records_rpm_without_valid_usage(
+    is_async: bool,
+    response_obj: object,
+    expected_tokens: int | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 15, 12, 34)
+
+    monkeypatch.setattr("litellm.router_strategy.lowest_tpm_rpm.datetime", FixedDateTime)
+    cache: Final = DualCache()
+    handler: Final = LowestTPMLoggingHandler(router_cache=cache)
+    handler.test_flag = True
+    kwargs: Final = {
+        "litellm_params": {
+            "metadata": {"model_group": MODEL_GROUP},
+            "model_info": {"id": LOW_USAGE_DEPLOYMENT_ID},
+        }
+    }
+
+    if is_async:
+        asyncio.run(handler.async_log_success_event(kwargs, response_obj, None, None))
+    else:
+        handler.log_success_event(kwargs, response_obj, None, None)
+
+    assert cache.get_cache(key=f"{MODEL_GROUP}:rpm:12-34") == {LOW_USAGE_DEPLOYMENT_ID: 1}
+    expected_tpm = None if expected_tokens is None else {LOW_USAGE_DEPLOYMENT_ID: expected_tokens}
+    assert cache.get_cache(key=f"{MODEL_GROUP}:tpm:12-34") == expected_tpm
+    assert handler.logged_success == 1
