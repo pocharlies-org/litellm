@@ -1817,11 +1817,26 @@ async def test_an_unlisted_5xx_is_requeued_without_an_extra_attempt(
     assert len(bucket.puts()) == 1
 
 
-async def _peak_width(logger: S3Logger, bucket: ScriptedBucket, events: int) -> int:
+async def _peak_width(
+    logger: S3Logger, bucket: ScriptedBucket, events: int, delay: float = 0.1, synchronize: bool = False
+) -> int:
     bucket.peak = 0
-    bucket.delay = 0.1
+    bucket.delay = delay
     await _log_all(logger, [_payload(f"width-{index}") for index in range(events)])
-    await logger.flush_queue()
+    if synchronize:
+        bucket.peak_target = 64
+        flush = asyncio.create_task(logger.flush_queue())
+        try:
+            reached = await asyncio.to_thread(bucket.peak_reached.wait, 5)
+            assert reached, "the fake S3 server did not observe all configured concurrent uploads"
+        finally:
+            bucket.release_peak.set()
+            await flush
+            bucket.peak_target = None
+            bucket.peak_reached.clear()
+            bucket.release_peak.clear()
+    else:
+        await logger.flush_queue()
     bucket.delay = 0.0
     return bucket.peak
 
@@ -1832,12 +1847,12 @@ async def test_configured_concurrency_is_the_fixed_limit_when_adaptive_is_off(
 ) -> None:
     logger: Final = _logger(monkeypatch, bucket, s3_max_concurrent_uploads=64)
 
-    assert await _peak_width(logger, bucket, 128) == 64
+    assert await _peak_width(logger, bucket, 128, synchronize=True) == 64
 
     bucket.reply("_elem-0.json", _SLOW_DOWN, (200, ""))
     await _upload(logger, _payload("elem-0"))
 
-    assert await _peak_width(logger, bucket, 128) == 64
+    assert await _peak_width(logger, bucket, 128, synchronize=True) == 64
 
 
 @pytest.mark.asyncio

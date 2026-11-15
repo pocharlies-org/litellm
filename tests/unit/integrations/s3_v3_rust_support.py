@@ -42,6 +42,9 @@ class ScriptedBucket:
     in_flight: int = 0
     peak: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
+    peak_target: int | None = None
+    peak_reached: threading.Event = field(default_factory=threading.Event)
+    release_peak: threading.Event = field(default_factory=threading.Event)
 
     @property
     def url(self) -> str:
@@ -81,8 +84,12 @@ def _handler(bucket: ScriptedBucket) -> type[BaseHTTPRequestHandler]:
                 bucket.received.append(Received("PUT", self.path, headers, body, time.monotonic()))
                 bucket.in_flight += 1
                 bucket.peak = max(bucket.peak, bucket.in_flight)
+                if bucket.peak_target is not None and bucket.peak >= bucket.peak_target:
+                    bucket.peak_reached.set()
             if bucket.delay:
                 time.sleep(bucket.delay)
+            if bucket.peak_target is not None:
+                bucket.release_peak.wait(timeout=5)
             with bucket.lock:
                 bucket.in_flight -= 1
             status, text = bucket.next_reply(self.path)
