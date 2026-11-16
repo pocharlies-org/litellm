@@ -7673,22 +7673,32 @@ async def test_common_checks_budget_gather_raises_highest_priority_scope():
 
 
 @pytest.mark.asyncio
-async def test_common_checks_personal_user_budget_blocks_in_gather():
-    """The personal-key user budget scope is enforced inside the gather.
-
-    For a personal key (no team) whose user is over budget, the gathered user
-    check must raise BudgetExceededError. This guards the relocated personal
-    user-budget read and fails if that scope is dropped from the gather.
-    """
+@pytest.mark.parametrize(
+    "max_budget,spend,blocked",
+    (
+        (100.0, 999.0, True),
+        (100.0, 100.0, True),
+        (100.0, 99.0, False),
+        (0.0, 0.0, True),
+        (float("nan"), 999.0, False),
+        (float("inf"), float("inf"), False),
+        (float("-inf"), 999.0, False),
+        (100.0, float("nan"), False),
+        (100.0, float("inf"), True),
+    ),
+)
+async def test_common_checks_personal_user_budget_blocks_in_gather(
+    max_budget: float, spend: float, blocked: bool
+) -> None:
     from fastapi import Request
 
     from litellm.proxy.auth.auth_checks import common_checks
 
-    user = LiteLLM_UserTable(user_id="u1", spend=0.0, max_budget=100.0)
+    user = LiteLLM_UserTable(user_id="u1", spend=0.0, max_budget=max_budget)
     token = UserAPIKeyAuth(token="k1", user_id="u1")
 
     async def _spend_by_counter(counter_key, fallback_spend, max_budget=None, **kwargs):
-        return 999.0 if counter_key == "spend:user:u1" else 0.0
+        return spend if counter_key == "spend:user:u1" else 0.0
 
     proxy_logging_obj: Final = MagicMock()
     proxy_logging_obj.budget_alerts = AsyncMock()
@@ -7697,8 +7707,8 @@ async def test_common_checks_personal_user_budget_blocks_in_gather():
         patch("litellm.proxy.proxy_server.prisma_client", None),
         patch("litellm.proxy.proxy_server.get_current_spend", _spend_by_counter),
     ):
-        with pytest.raises(litellm.BudgetExceededError) as over:
-            await common_checks(
+        async def run_check() -> bool:
+            return await common_checks(
                 request_body={"messages": [{"role": "user", "content": "hi"}]},
                 team_object=None,
                 user_object=user,
@@ -7711,8 +7721,18 @@ async def test_common_checks_personal_user_budget_blocks_in_gather():
                 valid_token=token,
                 request=MagicMock(spec=Request),
             )
+
+        if blocked:
+            with pytest.raises(litellm.BudgetExceededError) as over:
+                await run_check()
+            assert over.value.current_cost == spend
+            assert over.value.max_budget == max_budget
+            assert over.value.entity_type == Litellm_EntityType.USER.value
+            assert over.value.entity_id == user.user_id
+            assert "User=u1" in str(over.value)
+        else:
+            assert await run_check() is True
         await asyncio.sleep(0)
-    assert "User=u1" in str(over.value)
 
 
 async def _common_checks_for_over_budget_personal_key(*, model: str) -> bool:
