@@ -8,7 +8,7 @@ import litellm.mcp_client
 import litellm.mcp_client.client
 import litellm.mcp_client.tools
 
-OLD_PACKAGE = "litellm.mcp_client"
+OLD_PACKAGE = "litellm.experimental_mcp_client"
 
 
 def test_old_package_warns_and_deep_imports_resolve_to_mcp_client(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -17,7 +17,7 @@ def test_old_package_warns_and_deep_imports_resolve_to_mcp_client(monkeypatch: p
             monkeypatch.delitem(sys.modules, name)
 
     with pytest.warns(DeprecationWarning, match="litellm.mcp_client"):
-        import litellm.mcp_client as old
+        import litellm.experimental_mcp_client as old
 
     assert old.client is litellm.mcp_client.client
     assert old.tools is litellm.mcp_client.tools
