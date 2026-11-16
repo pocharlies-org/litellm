@@ -49,7 +49,7 @@ describe("CustomerBudgetGroups", () => {
       target: { value: "15" },
     });
     await user.click(screen.getByRole("combobox", { name: "Group 1 at the cap" }));
-    await user.click(screen.getByRole("option", { name: "Pause, they can request more" }));
+    await user.click(await screen.findByRole("option", { name: "Pause, they can request more" }));
     await user.click(screen.getByRole("button", { name: "Add budget group" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Group 3 name" }), { target: { value: "New" } });
     fireEvent.change(screen.getByRole("spinbutton", { name: "Group 3 monthly budget (USD)" }), {

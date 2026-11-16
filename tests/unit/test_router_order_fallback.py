@@ -2,14 +2,17 @@ from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 from queue import SimpleQueue
+
 from pydantic import JsonValue, TypeAdapter
-from litellm.llms.anthropic import oauth_policy
+from staticduo_litellm.providers.anthropic import oauth_policy
+
 from litellm.llms.anthropic.authenticator import AnthropicAuthenticator
 from litellm.llms.anthropic.chat import handler as anthropic_chat_handler
 from litellm.llms.anthropic.common_utils import AnthropicError
 from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler, HTTPHandler
 from litellm.proxy._types import UserAPIKeyAuth
 from litellm.utils import _get_deployment_order
+from tests.unit.test_router.core.scripted_host import ScriptedHost, server_error
 
 """
 Tests for order-based fallback routing.
@@ -30,6 +33,7 @@ from openai import AsyncOpenAI
 import litellm
 from litellm import Router
 from litellm.integrations.custom_logger import CustomLogger
+from litellm.router_config import build_router_config
 from litellm.router_utils.prompt_caching_cache import PromptCachingCache
 from litellm.types.router import RouterRateLimitError
 from litellm.utils import get_deployment_order, get_order_filtered_deployments
@@ -797,32 +801,39 @@ def test_check_non_standard_fallback_format():
     assert check_non_standard_fallback_format([{"model": ["qwen-backup"], "api_key": "some-key"}]) == True
 
 
-def _anthropic_oauth_policy_router(defaults: Mapping[str, object] | None = None, *, blocked: bool = False) -> Router:
-    return Router(
-        model_list=[
+def _anthropic_oauth_policy_router(
+    defaults: Mapping[str, object] | None = None, *, blocked: bool = False, host: ScriptedHost | None = None
+) -> Router:
+    return Router.from_config(
+        build_router_config(
             {
-                "model_name": "subscription",
-                "litellm_params": {
-                    "model": "anthropic/unit-test-model",
-                    "use_anthropic_oauth": True,
-                    "anthropic_auth_profile": "work",
-                    "anthropic_token_dir": "/server/tokens",
-                    "anthropic_oauth_compatibility": "claude_code",
-                },
-                "model_info": {"id": "subscription-id", "blocked": blocked},
-            },
-            {
-                "model_name": "api",
-                "litellm_params": {"model": "openai/unit-test-model", "api_key": "server-api-key"},
-                "model_info": {"id": "api-id"},
-            },
-        ],
-        model_group_alias={"subscription-alias": "subscription"},
-        default_litellm_params=dict(defaults or {}),
-        fallbacks=[{"subscription": ["api"]}],
-        default_fallbacks=["api"],
-        num_retries=0,
-        enable_pre_call_checks=False,
+                "model_list": [
+                    {
+                        "model_name": "subscription",
+                        "litellm_params": {
+                            "model": "anthropic/unit-test-model",
+                            "use_anthropic_oauth": True,
+                            "anthropic_auth_profile": "work",
+                            "anthropic_token_dir": "/server/tokens",
+                            "anthropic_oauth_compatibility": "claude_code",
+                        },
+                        "model_info": {"id": "subscription-id", "blocked": blocked},
+                    },
+                    {
+                        "model_name": "api",
+                        "litellm_params": {"model": "openai/unit-test-model", "api_key": "server-api-key"},
+                        "model_info": {"id": "api-id"},
+                    },
+                ],
+                "model_group_alias": {"subscription-alias": "subscription"},
+                "default_litellm_params": dict(defaults or {}),
+                "fallbacks": [{"subscription": ["api"]}],
+                "default_fallbacks": ["api"],
+                "num_retries": 0,
+                "enable_pre_call_checks": False,
+            }
+        ),
+        host=host if host is not None else ScriptedHost(),
     )
 
 
@@ -935,77 +946,112 @@ def test_anthropic_oauth_selected_deployment_rejects_caller_overrides(
     nested: bool, override: Mapping[str, object]
 ) -> None:
     router: Final = _anthropic_oauth_policy_router()
-    deployment: Final = router.get_available_deployment(model="subscription")
     kwargs: Final = {"extra_body": dict(override)} if nested else dict(override)
     with pytest.raises(AnthropicError):
-        router._update_kwargs_with_deployment(deployment=deployment, kwargs=kwargs)
+        router.completion(model="subscription", messages=[{"role": "user", "content": "hi"}], **kwargs)
     assert router.get_model_info(id="subscription-id")["litellm_params"]["anthropic_auth_profile"] == "work"
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("function_name", [None, "_ageneric_api_call_with_fallbacks", "generic_api_call"])
-def test_anthropic_oauth_selected_deployment_pins_policy_and_preserves_non_auth_headers(
+async def test_anthropic_oauth_selected_deployment_pins_policy_and_preserves_non_auth_headers(
     function_name: str | None,
 ) -> None:
+    host: Final = ScriptedHost()
     router: Final = _anthropic_oauth_policy_router(
-        {"api_key": "default-api-key", "api_base": "https://default.invalid", "temperature": 0.4}
+        {"api_key": "default-api-key", "api_base": "https://default.invalid", "temperature": 0.4}, host=host
     )
     deployment: Final = router.get_available_deployment(model="subscription")
     body: Final = {"temperature": 0.2}
     headers: Final = {"X-Trace": "trace"}
     kwargs: Final = {"disable_fallbacks": False, "extra_headers": headers, "extra_body": body}
-    router._update_kwargs_with_deployment(deployment=deployment, kwargs=kwargs, function_name=function_name)
-    assert kwargs["use_anthropic_oauth"] is True
-    assert kwargs["anthropic_auth_profile"] == deployment["litellm_params"]["anthropic_auth_profile"]
-    assert kwargs["anthropic_token_dir"] == deployment["litellm_params"]["anthropic_token_dir"]
-    assert kwargs["anthropic_oauth_compatibility"] == deployment["litellm_params"]["anthropic_oauth_compatibility"]
-    assert kwargs["api_key"] is None
-    assert kwargs["api_base"] is None
-    assert kwargs["custom_llm_provider"] == "anthropic"
-    assert kwargs["disable_fallbacks"] is True
-    assert kwargs["fallbacks"] is None
-    assert kwargs["context_window_fallbacks"] is None
-    assert kwargs["content_policy_fallbacks"] is None
-    assert kwargs["extra_headers"] == headers
-    assert kwargs["extra_body"] == body
-    assert kwargs["temperature"] == 0.4
+    endpoint: Final = {
+        None: "acompletion",
+        "_ageneric_api_call_with_fallbacks": "acreate_fine_tuning_job",
+        "generic_api_call": "aembedding",
+    }[function_name]
+    await router.call(
+        endpoint,
+        {
+            "model": "subscription",
+            "messages": [{"role": "user", "content": "hi"}],
+            "input": "hi",
+            "query": "hi",
+            **kwargs,
+        },
+    )
+    sent: Final = host.calls[-1].kwargs
+    assert sent["use_anthropic_oauth"] is True
+    assert sent["anthropic_auth_profile"] == deployment["litellm_params"]["anthropic_auth_profile"]
+    assert sent["anthropic_token_dir"] == deployment["litellm_params"]["anthropic_token_dir"]
+    assert sent["anthropic_oauth_compatibility"] == deployment["litellm_params"]["anthropic_oauth_compatibility"]
+    assert sent["api_key"] is None
+    assert sent["api_base"] is None
+    assert sent["custom_llm_provider"] == "anthropic"
+    assert sent["disable_fallbacks"] is True
+    assert sent["fallbacks"] is None
+    assert sent["context_window_fallbacks"] is None
+    assert sent["content_policy_fallbacks"] is None
+    assert sent["extra_headers"] == headers
+    assert sent["extra_body"] == body
+    assert sent["temperature"] == 0.4
     assert headers == {"X-Trace": "trace"}
     assert body == {"temperature": 0.2}
     assert router.get_model_info(id="subscription-id")["model_info"]["id"] == "subscription-id"
 
 
 @pytest.mark.parametrize("managed", [False, True])
-def test_anthropic_oauth_spend_attribution_cannot_be_supplied_by_caller(managed: bool) -> None:
-    router: Final = _anthropic_oauth_policy_router()
-    deployment: Final = router.get_available_deployment(model="subscription" if managed else "api")
+@pytest.mark.parametrize("endpoint", ["acompletion", "aresponses"])
+@pytest.mark.parametrize("inactive_none", [False, True])
+@pytest.mark.asyncio
+async def test_anthropic_oauth_spend_attribution_cannot_be_supplied_by_caller(
+    managed: bool, endpoint: str, inactive_none: bool
+) -> None:
+    host: Final = ScriptedHost()
+    router: Final = _anthropic_oauth_policy_router(host=host)
     kwargs: Final = {
-        "metadata": {"used_server_oauth_token": not managed, "anthropic_auth_profile": "caller"},
+        "metadata": {"used_server_oauth_token": not managed, "anthropic_auth_profile": "caller", "trace_id": "keep"},
         "litellm_metadata": {
             "used_server_oauth_token": not managed,
             "used_client_oauth_token": True,
             "anthropic_auth_profile": "caller",
+            "trace_id": "keep",
         },
     }
-    router._update_kwargs_with_deployment(deployment=deployment, kwargs=kwargs)
+    inactive: Final = "litellm_metadata" if endpoint == "acompletion" else "metadata"
+    if inactive_none:
+        kwargs[inactive] = None
+    await router.call(
+        endpoint,
+        {
+            "model": "subscription" if managed else "api",
+            "messages": [{"role": "user", "content": "hi"}],
+            "input": "hi",
+            **kwargs,
+        },
+    )
+    sent: Final = host.calls[-1].kwargs
     for bucket_name in ("metadata", "litellm_metadata"):
-        assert kwargs[bucket_name]["used_server_oauth_token"] is managed
-        assert kwargs[bucket_name]["anthropic_auth_profile"] == ("work" if managed else None)
+        if not inactive_none or bucket_name != inactive:
+            assert sent[bucket_name]["trace_id"] == "keep"
+        assert sent[bucket_name]["used_server_oauth_token"] is managed
+        assert sent[bucket_name]["anthropic_auth_profile"] == ("work" if managed else None)
         if managed:
-            assert kwargs[bucket_name]["used_client_oauth_token"] is False
+            assert sent[bucket_name]["used_client_oauth_token"] is False
 
 
 @pytest.mark.parametrize("nested", [False, True])
 def test_anthropic_oauth_cannot_be_enabled_on_api_deployment(nested: bool) -> None:
     router: Final = _anthropic_oauth_policy_router()
-    deployment: Final = router.get_available_deployment(model="api")
     override: Final = {"use_anthropic_oauth": True, "anthropic_auth_profile": "work"}
     kwargs: Final = {"extra_body": override} if nested else override
     with pytest.raises(AnthropicError):
-        router._update_kwargs_with_deployment(deployment=deployment, kwargs=kwargs)
+        router.completion(model="api", messages=[{"role": "user", "content": "hi"}], **kwargs)
 
 
 def test_anthropic_oauth_policy_preserves_api_dynamic_credentials_and_body() -> None:
-    router: Final = _anthropic_oauth_policy_router()
-    deployment: Final = router.get_available_deployment(model="api")
+    host: Final = ScriptedHost()
+    router: Final = _anthropic_oauth_policy_router(host=host)
     body: Final = {"temperature": 0.2}
     kwargs: Final = {
         "model": "api",
@@ -1013,10 +1059,11 @@ def test_anthropic_oauth_policy_preserves_api_dynamic_credentials_and_body() -> 
         "extra_body": body,
         "metadata": {"model_group": "api"},
     }
-    router._update_kwargs_with_deployment(deployment=deployment, kwargs=kwargs)
-    assert kwargs["api_key"] == "caller-api-key"
-    assert kwargs["extra_body"] is body
-    assert kwargs["model_info"]["original_model_id"] == "api-id"
+    router.completion(messages=[{"role": "user", "content": "hi"}], **kwargs)
+    sent: Final = host.calls[-1].kwargs
+    assert sent["api_key"] == "caller-api-key"
+    assert sent["extra_body"] == body
+    assert sent["model_info"]["original_model_id"] == "api-id"
 
 
 @pytest.mark.parametrize("model", ["subscription", "subscription-alias", "subscription-id"])
@@ -1025,35 +1072,28 @@ def test_anthropic_oauth_policy_preserves_api_dynamic_credentials_and_body() -> 
 async def test_anthropic_oauth_caller_cannot_enable_cross_provider_fallback(
     model: str, fallbacks: list[object] | None
 ) -> None:
-    router: Final = _anthropic_oauth_policy_router()
-    failure: Final = RuntimeError("subscription unavailable")
-
-    async def provider_call(**kwargs: object) -> object:
-        if kwargs["model"] == "api":
-            return litellm.ModelResponse()
-        raise failure
-
+    host: Final = ScriptedHost()
+    failure: Final = litellm.InternalServerError(
+        message="subscription unavailable", llm_provider="anthropic", model="unit-test-model"
+    )
+    host.answer("anthropic/unit-test-model", failure)
+    router: Final = _anthropic_oauth_policy_router(host=host)
     request: Final = {"fallbacks": fallbacks} if fallbacks is not None else {}
-    with pytest.raises(RuntimeError) as raised:
-        await router.async_function_with_fallbacks(
-            model=model, original_function=provider_call, disable_fallbacks=False, **request
+    with pytest.raises(litellm.InternalServerError, match="subscription unavailable"):
+        await router.acompletion(
+            model=model, messages=[{"role": "user", "content": "hi"}], disable_fallbacks=False, **request
         )
-    assert raised.value is failure
+    assert host.deployments_called() == ["subscription-id"]
 
 
 @pytest.mark.asyncio
 async def test_anthropic_oauth_generic_dispatch_carries_server_policy() -> None:
-    router: Final = _anthropic_oauth_policy_router()
-
-    async def provider_call(**kwargs: object) -> Mapping[str, object]:
-        return kwargs
-
-    result: Final = await router._ageneric_api_call_with_fallbacks_helper(
-        model="subscription",
-        original_generic_function=provider_call,
-        disable_fallbacks=False,
-        extra_headers={"X-Trace": "trace"},
+    host: Final = ScriptedHost()
+    router: Final = _anthropic_oauth_policy_router(host=host)
+    await router.acreate_fine_tuning_job(
+        model="subscription", training_file="file-test", disable_fallbacks=False, extra_headers={"X-Trace": "trace"}
     )
+    result: Final = host.calls[-1].kwargs
     assert result["model"] == "anthropic/unit-test-model"
     assert result["use_anthropic_oauth"] is True
     assert result["anthropic_auth_profile"] == "work"
@@ -1064,29 +1104,46 @@ async def test_anthropic_oauth_generic_dispatch_carries_server_policy() -> None:
 
 @pytest.mark.asyncio
 async def test_anthropic_oauth_missing_deployment_cannot_use_generic_passthrough() -> None:
-    router: Final = _anthropic_oauth_policy_router(blocked=True)
-
-    async def provider_call(**kwargs: object) -> Mapping[str, object]:
-        raise AssertionError("A managed deployment failure must not dispatch generic passthrough")
-
+    host: Final = ScriptedHost()
+    router: Final = _anthropic_oauth_policy_router(blocked=True, host=host)
     with pytest.raises(RouterRateLimitError):
-        await router._ageneric_api_call_with_fallbacks_helper(
-            model="subscription", original_generic_function=provider_call, passthrough_on_no_deployment=True
+        await router.acreate_fine_tuning_job(
+            model="subscription", training_file="file-test", passthrough_on_no_deployment=True
         )
+    assert host.calls == []
 
 
 def test_anthropic_oauth_default_fallback_cannot_enter_subscription() -> None:
-    router: Final = _anthropic_oauth_policy_router()
+    host: Final = ScriptedHost()
+    host.answer("*", server_error())
+    router: Final = _anthropic_oauth_policy_router(host=host)
     router.fallbacks = [{"*": ["subscription"]}]
     with pytest.raises(litellm.BadRequestError, match="Default fallback cannot select"):
-        router.get_available_deployment(model="unconfigured-model")
+        router.completion(model="unconfigured-model", messages=[{"role": "user", "content": "hi"}])
+    assert "subscription-id" not in host.deployments_called()
 
 
 def test_anthropic_oauth_deployment_cannot_mirror_into_silent_provider() -> None:
+    router = Router.from_config(
+        build_router_config(
+            {
+                "model_list": [
+                    {
+                        "model_name": "subscription",
+                        "litellm_params": {
+                            "model": "anthropic/unit-test-model",
+                            "use_anthropic_oauth": True,
+                            "silent_model": "api",
+                        },
+                    }
+                ],
+                "num_retries": 0,
+            }
+        ),
+        host=ScriptedHost(),
+    )
     with pytest.raises(ValueError, match="silent model"):
-        Router._deployment_params_with_request_reasoning_override(
-            {"use_anthropic_oauth": True, "silent_model": "api"}, {}
-        )
+        router.completion(model="subscription", messages=[{"role": "user", "content": "hi"}])
 
 
 async def _select_mixed_anthropic_oauth_group(
@@ -1159,12 +1216,23 @@ async def test_anthropic_oauth_access_groups_cannot_hide_mixed_deployment_policy
         enable_pre_call_checks=False,
     )
     request: Final = {"metadata": {"user_api_key_auth": UserAPIKeyAuth(models=["public-access"])}}
-    visible: Final = router._filter_deployments_by_model_access_groups(
-        model="mixed",
-        healthy_deployments=router.get_model_list(model_name="mixed"),
-        request_kwargs=request,
-        request_team_id=None,
+    rows: Final = router.get_model_list(model_name="mixed")
+    public: Final = Router(
+        model_list=[
+            {
+                **row,
+                "litellm_params": {
+                    **row["litellm_params"],
+                    "use_anthropic_oauth": False,
+                    "anthropic_auth_profile": None,
+                    "api_key": "api-key",
+                },
+            }
+            for row in rows
+        ],
+        num_retries=0,
     )
-    assert tuple(row["model_info"]["id"] for row in visible) == ("public-profile",)
+    selected: Final = await public.select("mixed", request_kwargs=dict(request))
+    assert selected["model_info"]["id"] == "public-profile"
     with pytest.raises(ValueError, match="Anthropic OAuth model group"):
         await _select_mixed_anthropic_oauth_group(router, async_selection, request)

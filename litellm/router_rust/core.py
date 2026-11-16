@@ -4177,6 +4177,7 @@ class _Selection:
 
     def _served(self, record: object) -> Mapping[str, object]:
         """A deployment as served: its record, with the litellm_params values JSON carries as text."""
+        _refuse_default_anthropic_oauth(self._core, self._model, as_str_mapping(record) or {})
         return _with_live_params(
             self._core, for_requested_model(typed_deployment(as_str_mapping(record) or {}), self._model)
         )
@@ -4317,6 +4318,18 @@ def _log_refused_image_pick(request: Mapping[str, object], error: BaseException)
         _restore_correlation_context_if_supported(logging_obj)
 
 
+def _refuse_default_anthropic_oauth(core: "RustCore", requested: str, deployment: Mapping[str, object]) -> None:
+    params: Final = as_str_mapping(deployment.get("litellm_params")) or {}
+    if params.get("use_anthropic_oauth") is True and not core.registry().resolve(requested, kind="recognized"):
+        from litellm.exceptions import BadRequestError
+
+        raise BadRequestError(
+            message="Default fallback cannot select an Anthropic OAuth deployment",
+            model=requested,
+            llm_provider="anthropic",
+        )
+
+
 def _with_live_params(core: "RustCore", deployment: Mapping[str, object]) -> Mapping[str, object]:
     """``deployment`` with the values its JSON record carries as text: litellm_params holding an
     Exception ``mock_response``, a callable or a str subclass that marks the value (an admin's secret
@@ -4451,6 +4464,13 @@ def _log_attempt(plan: Plan, model_name: object, error: BaseException | None = N
         verbose_router_logger.info("%s(model=%s)\x1b[32m 200 OK\x1b[0m", served_name, model_name)
 
 
+def _params_base_model(core: RustCore, deployment_id: str) -> str | None:
+    """``_deployment_params_base_model``: the ``base_model`` under the deployment's ``litellm_params``."""
+    record: Final = as_str_mapping(core._handle.deployment(deployment_id)) or {}  # pyright: ignore[reportPrivateUsage]  # the driver serves its own core
+    base_model: Final = (as_str_mapping(record.get("litellm_params")) or {}).get("base_model")
+    return base_model if isinstance(base_model, str) else None
+
+
 class _Driver:
     """Answers the attempt and fallback steps of one call, and shapes its result.
 
@@ -4513,7 +4533,7 @@ class _Driver:
         self._route_phase: contextlib.ExitStack | None = None
         self._route_model: str = ""
         self._walk: Final = WalkMetadata(
-            request, plan.metadata_field, self._params_base_model, live=fresh and not plan.single_attempt
+            request, plan.metadata_field, partial(_params_base_model, core), live=fresh and not plan.single_attempt
         )
         self.outcomes: Final = FallbackOutcomes(request)
         # The fallback level the walk is at, from its fallback events.
@@ -4564,12 +4584,6 @@ class _Driver:
         stamp_error(self._plan, error, deployment, call.served)
         endpoints.counters.retract_success(self._plan, call)
         endpoints.attempt_failed(self._plan, error, deployment, call, call.group)
-
-    def _params_base_model(self, deployment_id: str) -> str | None:
-        """``_deployment_params_base_model``: the ``base_model`` under the deployment's ``litellm_params``."""
-        record: Final = as_str_mapping(self._core._handle.deployment(deployment_id)) or {}  # pyright: ignore[reportPrivateUsage]  # the driver serves its own core
-        base_model: Final = (as_str_mapping(record.get("litellm_params")) or {}).get("base_model")
-        return base_model if isinstance(base_model, str) else None
 
     def _logged_error(self, event: Mapping[str, object]) -> BaseException | None:
         """The error a ``retry_logged`` event records."""
@@ -4971,6 +4985,7 @@ class _Driver:
         )
         # The values its JSON record carries as text (an Exception `mock_response`) called as configured.
         deployment = _with_live_params(self._core, deployment)
+        _refuse_default_anthropic_oauth(self._core, requested, deployment)
         self._attempts += 1
         self._attempt_started = datetime.now()  # noqa: DTZ005  # naive to match the logging pipeline's api_call_start_time
         from litellm.rust_bridge._native import AttemptShape
@@ -5586,6 +5601,7 @@ class _Driver:
     def finish(self, step: Mapping[str, object]) -> object:
         """The response with the router's headers, in the order ``make_call`` and the wrappers above it
         stamp them: a usage read that raises leaves the counts off."""
+        self._clear_errors()
         if not self._plan.sets_headers:
             self.log_outcomes_sync()
             return self._last_response
@@ -5606,6 +5622,7 @@ class _Driver:
 
     async def finish_async(self, step: Mapping[str, object]) -> object:
         """``finish``, with the usage read on the call's own loop."""
+        self._clear_errors()
         if not self._plan.sets_headers:
             await await_all(self.outcomes.take_pending())
             return self._last_response
@@ -5626,6 +5643,18 @@ class _Driver:
         return self._request.get("messages") is not None or self._request.get("input") is not None
 
     def failed(self, step: Mapping[str, object]) -> BaseException:
+        try:
+            return self._failure(step)
+        finally:
+            self._clear_errors()
+
+    def _clear_errors(self) -> None:
+        self._last_error = None
+        self._level_errors.clear()
+        self._hop_first.clear()
+        self._level_picks.clear()
+
+    def _failure(self, step: Mapping[str, object]) -> BaseException:
         model: Final = str(self._request.get("model"))
         primary: Final = self._level_errors.get(self._base_level)
         if primary is None:
