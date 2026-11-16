@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { fireEvent, renderWithProviders, screen, testQueryClient, waitFor, within } from "../../../../tests/test-utils";
+import { act, fireEvent, renderWithProviders, screen, testQueryClient, waitFor, within } from "../../../../tests/test-utils";
 import CustomersPage from "./page";
 
 vi.unmock("@/app/(dashboard)/hooks/useAuthorized");
@@ -119,7 +119,9 @@ const customerLinks = () => within(screen.getByRole("table", { name: "Customer o
 describe("customer organization overview", () => {
   it("keeps complete totals and shares while sorting, paginating, and searching", async () => {
     const user = userEvent.setup();
-    renderWithProviders(<CustomersPage />);
+    await act(async () => {
+      renderWithProviders(<CustomersPage />);
+    });
     await screen.findByRole("link", { name: "Customer 29" });
     expect(customerLinks()[0]).toHaveTextContent("Customer 29");
     expect(customerLinks()[0]).toHaveAttribute(

@@ -224,7 +224,9 @@ describe("CustomerHierarchyUsagePage", () => {
     ["2026-11-30T23:30:00Z", "&range=today", "2026-11-30", "2026-11-30"],
   ])("uses UTC calendar dates at %s with %s", async (now, query, startDate, endDate) => {
     vi.setSystemTime(new Date(now));
-    renderWithProviders(<CustomerHierarchyUsagePage />, { searchParams: `?org=org-1${query}` });
+    await act(async () => {
+      renderWithProviders(<CustomerHierarchyUsagePage />, { searchParams: `?org=org-1${query}` });
+    });
     await screen.findByRole("heading", { name: "Customer organization" });
     expect(
       requestedUrls()
