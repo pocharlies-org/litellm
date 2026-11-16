@@ -130,6 +130,11 @@ def _legacy_spend_page(
     return effective_page_size, (effective_page - 1) * effective_page_size
 
 
+def _with_spend_session(where: Mapping[str, object], session_id: str | None) -> Mapping[str, object]:
+    session: Final = {column: value for column, value in (("session_id", session_id),) if value is not None}
+    return {**where, **session}
+
+
 _SESSION_GROUP_KEY_SQL: Final = f"{SESSION_KEY_EXPR}, api_key"
 _BATCH_CALL_TYPES_SQL: Final = "('acreate_batch', 'create_batch', 'aretrieve_batch', 'retrieve_batch')"
 _SPAN_TYPE_SQL_CONDITIONS: Final[Mapping[str, str]] = MappingProxyType(
@@ -3642,15 +3647,12 @@ async def view_spend_logs(
                 filter_query["OR"] = _request_id_or_call_id_clause(request_id)
             if user_id is not None and isinstance(user_id, str):
                 filter_query["user"] = user_id
-            if session_id is not None:
-                filter_query["session_id"] = session_id
-
             # Check if user wants unsummarized data
             if not summarize:
                 # Return filtered individual log entries (similar to UI endpoint)
                 data = await _find_spend_logs(
                     prisma_client,
-                    where=filter_query,
+                    where=_with_spend_session(filter_query, session_id),
                     order=({"startTime": "desc"}, {"request_id": "desc"}),
                     take=effective_page_size,
                     http_response=fastapi_response,
@@ -3702,12 +3704,9 @@ async def view_spend_logs(
                 scoped_filter["OR"] = _request_id_or_call_id_clause(request_id)
             if user_id is not None and isinstance(user_id, str):
                 scoped_filter["user"] = user_id
-            if session_id is not None:
-                scoped_filter["session_id"] = session_id
-
             data = await _find_spend_logs(
                 prisma_client,
-                where=scoped_filter,
+                where=_with_spend_session(scoped_filter, session_id),
                 order=({"startTime": "desc"}, {"request_id": "desc"}),
                 take=effective_page_size,
                 http_response=fastapi_response,
