@@ -1032,6 +1032,9 @@ async def test_anthropic_oauth_spend_attribution_cannot_be_supplied_by_caller(
     )
     sent: Final = host.calls[-1].kwargs
     for bucket_name in ("metadata", "litellm_metadata"):
+        if inactive_none and bucket_name == inactive:
+            assert sent[bucket_name] is None
+            continue
         if not inactive_none or bucket_name != inactive:
             assert sent[bucket_name]["trace_id"] == "keep"
         assert sent[bucket_name]["used_server_oauth_token"] is managed

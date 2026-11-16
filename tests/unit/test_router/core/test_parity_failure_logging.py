@@ -472,10 +472,11 @@ async def test_a_generic_endpoint_stamps_its_bucket_and_clears_the_siblings_walk
     assert "attempted_fallbacks" not in sibling
     assert "original_model_group" not in sibling
     assert sibling["kept"] is True
-    assert bucket["attempted_fallbacks"] == 0
-    assert bucket["original_model_group"] == "a"
-    assert bucket["attempted_retries"] == 0
-    assert bucket["max_retries"] == 0
+    effective: Final = host.calls[-1].kwargs["litellm_metadata"]
+    assert effective["attempted_fallbacks"] == 0
+    assert effective["original_model_group"] == "a"
+    assert effective["attempted_retries"] == 0
+    assert effective["max_retries"] == 0
 
 
 # --- R7: the decision headers ---------------------------------------------------------------------
@@ -653,3 +654,60 @@ async def test_the_cooldown_list_names_every_cooling_deployment_of_the_router(ma
     assert error.cooldown_list == ["a1", "b1"]
     assert error.all_deployments_in_cooldown is True
     assert error.cooldown_deployments == ({"model_id": "a1", "api_base": None},)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ("acompletion", "aresponses"))
+@pytest.mark.parametrize("fallback", (False, True))
+@pytest.mark.parametrize("inactive", ("absent", "none", "forged"))
+async def test_successful_routing_keeps_fallback_attribution_in_the_spend_row(
+    make_core: MakeCore, host: ScriptedHost, endpoint: str, fallback: bool, inactive: str
+) -> None:
+    import json
+
+    from litellm.proxy.spend_tracking.spend_tracking_utils import get_logging_payload
+
+    core: Final = make_core(
+        model_list=[deployment("requested", "primary"), deployment("backup", "secondary")],
+        fallbacks=[{"requested": ["backup"]}],
+        num_retries=0,
+    )
+    if fallback:
+        host.answer("openai/primary", server_error())
+    active: Final = "metadata" if endpoint == "acompletion" else "litellm_metadata"
+    sibling: Final = "litellm_metadata" if endpoint == "acompletion" else "metadata"
+    request: Final = {
+        "model": "requested",
+        "messages": [{"role": "user", "content": "hi"}],
+        "input": "hi",
+        "litellm_call_id": "routing-accounting-call",
+        active: {"trace_id": "keep"},
+        **(
+            {sibling: None}
+            if inactive == "none"
+            else {sibling: {"original_model_group": "forged", "attempted_fallbacks": 99}}
+            if inactive == "forged"
+            else {}
+        ),
+    }
+    response: Final = await core.call(endpoint, request)
+    sent: Final = host.calls[-1].kwargs
+    now: Final = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    row: Final = get_logging_payload(
+        kwargs={
+            "model": sent["model"],
+            "call_type": endpoint,
+            "litellm_call_id": sent["litellm_call_id"],
+            "litellm_params": {name: sent[name] for name in ("metadata", "litellm_metadata") if name in sent},
+        },
+        response_obj=response,
+        start_time=now,
+        end_time=now,
+    )
+    stored: Final = json.loads(row["metadata"])
+    assert stored["original_model_group"] == "requested"
+    assert stored["attempted_fallbacks"] == int(fallback)
+    assert row["request_id"] == response.id
+    assert sent["litellm_call_id"] == "routing-accounting-call"
+    assert sent[active]["trace_id"] == "keep"
+    assert host.deployments_called() == (["primary", "secondary"] if fallback else ["primary"])

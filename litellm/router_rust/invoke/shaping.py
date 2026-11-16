@@ -580,6 +580,8 @@ def _apply_profile_policy(
         kwargs[NATIVE_IDENTITY_FIELD] = policy.native_sdk_deployment_identity(kwargs, model_info)
     managed: Final = deployment_params.get("use_anthropic_oauth") is True
     for bucket_name in frozenset((metadata_variable_name, "metadata", "litellm_metadata")):
+        if bucket_name != metadata_variable_name and kwargs.get(bucket_name) is None:
+            continue
         if kwargs.get(bucket_name) is None:
             kwargs[bucket_name] = {}  # rebind-ok: normalize the request's nullable metadata before dispatch
         metadata_bucket(kwargs, bucket_name).update(
