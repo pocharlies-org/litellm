@@ -581,7 +581,7 @@ def _apply_profile_policy(
     managed: Final = deployment_params.get("use_anthropic_oauth") is True
     for bucket_name in frozenset((metadata_variable_name, "metadata", "litellm_metadata")):
         if kwargs.get(bucket_name) is None:
-            kwargs[bucket_name] = {}
+            kwargs[bucket_name] = {}  # rebind-ok: normalize the request's nullable metadata before dispatch
         metadata_bucket(kwargs, bucket_name).update(
             {
                 "used_server_oauth_token": managed,
