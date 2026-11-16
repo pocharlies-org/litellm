@@ -4320,7 +4320,7 @@ def _log_refused_image_pick(request: Mapping[str, object], error: BaseException)
 
 def _refuse_default_anthropic_oauth(core: "RustCore", requested: str, deployment: Mapping[str, object]) -> None:
     params: Final = as_str_mapping(deployment.get("litellm_params")) or {}
-    if params.get("use_anthropic_oauth") is True and not core._hosted._core_is_recognized_model(requested):
+    if params.get("use_anthropic_oauth") is True and not core.registry().resolve(requested, kind="recognized"):
         from litellm.exceptions import BadRequestError
 
         raise BadRequestError(
