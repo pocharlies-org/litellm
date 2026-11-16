@@ -18,31 +18,28 @@ import litellm
 import litellm.constants as litellm_constants
 import litellm.proxy.spend_tracking.spend_tracking_utils as spend_tracking_utils
 from litellm.constants import (
+    CALLER_SESSION_ID_METADATA_KEY,
+    INTERNAL_CALL_ORIGIN_METADATA_KEY,
     KUBERNETES_POD_ROUTING_KEY,
     LITELLM_TRUNCATED_PAYLOAD_FIELD,
     LITELLM_TRUNCATION_DB_SAFEGUARD_NOTE,
     LITTELM_CLI_SERVICE_ACCOUNT_NAME,
     LITTELM_INTERNAL_HEALTH_SERVICE_ACCOUNT_NAME,
+    MANAGED_BACKGROUND_RESPONSE_METADATA_KEY,
     MAX_SPEND_LOG_MODEL_NAME_LENGTH,
     REDACTED_BY_LITELM_STRING,
     SESSION_ID_GENERATED_METADATA_KEY,
     SESSION_ID_OMITTED_METADATA_KEY,
     UNKNOWN_MODEL_SPEND_LOG_MODEL,
 )
-from litellm.constants import (
-    CALLER_SESSION_ID_METADATA_KEY,
-    INTERNAL_CALL_ORIGIN_METADATA_KEY,
-    MANAGED_BACKGROUND_RESPONSE_METADATA_KEY,
-)
-from litellm.litellm_core_utils.litellm_logging import StandardLoggingPayloadSetup
 from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLoggingObj
-from litellm.llms.base_llm.ocr.transformation import OCRResponse, OCRUsageInfo
+from litellm.litellm_core_utils.litellm_logging import StandardLoggingPayloadSetup
 from litellm.litellm_core_utils.safe_json_dumps import safe_dumps
+from litellm.llms.base_llm.ocr.transformation import OCRResponse, OCRUsageInfo
 from litellm.proxy._types import SpendLogsMetadata, SpendLogsMetadataFields, SpendLogsPayload, UserAPIKeyAuth
 from litellm.proxy.litellm_pre_call_utils import LiteLLMProxyRequestSetup
 from litellm.proxy.pass_through_endpoints.llm_passthrough_endpoints import get_passthrough_router_request_metadata
 from litellm.proxy.pass_through_endpoints.pass_through_endpoints import HttpPassThroughEndpointHelpers
-from litellm.types.passthrough_endpoints.pass_through_endpoints import PassthroughStandardLoggingPayload
 from litellm.proxy.route_llm_request import ProxyModelNotFoundError
 from litellm.proxy.spend_tracking.spend_tracking_utils import (
     _extract_usage_for_ocr_call,
@@ -53,38 +50,39 @@ from litellm.proxy.spend_tracking.spend_tracking_utils import (
     _get_session_id_for_spend_log,
     _get_spend_logs_metadata,
     _get_vector_store_request_for_spend_logs_payload,
-    is_master_key,
-    redact_logged_api_key,
     _redact_prompt_leaks_in_error_string,
-    sanitize_error_information_for_spend_logs,
     _sanitize_guardrail_information_for_spend_logs,
     _sanitize_request_body_for_spend_logs_payload,
     _scrub_raw_model_from_error_information,
+    _stored_request_without_requester_ip_address,
     configured_spend_logs_metadata_fields,
     get_logging_payload,
     get_logging_payload_async,
     get_spend_logs_id,
-    _stored_request_without_requester_ip_address,
+    is_master_key,
+    redact_logged_api_key,
     requester_ip_address_logging_disabled,
+    sanitize_error_information_for_spend_logs,
     should_store_prompts_and_responses_in_spend_logs,
     spend_log_row_with_retained_metadata,
 )
 from litellm.proxy.utils import hash_token
-from litellm.types.proxy.auth.customer_hierarchy import CustomerHierarchyAuth
 from litellm.types.passthrough_endpoints.pass_through_endpoints import (
     SETTLES_BACKGROUND_RESPONSE_KWARG,
     BackgroundResponseSettlement,
+    PassthroughStandardLoggingPayload,
 )
+from litellm.types.proxy.auth.customer_hierarchy import CustomerHierarchyAuth
 from litellm.types.router import GenericLiteLLMParams
 from litellm.types.utils import (
     BACKGROUND_RESPONSE_COST_POLL_CALL_ORIGIN,
     LiteLLMBatch,
+    StandardLoggingGuardrailInformation,
     StandardLoggingHiddenParams,
     StandardLoggingMetadata,
     StandardLoggingModelInformation,
     StandardLoggingPayload,
     StandardLoggingPayloadErrorInformation,
-    StandardLoggingGuardrailInformation,
     StandardLoggingVectorStoreRequest,
 )
 
@@ -1035,8 +1033,8 @@ def test_large_request_no_truncation_threshold():
     and that the new truncation logic keeps beginning (35%) and end (65%) of the string
     """
     from litellm.constants import (
-        MAX_STRING_LENGTH_PROMPT_IN_DB,
         LITELLM_TRUNCATED_PAYLOAD_FIELD,
+        MAX_STRING_LENGTH_PROMPT_IN_DB,
     )
 
     # Create a large string that exceeds the threshold
@@ -1114,6 +1112,7 @@ def test_configurable_string_length_env_var(monkeypatch):
 
     # Import after setting env var to ensure it picks up the new value
     import importlib
+
     import litellm.constants
     import litellm.proxy.spend_tracking.spend_tracking_utils
 
@@ -1121,8 +1120,8 @@ def test_configurable_string_length_env_var(monkeypatch):
     importlib.reload(litellm.proxy.spend_tracking.spend_tracking_utils)
 
     from litellm.constants import (
-        MAX_STRING_LENGTH_PROMPT_IN_DB,
         LITELLM_TRUNCATED_PAYLOAD_FIELD,
+        MAX_STRING_LENGTH_PROMPT_IN_DB,
     )
     from litellm.proxy.spend_tracking.spend_tracking_utils import (
         _sanitize_request_body_for_spend_logs_payload,
@@ -1158,8 +1157,8 @@ def test_truncation_preserves_beginning_and_end():
     Test that truncation preserves the beginning (35%) and end (65%) of content for better debugging
     """
     from litellm.constants import (
-        MAX_STRING_LENGTH_PROMPT_IN_DB,
         LITELLM_TRUNCATED_PAYLOAD_FIELD,
+        MAX_STRING_LENGTH_PROMPT_IN_DB,
     )
 
     # Create content with distinct beginning, middle, and end
@@ -4785,6 +4784,38 @@ def test_get_logging_payload_reads_used_client_oauth_token_from_the_bucket_the_p
         end_time=datetime.datetime.now(timezone.utc),
     )
     assert json.loads(payload["metadata"])["used_client_oauth_token"] is expected
+
+
+@pytest.mark.parametrize(
+    "provider, litellm_params, expected_used, expected_profile",
+    [
+        ("openai", {"use_anthropic_oauth": True}, False, None),
+        ("anthropic", {}, False, None),
+        (
+            "anthropic",
+            {"use_anthropic_oauth": True, "anthropic_auth_profile": "team-default"},
+            True,
+            "team-default",
+        ),
+    ],
+)
+def test_get_logging_payload_records_managed_server_oauth_attribution(
+    provider: str, litellm_params: dict[str, object], expected_used: bool, expected_profile: str | None
+) -> None:
+    payload = get_logging_payload(
+        kwargs={
+            "model": "claude-sonnet-5",
+            "custom_llm_provider": provider,
+            "litellm_params": litellm_params,
+        },
+        response_obj={},
+        start_time=datetime.datetime(2026, 1, 1, tzinfo=timezone.utc),
+        end_time=datetime.datetime(2026, 1, 1, tzinfo=timezone.utc),
+    )
+
+    spend_metadata = json.loads(payload["metadata"])
+    assert spend_metadata["used_server_oauth_token"] is expected_used
+    assert spend_metadata["anthropic_auth_profile"] == expected_profile
 
 
 def test_redact_logged_api_key_bearer_only_returns_none():

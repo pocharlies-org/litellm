@@ -8,7 +8,7 @@ import pytest
 from integration._support.client import Gateway
 from integration._support.database import read_rows
 
-LEGACY_SPEND_LOGS_ROW_CAP: Final = 10000
+LEGACY_SPEND_LOGS_ROW_CAP: Final = 100
 
 
 def _seed_spend_rows(user_id: str, count: int) -> tuple[str, ...]:
@@ -44,3 +44,12 @@ def test_legacy_spend_logs_returns_only_the_cap_of_most_recent_rows_and_flags_tr
         assert len(returned) == LEGACY_SPEND_LOGS_ROW_CAP, f"{len(returned)} rows: {response.text[:300]}"
         assert returned == tuple(reversed(seeded[1:])), response.text[:300]
         assert response.headers.get("x-litellm-spend-logs-truncated") == "true", dict(response.headers)
+
+        page: Final = gateway.request(
+            "GET", "/spend/logs", params={"user_id": user_id, "page": 2, "page_size": 25}
+        )
+        assert page.status_code == 200, page.text
+        paged: Final = tuple(row["request_id"] for row in page.json())
+        assert len(paged) == 25, f"{len(paged)} rows: {page.text[:300]}"
+        assert paged == tuple(reversed(seeded))[25:50], page.text[:300]
+        assert page.headers.get("x-litellm-spend-logs-truncated") == "true", dict(page.headers)

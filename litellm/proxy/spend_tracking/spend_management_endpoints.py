@@ -96,7 +96,44 @@ else:
 router: Final = APIRouter()
 
 SPEND_LOGS_PAGINATION_COUNT_CAP: Final = 10000
+SPEND_LOGS_LEGACY_PAGE_SIZE_CAP: Final = 100
 _DECODED_JSON: Final = TypeAdapter(object)
+
+
+def _legacy_spend_page(
+    page: int | None,
+    page_size: int | None,
+    start_date: str | None,
+    end_date: str | None,
+    summarize: bool,
+) -> tuple[int, int]:
+    if page is not None and page < 1:
+        raise HTTPException(status_code=422, detail="page must be at least 1")
+    if page_size is not None and not 1 <= page_size <= SPEND_LOGS_LEGACY_PAGE_SIZE_CAP:
+        raise HTTPException(
+            status_code=422,
+            detail=f"page_size must be between 1 and {SPEND_LOGS_LEGACY_PAGE_SIZE_CAP}",
+        )
+    paginated: Final = page is not None or page_size is not None
+    if paginated and (start_date is None) != (end_date is None):
+        raise HTTPException(
+            status_code=422,
+            detail="start_date and end_date must be provided together when pagination is requested",
+        )
+    if paginated and start_date is not None and summarize:
+        raise HTTPException(
+            status_code=422,
+            detail="Pagination cannot be combined with summarized date-range results; set summarize=false",
+        )
+    effective_page: Final = page if page is not None else 1
+    effective_page_size: Final = page_size if page_size is not None else SPEND_LOGS_LEGACY_PAGE_SIZE_CAP
+    return effective_page_size, (effective_page - 1) * effective_page_size
+
+
+def _with_spend_session(where: Mapping[str, object], session_id: str | None) -> Mapping[str, object]:
+    session: Final = {column: value for column, value in (("session_id", session_id),) if value is not None}
+    return {**where, **session}
+
 
 _SESSION_GROUP_KEY_SQL: Final = f"{SESSION_KEY_EXPR}, api_key"
 _BATCH_CALL_TYPES_SQL: Final = "('acreate_batch', 'create_batch', 'aretrieve_batch', 'retrieve_batch')"
@@ -383,6 +420,7 @@ def _spend_logs_daily_summary_sql(
     api_key: str | None,
     request_id: str | None,
     user_id: str | None,
+    session_id: str | None = None,
 ) -> tuple[str, tuple[object, ...]]:
     filter_params: Final[tuple[tuple[str, object], ...]] = tuple(
         (column, value)
@@ -390,6 +428,7 @@ def _spend_logs_daily_summary_sql(
             ("api_key", api_key),
             ("request_id", request_id),
             ('"user"', user_id),
+            ("session_id", session_id),
         )
         if value is not None
     )
@@ -439,12 +478,13 @@ def _daily_summary_item(summary_date: date, rows: Sequence[_SpendDailySummaryRow
 async def _find_spend_logs(
     prisma_client: PrismaClient,
     where: Mapping[str, object],
-    order: Mapping[str, str],
+    order: Sequence[Mapping[str, str]],
     take: int,
     http_response: Response,
+    skip: int = 0,
 ) -> Sequence[_SupportsModelDump]:
     """Read spend log rows as Prisma model instances, capped at ``take`` rows."""
-    rows: Final = await _spend_logs_table(prisma_client).find_many(where=where, order=order, take=take)
+    rows: Final = await _spend_logs_table(prisma_client).find_many(where=where, order=order, take=take, skip=skip)
     if len(rows) == take:
         http_response.headers["x-litellm-spend-logs-truncated"] = "true"
         verbose_proxy_logger.warning(
@@ -3514,12 +3554,15 @@ async def view_spend_logs(
         description="When start_date and end_date are provided, summarize=true returns aggregated data by date (legacy behavior), summarize=false returns filtered individual logs",
     ),
     user_api_key_dict: UserAPIKeyAuth = Depends(user_api_key_auth),
+    session_id: str | None = None,
+    page: int | None = None,
+    page_size: int | None = None,
 ):
     """
-    [DEPRECATED] This endpoint is not paginated and can cause performance issues.
-    Please use `/spend/logs/v2` instead for paginated access to spend logs.
+    [DEPRECATED] Please use `/spend/logs/v2` for additional filters and pagination.
 
-    Row results are capped at 10,000 most recent entries per response.
+    Legacy list results are capped at 100 most recent entries per response. Set
+    page and page_size to retrieve a bounded page, with page_size at most 100.
 
     View all spend logs, if request_id is provided, only logs for that request_id will be returned
 
@@ -3567,6 +3610,7 @@ async def view_spend_logs(
 
     try:
         verbose_proxy_logger.debug("inside view_spend_logs")
+        effective_page_size, page_skip = _legacy_spend_page(page, page_size, start_date, end_date, summarize)
         if prisma_client is None:
             raise Exception(
                 "Database not connected. Connect a database to your proxy - https://docs.litellm.ai/docs/simple_proxy#managing-auth---virtual-keys"
@@ -3603,16 +3647,16 @@ async def view_spend_logs(
                 filter_query["OR"] = _request_id_or_call_id_clause(request_id)
             if user_id is not None and isinstance(user_id, str):
                 filter_query["user"] = user_id
-
             # Check if user wants unsummarized data
             if not summarize:
                 # Return filtered individual log entries (similar to UI endpoint)
                 data = await _find_spend_logs(
                     prisma_client,
-                    where=filter_query,
-                    order={"startTime": "desc"},
-                    take=SPEND_LOGS_PAGINATION_COUNT_CAP,
+                    where=_with_spend_session(filter_query, session_id),
+                    order=({"startTime": "desc"}, {"request_id": "desc"}),
+                    take=effective_page_size,
                     http_response=fastapi_response,
+                    skip=page_skip,
                 )
                 return data
 
@@ -3623,6 +3667,7 @@ async def view_spend_logs(
                 api_key=summary_api_key,
                 request_id=request_id,
                 user_id=user_id,
+                session_id=session_id,
             )
             sql_query, params = summary_sql_and_params
             rows: Final[Sequence[_SpendDailySummaryRow]] = await _query_raw(prisma_client, sql_query, *params)
@@ -3659,13 +3704,13 @@ async def view_spend_logs(
                 scoped_filter["OR"] = _request_id_or_call_id_clause(request_id)
             if user_id is not None and isinstance(user_id, str):
                 scoped_filter["user"] = user_id
-
             data = await _find_spend_logs(
                 prisma_client,
-                where=scoped_filter,
-                order={"startTime": "desc"},
-                take=SPEND_LOGS_PAGINATION_COUNT_CAP,
+                where=_with_spend_session(scoped_filter, session_id),
+                order=({"startTime": "desc"}, {"request_id": "desc"}),
+                take=effective_page_size,
                 http_response=fastapi_response,
+                skip=page_skip,
             )
             return data
 
