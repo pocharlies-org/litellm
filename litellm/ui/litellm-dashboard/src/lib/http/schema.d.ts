@@ -17330,10 +17330,10 @@ export interface paths {
         };
         /**
          * View Spend Logs
-         * @description [DEPRECATED] This endpoint is not paginated and can cause performance issues.
-         *     Please use `/spend/logs/v2` instead for paginated access to spend logs.
+         * @description [DEPRECATED] Please use `/spend/logs/v2` for additional filters and pagination.
          *
-         *     Row results are capped at 10,000 most recent entries per response.
+         *     Legacy list results are capped at 100 most recent entries per response. Set
+         *     page and page_size to retrieve a bounded page, with page_size at most 100.
          *
          *     View all spend logs, if request_id is provided, only logs for that request_id will be returned
          *
@@ -81285,6 +81285,9 @@ export interface operations {
                 end_date?: string | null;
                 /** @description When start_date and end_date are provided, summarize=true returns aggregated data by date (legacy behavior), summarize=false returns filtered individual logs */
                 summarize?: boolean;
+                session_id?: string | null;
+                page?: number | null;
+                page_size?: number | null;
             };
             header?: never;
             path?: never;

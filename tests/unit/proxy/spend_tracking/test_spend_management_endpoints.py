@@ -4426,7 +4426,7 @@ async def test_view_spend_logs_summarize_parameter(client, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_view_spend_logs_bounds_row_count(client, monkeypatch):
-    """Every /spend/logs read path must send take=SPEND_LOGS_PAGINATION_COUNT_CAP to Prisma (LIT-6284)."""
+    """The legacy endpoint caps payload rows independently of the UI count cap."""
     captured_find_many_kwargs = []
 
     class MockDB:
@@ -4457,7 +4457,8 @@ async def test_view_spend_logs_bounds_row_count(client, monkeypatch):
             headers={"Authorization": "Bearer sk-test"},
         )
         assert response.status_code == 200
-        assert captured_find_many_kwargs[-1].get("take") == spend_management_endpoints.SPEND_LOGS_PAGINATION_COUNT_CAP
+        assert captured_find_many_kwargs[-1].get("take") == spend_management_endpoints.SPEND_LOGS_LEGACY_PAGE_SIZE_CAP
+        assert captured_find_many_kwargs[-1].get("skip") == 0
         assert "x-litellm-spend-logs-truncated" not in response.headers
 
         response = client.get(
@@ -4467,7 +4468,7 @@ async def test_view_spend_logs_bounds_row_count(client, monkeypatch):
         )
         assert response.status_code == 200
         assert captured_find_many_kwargs[-1].get("where") == {"user": "test-user"}
-        assert captured_find_many_kwargs[-1].get("take") == spend_management_endpoints.SPEND_LOGS_PAGINATION_COUNT_CAP
+        assert captured_find_many_kwargs[-1].get("take") == spend_management_endpoints.SPEND_LOGS_LEGACY_PAGE_SIZE_CAP
 
         response = client.get(
             "/spend/logs",
@@ -4480,16 +4481,287 @@ async def test_view_spend_logs_bounds_row_count(client, monkeypatch):
         )
         assert response.status_code == 200
         assert "startTime" in captured_find_many_kwargs[-1].get("where", {})
-        assert captured_find_many_kwargs[-1].get("take") == spend_management_endpoints.SPEND_LOGS_PAGINATION_COUNT_CAP
+        assert captured_find_many_kwargs[-1].get("take") == spend_management_endpoints.SPEND_LOGS_LEGACY_PAGE_SIZE_CAP
 
-        mock_prisma_client.db.available_rows = spend_management_endpoints.SPEND_LOGS_PAGINATION_COUNT_CAP
+        response = client.get(
+            "/spend/logs",
+            params={"page": 3, "page_size": 25},
+            headers={"Authorization": "Bearer sk-test"},
+        )
+        assert response.status_code == 200
+        assert captured_find_many_kwargs[-1].get("take") == 25
+        assert captured_find_many_kwargs[-1].get("skip") == 50
+
+        response = client.get(
+            "/spend/logs",
+            params={"page": 2},
+            headers={"Authorization": "Bearer sk-test"},
+        )
+        assert response.status_code == 200
+        assert captured_find_many_kwargs[-1].get("take") == spend_management_endpoints.SPEND_LOGS_LEGACY_PAGE_SIZE_CAP
+        assert captured_find_many_kwargs[-1].get("skip") == spend_management_endpoints.SPEND_LOGS_LEGACY_PAGE_SIZE_CAP
+
+        response = client.get(
+            "/spend/logs",
+            params={"page_size": 25},
+            headers={"Authorization": "Bearer sk-test"},
+        )
+        assert response.status_code == 200
+        assert captured_find_many_kwargs[-1].get("take") == 25
+        assert captured_find_many_kwargs[-1].get("skip") == 0
+
+        assert spend_management_endpoints.SPEND_LOGS_PAGINATION_COUNT_CAP == 10000
+        mock_prisma_client.db.available_rows = spend_management_endpoints.SPEND_LOGS_LEGACY_PAGE_SIZE_CAP
         response = client.get(
             "/spend/logs",
             headers={"Authorization": "Bearer sk-test"},
         )
         assert response.status_code == 200
-        assert len(response.json()) == spend_management_endpoints.SPEND_LOGS_PAGINATION_COUNT_CAP
+        assert len(response.json()) == spend_management_endpoints.SPEND_LOGS_LEGACY_PAGE_SIZE_CAP
         assert response.headers["x-litellm-spend-logs-truncated"] == "true"
+    finally:
+        app.dependency_overrides.pop(ps.user_api_key_auth, None)
+
+
+@pytest.mark.asyncio
+async def test_view_spend_logs_session_pagination_keeps_owner_filters_and_dates(client, monkeypatch):
+    rows = [
+        {
+            "id": f"row-{index}",
+            "session_id": "session-a",
+            "user": "owner-a",
+            "api_key": "hashed::sk-owner-key",
+            "request_id": f"request-{index}",
+            "startTime": "2024-01-02T01:00:00+00:00",
+        }
+        for index in range(1, 4)
+    ] + [
+        {
+            "id": "wrong-session",
+            "session_id": "session-b",
+            "user": "owner-a",
+            "api_key": "hashed::sk-owner-key",
+            "request_id": "request-a",
+            "startTime": "2024-01-02T04:00:00+00:00",
+        },
+        {
+            "id": "wrong-owner",
+            "session_id": "session-a",
+            "user": "owner-b",
+            "api_key": "hashed::sk-owner-key",
+            "request_id": "request-a",
+            "startTime": "2024-01-02T05:00:00+00:00",
+        },
+        {
+            "id": "wrong-request",
+            "session_id": "session-a",
+            "user": "owner-a",
+            "api_key": "hashed::different-key",
+            "request_id": "request-b",
+            "startTime": "2024-01-02T06:00:00+00:00",
+        },
+        {
+            "id": "outside-date-range",
+            "session_id": "session-a",
+            "user": "owner-a",
+            "api_key": "hashed::sk-owner-key",
+            "request_id": "request-a",
+            "startTime": "2023-12-31T23:00:00+00:00",
+        },
+    ]
+
+    class MockDB:
+        def __init__(self):
+            self.litellm_spendlogs = self
+            self.captured_kwargs = None
+
+        async def find_many(self, *args, **kwargs):
+            self.captured_kwargs = kwargs
+            where = kwargs["where"]
+            matching_rows = tuple(
+                row
+                for row in rows
+                if all(row.get(key) == value for key, value in where.items() if key not in ("startTime", "OR"))
+                and (
+                    not where.get("OR")
+                    or any(
+                        all(row.get(key) == value for key, value in clause.items())
+                        for clause in where["OR"]
+                    )
+                )
+                and datetime.datetime.fromisoformat(where["startTime"]["gte"])
+                <= datetime.datetime.fromisoformat(row["startTime"])
+                <= datetime.datetime.fromisoformat(where["startTime"]["lte"])
+            )
+            ordered_rows = tuple(
+                sorted(
+                    sorted(matching_rows, key=lambda row: row["request_id"], reverse=True),
+                    key=lambda row: row["startTime"],
+                    reverse=True,
+                )
+            )
+            return ordered_rows[kwargs["skip"] : kwargs["skip"] + kwargs["take"]]
+
+    class MockPrismaClient:
+        read_db = property(lambda self: ReadTargetOf(self.db))
+
+        def __init__(self):
+            self.db = MockDB()
+
+        def hash_token(self, token):
+            return f"hashed::{token}"
+
+    mock_prisma_client = MockPrismaClient()
+    monkeypatch.setattr("litellm.proxy.proxy_server.prisma_client", mock_prisma_client)
+    app.dependency_overrides[ps.user_api_key_auth] = lambda: UserAPIKeyAuth(
+        user_role=LitellmUserRoles.INTERNAL_USER,
+        user_id="owner-a",
+    )
+    try:
+        response = client.get(
+            "/spend/logs",
+            params={
+                "session_id": "session-a",
+                "page": 2,
+                "page_size": 1,
+                "api_key": "sk-owner-key",
+                "start_date": "2024-01-01",
+                "end_date": "2024-01-03",
+                "summarize": "false",
+            },
+            headers={"Authorization": "Bearer sk-test"},
+        )
+        assert response.status_code == 200
+        assert [row["id"] for row in response.json()] == ["row-2"]
+        assert mock_prisma_client.db.captured_kwargs == {
+            "where": {
+                "startTime": {
+                    "gte": "2024-01-01T00:00:00+00:00",
+                    "lte": "2024-01-03T00:00:00+00:00",
+                },
+                "api_key": "hashed::sk-owner-key",
+                "user": "owner-a",
+                "session_id": "session-a",
+            },
+            "order": ({"startTime": "desc"}, {"request_id": "desc"}),
+            "take": 1,
+            "skip": 1,
+        }
+    finally:
+        app.dependency_overrides.pop(ps.user_api_key_auth, None)
+
+
+@pytest.mark.asyncio
+async def test_view_spend_logs_page_order_uses_request_id_tiebreaker(client, monkeypatch):
+    class MockDB:
+        def __init__(self):
+            self.litellm_spendlogs = self
+
+        async def find_many(self, *args, **kwargs):
+            assert kwargs["order"] == ({"startTime": "desc"}, {"request_id": "desc"})
+            rows = ({"request_id": "a"}, {"request_id": "b"})
+            ordered_rows = tuple(sorted(rows, key=lambda row: row["request_id"], reverse=True))
+            return ordered_rows[kwargs["skip"] : kwargs["skip"] + kwargs["take"]]
+
+    class MockPrismaClient:
+        read_db = property(lambda self: ReadTargetOf(self.db))
+
+        def __init__(self):
+            self.db = MockDB()
+
+    monkeypatch.setattr("litellm.proxy.proxy_server.prisma_client", MockPrismaClient())
+    app.dependency_overrides[ps.user_api_key_auth] = lambda: UserAPIKeyAuth(user_role=LitellmUserRoles.PROXY_ADMIN)
+    try:
+        first_page = client.get(
+            "/spend/logs", params={"page": 1, "page_size": 1}, headers={"Authorization": "Bearer sk-test"}
+        )
+        second_page = client.get(
+            "/spend/logs", params={"page": 2, "page_size": 1}, headers={"Authorization": "Bearer sk-test"}
+        )
+        assert first_page.status_code == 200
+        assert second_page.status_code == 200
+        assert first_page.json()[0]["request_id"] == "b"
+        assert second_page.json()[0]["request_id"] == "a"
+    finally:
+        app.dependency_overrides.pop(ps.user_api_key_auth, None)
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"page": 0, "page_size": 1},
+        {"page": 1, "page_size": 101},
+        {"page": 1, "page_size": 0},
+        {"page": 1, "page_size": 1, "start_date": "2024-01-01", "end_date": "2024-01-03"},
+        {"page": 1, "page_size": 1, "start_date": "2024-01-01", "summarize": "false"},
+    ],
+)
+def test_view_spend_logs_rejects_invalid_pagination_combinations(client, params):
+    app.dependency_overrides[ps.user_api_key_auth] = lambda: UserAPIKeyAuth(user_role=LitellmUserRoles.PROXY_ADMIN)
+    try:
+        response = client.get("/spend/logs", params=params, headers={"Authorization": "Bearer sk-test"})
+        assert response.status_code == 422
+    finally:
+        app.dependency_overrides.pop(ps.user_api_key_auth, None)
+
+
+def test_view_spend_logs_session_id_filters_default_list(client, monkeypatch):
+    test_client = _CapturePrismaClient()
+    monkeypatch.setattr("litellm.proxy.proxy_server.prisma_client", test_client)
+    app.dependency_overrides[ps.user_api_key_auth] = lambda: UserAPIKeyAuth(
+        user_role=LitellmUserRoles.INTERNAL_USER,
+        user_id="internal-user-4",
+    )
+    try:
+        response = client.get(
+            "/spend/logs",
+            params={"session_id": "session-only"},
+            headers={"Authorization": "Bearer sk-test"},
+        )
+        assert response.status_code == 200
+        assert test_client.db.captured_where == {"user": "internal-user-4", "session_id": "session-only"}
+    finally:
+        app.dependency_overrides.pop(ps.user_api_key_auth, None)
+
+
+def test_view_spend_logs_session_id_filters_summarized_dates(client, monkeypatch):
+    class MockDB:
+        def __init__(self):
+            self.litellm_spendlogs = self
+            self.captured_query = None
+            self.captured_params = None
+
+        async def query_raw(self, query, *params):
+            self.captured_query = query
+            self.captured_params = params
+            return []
+
+    class MockPrismaClient:
+        read_db = property(lambda self: ReadTargetOf(self.db))
+
+        def __init__(self):
+            self.db = MockDB()
+
+    mock_client = MockPrismaClient()
+    monkeypatch.setattr("litellm.proxy.proxy_server.prisma_client", mock_client)
+    app.dependency_overrides[ps.user_api_key_auth] = lambda: UserAPIKeyAuth(user_role=LitellmUserRoles.PROXY_ADMIN)
+    try:
+        response = client.get(
+            "/spend/logs",
+            params={
+                "session_id": "session-summary",
+                "start_date": "2024-01-01",
+                "end_date": "2024-01-03",
+            },
+            headers={"Authorization": "Bearer sk-test"},
+        )
+        assert response.status_code == 200
+        assert "AND session_id = $3" in mock_client.db.captured_query
+        assert mock_client.db.captured_params == (
+            "2024-01-01T00:00:00+00:00",
+            "2024-01-03T00:00:00+00:00",
+            "session-summary",
+        )
     finally:
         app.dependency_overrides.pop(ps.user_api_key_auth, None)
 

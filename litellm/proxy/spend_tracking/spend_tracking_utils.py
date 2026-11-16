@@ -53,6 +53,7 @@ from litellm.litellm_core_utils.classifier_logging import (
 from litellm.litellm_core_utils.core_helpers import (
     as_str_mapping,
     get_litellm_metadata_from_kwargs,
+    managed_anthropic_oauth_attribution,
     proxy_stamped_kubernetes_pod_routing,
     proxy_stamped_used_client_oauth_token,
     reconstruct_model_name,
@@ -210,6 +211,8 @@ _STAMPED_METADATA_KEYS: Final = frozenset(
         "autorouter_savings_estimate",
         "autorouter_baseline_observation",
         "used_client_oauth_token",
+        "used_server_oauth_token",
+        "anthropic_auth_profile",
         "upstream_provider",
         KUBERNETES_POD_ROUTING_KEY,
         "litellm_roi_estimator",
@@ -281,6 +284,8 @@ def _get_spend_logs_metadata(
     router_metadata: SpendLogsRouterMetadata | None = None,
     azure_spillover: AzureSpillover | None = None,
     used_client_oauth_token: bool | None = None,
+    used_server_oauth_token: bool | None = None,
+    anthropic_auth_profile: str | None = None,
     kubernetes_pod_routing: StandardLoggingKubernetesPodRouting | None = None,
     is_silent_experiment: bool = False,
 ) -> SpendLogsMetadata:
@@ -335,6 +340,8 @@ def _get_spend_logs_metadata(
             router_metadata=router_metadata,
             azure_spillover=azure_spillover,
             used_client_oauth_token=used_client_oauth_token,
+            used_server_oauth_token=used_server_oauth_token,
+            anthropic_auth_profile=anthropic_auth_profile,
             kubernetes_pod_routing=None,
         )
     verbose_proxy_logger.debug("getting payload for SpendLogs, available keys in metadata: %s", [*metadata])
@@ -355,6 +362,8 @@ def _get_spend_logs_metadata(
         router_metadata=router_metadata,
         azure_spillover=azure_spillover,
         used_client_oauth_token=used_client_oauth_token,
+        used_server_oauth_token=used_server_oauth_token,
+        anthropic_auth_profile=anthropic_auth_profile,
         kubernetes_pod_routing=kubernetes_pod_routing,
         litellm_roi_estimator=metadata.get("litellm_roi_estimator") is True,
         **(SilentExperimentFlag(is_silent_experiment=True) if is_silent_experiment else SilentExperimentFlag()),
@@ -827,6 +836,9 @@ def get_logging_payload(
         or None
     )
     custom_llm_provider: Final = logged_provider or _model_group_provider(_model_group, llm_router)
+    used_server_oauth_token, anthropic_auth_profile = managed_anthropic_oauth_attribution(
+        litellm_params if isinstance(litellm_params, Mapping) else None, custom_llm_provider
+    )
     requested_model: Final = cast(object, kwargs.get("model"))
     raw_model: Final = requested_model if isinstance(requested_model, str) else ""
     model_is_malformed: Final = requested_model is not None and not isinstance(requested_model, str)
@@ -949,6 +961,8 @@ def get_logging_payload(
         used_client_oauth_token=resolve_used_client_oauth_token(
             proxy_stamped_used_client_oauth_token(litellm_params.get("metadata"), litellm_params), custom_llm_provider
         ),
+        used_server_oauth_token=used_server_oauth_token,
+        anthropic_auth_profile=anthropic_auth_profile,
         kubernetes_pod_routing=kubernetes_pod_routing,
         azure_spillover=azure_spillover(
             response_headers=kwargs.get("response_headers")
