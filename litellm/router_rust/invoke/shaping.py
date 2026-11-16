@@ -579,13 +579,18 @@ def _apply_profile_policy(
     if is_anthropic_native_sdk(kwargs):
         kwargs[NATIVE_IDENTITY_FIELD] = policy.native_sdk_deployment_identity(kwargs, model_info)
     managed: Final = deployment_params.get("use_anthropic_oauth") is True
-    metadata_bucket(kwargs, metadata_variable_name).update(
-        {
-            "used_server_oauth_token": managed,
-            "anthropic_auth_profile": deployment_params.get("anthropic_auth_profile") or "default" if managed else None,
-            **({"used_client_oauth_token": False} if managed else {}),
-        }
-    )
+    for bucket_name in frozenset((metadata_variable_name, "metadata", "litellm_metadata")):
+        if kwargs.get(bucket_name) is None:
+            kwargs[bucket_name] = {}
+        metadata_bucket(kwargs, bucket_name).update(
+            {
+                "used_server_oauth_token": managed,
+                "anthropic_auth_profile": deployment_params.get("anthropic_auth_profile") or "default"
+                if managed
+                else None,
+                **({"used_client_oauth_token": False} if managed else {}),
+            }
+        )
     if managed:
         record_disable_fallbacks(kwargs, True)
     previous_attempt: Final = prior_info.get("_chatgpt_profile_attempt")

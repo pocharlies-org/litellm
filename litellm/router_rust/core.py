@@ -4177,6 +4177,7 @@ class _Selection:
 
     def _served(self, record: object) -> Mapping[str, object]:
         """A deployment as served: its record, with the litellm_params values JSON carries as text."""
+        _refuse_default_anthropic_oauth(self._core, self._model, as_str_mapping(record) or {})
         return _with_live_params(
             self._core, for_requested_model(typed_deployment(as_str_mapping(record) or {}), self._model)
         )
@@ -4315,6 +4316,18 @@ def _log_refused_image_pick(request: Mapping[str, object], error: BaseException)
         _log_refused_pick({"litellm_logging_obj": logging_obj}, error)
     finally:
         _restore_correlation_context_if_supported(logging_obj)
+
+
+def _refuse_default_anthropic_oauth(core: "RustCore", requested: str, deployment: Mapping[str, object]) -> None:
+    params: Final = as_str_mapping(deployment.get("litellm_params")) or {}
+    if params.get("use_anthropic_oauth") is True and not core._hosted._core_is_recognized_model(requested):
+        from litellm.exceptions import BadRequestError
+
+        raise BadRequestError(
+            message="Default fallback cannot select an Anthropic OAuth deployment",
+            model=requested,
+            llm_provider="anthropic",
+        )
 
 
 def _with_live_params(core: "RustCore", deployment: Mapping[str, object]) -> Mapping[str, object]:
@@ -4972,6 +4985,7 @@ class _Driver:
         )
         # The values its JSON record carries as text (an Exception `mock_response`) called as configured.
         deployment = _with_live_params(self._core, deployment)
+        _refuse_default_anthropic_oauth(self._core, requested, deployment)
         self._attempts += 1
         self._attempt_started = datetime.now()  # noqa: DTZ005  # naive to match the logging pipeline's api_call_start_time
         from litellm.rust_bridge._native import AttemptShape
