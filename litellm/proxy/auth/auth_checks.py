@@ -3171,7 +3171,8 @@ async def _get_fuzzy_user_object(
         )
 
     links_any_user: Final = _email_fallback_links_any_user()
-    if response is None and user_email is not None and (links_any_user or email_verified is not False):
+    email_fallback_allowed: Final = links_any_user or email_verified is not False
+    if response is None and user_email is not None and email_fallback_allowed:
         unlinked_only: Final[Mapping[str, None]] = (
             {} if links_any_user or sso_user_id is None else {"sso_user_id": None}
         )
@@ -3207,7 +3208,9 @@ async def _link_by_email(
 async def _link_own_sign_in_id(
     prisma_client: PrismaClient, row: "_PrismaUserRow | None", sso_user_id: str | None
 ) -> None:
-    if row is None or row.sso_user_id is not None or sso_user_id != row.user_id or _email_fallback_links_any_user():
+    if row is None or row.sso_user_id is not None:
+        return
+    if sso_user_id != row.user_id or _email_fallback_links_any_user():
         return
     await UserRepository(prisma_client, use_writer=True).link_null_sso_user_id(row.user_id, row.user_id)
 
