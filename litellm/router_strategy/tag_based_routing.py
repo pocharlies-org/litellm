@@ -795,12 +795,9 @@ def get_tag_metadata_variable_name_from_kwargs(
     legacy_metadata: Final = request_kwargs.get("metadata")
     if metadata_variable_name != "litellm_metadata" or not isinstance(metadata, Mapping):
         return metadata_variable_name
-    if (
-        "tags" not in metadata
-        and "inherited_tags" not in metadata
-        and isinstance(legacy_metadata, Mapping)
-        and "inherited_tags" in legacy_metadata
-    ):
+    if "tags" in metadata or "inherited_tags" in metadata:
+        return metadata_variable_name
+    if isinstance(legacy_metadata, Mapping) and "inherited_tags" in legacy_metadata:
         return "metadata"
     return metadata_variable_name
 
