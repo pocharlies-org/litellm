@@ -2332,13 +2332,16 @@ def _anthropic_tool_inputs(
     arguments: str | None, tool_name: str, tool_id: str, split_tool_use_ids: Mapping[str, tuple[str, ...]]
 ) -> tuple[tuple[str, dict[str, object]], ...]:  # mutable-ok: the tool_use block's input field is typed dict
     try:
-        return ((tool_id, parse_tool_call_arguments(arguments, tool_name=tool_name, context="Anthropic tool invoke")),)
+        parsed: Final = parse_tool_call_arguments(arguments, tool_name=tool_name, context="Anthropic tool invoke")
     except ValueError:
         objects: Final = salvage_concatenated_tool_arguments(arguments) if isinstance(arguments, str) else ()
         tool_use_ids: Final = (tool_id, *split_tool_use_ids.get(tool_id, ()))
         if not objects or len(objects) > len(tool_use_ids):
             raise
-        return tuple(zip(tool_use_ids, objects, strict=False))
+        return tuple((identifier, dict(item)) for identifier, item in zip(tool_use_ids, objects, strict=False))
+    if not isinstance(parsed, dict):
+        raise ValueError(f"Tool '{tool_name}' arguments must be a JSON object")
+    return ((tool_id, dict(parsed)),)
 
 
 def _reject_split_server_tool_call(tool_inputs: Sequence[object], tool_name: str) -> None:

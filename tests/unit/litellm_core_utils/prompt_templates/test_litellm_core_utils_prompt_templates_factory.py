@@ -9784,6 +9784,20 @@ def test_anthropic_messages_pt_rejects_truncated_concatenated_tool_arguments():
         anthropic_messages_pt(messages, model="claude-sonnet-4-5", llm_provider="anthropic")
 
 
+def test_anthropic_messages_pt_rejects_non_object_tool_input():
+    messages = [
+        {"role": "user", "content": "List files"},
+        {
+            "role": "assistant",
+            "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "ls", "arguments": "[]"}}],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "a.txt"},
+    ]
+
+    with pytest.raises(ValueError, match="arguments must be a JSON object"):
+        anthropic_messages_pt(messages, model="claude-sonnet-4-5", llm_provider="anthropic")
+
+
 def test_native_anthropic_replays_caller_and_avoids_collisions_when_splitting_arguments():
     from litellm.llms.anthropic.native_transport import encode_native_tool_call_id
 
