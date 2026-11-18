@@ -382,7 +382,7 @@ async def _create_codex_realtime_call(request: Request) -> Response:
         preprocessing_started = True
         processed, _ = await process_codex_request(request, data, signaling_auth, model, "arealtime_calls")
         if isinstance(limiter, _PROXY_MaxParallelRequestsHandler_v3):
-            call_lease = limiter.transfer_realtime_call_slot(processed)
+            call_lease = await limiter.transfer_realtime_call_slot(processed)
             if call_lease is not None:
                 call_lease.start()
                 if not await call_lease.renew():

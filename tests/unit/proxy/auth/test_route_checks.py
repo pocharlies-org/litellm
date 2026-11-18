@@ -9,6 +9,7 @@ import pytest
 from fastapi import HTTPException, Request
 
 from litellm.proxy._types import (
+    LiteLLM_JWTAuth,
     LiteLLM_OrganizationMembershipTable,
     LiteLLM_UserTable,
     LiteLLMRoutes,
@@ -108,21 +109,20 @@ def test_daily_activity_routes_preserve_route_access_outcomes(
 
 
 @pytest.mark.parametrize("route", ["/live", "/v1/live", "/v1/live/rtc_litellm_test"])
-def test_codex_live_routes_allow_inference_keys(route: str):
-    from litellm.proxy.auth.auth_checks import _allowed_routes_check
-
+def test_codex_live_routes_allow_inference_keys(route: str) -> None:
+    request: Final = Request({"type": "http", "method": "GET", "path": route, "query_string": b"", "headers": []})
     assert RouteChecks.is_llm_api_route(route)
-    assert _allowed_routes_check(user_route=route, allowed_routes=["openai_routes"])
-    token = UserAPIKeyAuth(allowed_routes=["llm_api_routes"])
-    RouteChecks.is_virtual_key_allowed_to_call_route(route=route, valid_token=token)
-    RouteChecks.non_proxy_admin_allowed_routes_check(
-        user_obj=None,
-        _user_role=LitellmUserRoles.INTERNAL_USER.value,
-        route=route,
-        request=Request({"type": "http", "path": route, "query_string": b"", "headers": []}),
-        valid_token=token,
-        request_data={},
-    )
+    for group in ("openai_routes", "llm_api_routes"):
+        token: Final = UserAPIKeyAuth(user_role=LitellmUserRoles.INTERNAL_USER, allowed_routes=[group])
+        assert RouteChecks.is_virtual_key_allowed_to_call_route(route=route, valid_token=token, request=request)
+        RouteChecks.non_proxy_admin_allowed_routes_check(
+            user_obj=None,
+            _user_role=LitellmUserRoles.INTERNAL_USER,
+            route=route,
+            request=request,
+            valid_token=token,
+            request_data={},
+        )
 
 
 def test_non_admin_config_update_route_rejected():
@@ -1517,15 +1517,6 @@ _AUTH_ENFORCED_MODEL_HOST_ROUTES: Final = {
 }
 
 
-def _jwt_handler_with_team_allowed_routes(team_allowed_routes: list[str]):
-    from litellm.proxy._types import LiteLLM_JWTAuth
-    from litellm.proxy.auth.handle_jwt import JWTHandler
-
-    jwt_handler: Final = JWTHandler()
-    jwt_handler.litellm_jwtauth = LiteLLM_JWTAuth(team_allowed_routes=team_allowed_routes)
-    return jwt_handler
-
-
 def _check_model_host_route_as(valid_token: UserAPIKeyAuth, team_allowed_routes: list[str]) -> None:
     with (
         patch(
@@ -1534,8 +1525,8 @@ def _check_model_host_route_as(valid_token: UserAPIKeyAuth, team_allowed_routes:
         ),
         patch("litellm.proxy.utils.get_server_root_path", return_value="/"),
         patch(
-            "litellm.proxy.proxy_server.jwt_handler",
-            _jwt_handler_with_team_allowed_routes(team_allowed_routes),
+            "litellm.proxy.proxy_server.litellm_jwtauth",
+            LiteLLM_JWTAuth(team_allowed_routes=team_allowed_routes),
         ),
     ):
         RouteChecks.non_proxy_admin_allowed_routes_check(
