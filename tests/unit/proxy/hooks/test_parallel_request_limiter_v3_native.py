@@ -504,6 +504,7 @@ async def _differential(
     ceiling: PTUTeamCeiling | None = None,
     dynamic: pytest.MonkeyPatch | None = None,
     probe: Callable[[Side], Awaitable[object]] | None = None,
+    redis_clock_scope: RateLimitScope | None = None,
 ) -> list[object]:
     clock: Final = _clock(backend)
     native: Final = _side(clock, port=backend, ceiling=ceiling)
@@ -513,6 +514,15 @@ async def _differential(
     held: Final[list[tuple[int, Request]]] = []
     for index, request in enumerate(requests):
         admitted = [await _run(native, index, _admit, request)]
+        if index == 0 and native.remote is not None and redis_clock_scope is not None:
+            # Redis opens the window with server TIME, which may have ticked since _clock sampled it.
+            key: Final = f"{{{redis_clock_scope.descriptor_key}:{redis_clock_scope.descriptor_value}}}:window"
+            opened_at: Final = native.remote.get(key)
+            assert isinstance(opened_at, str)
+            clock.current = datetime.fromtimestamp(int(opened_at), timezone.utc).replace(
+                microsecond=_FIXED_START.microsecond
+            )
+            _GOLDEN.anchor(clock.current)
         _GOLDEN.agree(admitted[0], (index, admitted))
         _GOLDEN.agree(native.datas[index], index)
         observed.append(admitted[0])
@@ -1226,6 +1236,7 @@ async def test_a_batch_is_charged_and_refused_like_python(
         [Request(auth, _BATCH, end=end, call_type="acreate_batch") for _ in range(3)],
         [("api_key", _KEY), ("api_key_tpd", _KEY), ("model_per_project_itpm", "proj:gpt-4o")],
         backend,
+        redis_clock_scope=RateLimitScope("api_key_tpd", _KEY) if "tpd_limit" in limits else None,
     )
     assert observed[0] is None
     assert observed[2] is not None or end == "proxy_failure"
