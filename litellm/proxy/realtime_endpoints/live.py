@@ -1145,7 +1145,7 @@ async def _precall(
                     "_arealtime" if attachment is not None else "arealtime_calls",
                 )
             if attachment is None and isinstance(limiter, _PROXY_MaxParallelRequestsHandler_v3):
-                state.lease = limiter.transfer_realtime_call_slot(processed)
+                state.lease = await limiter.transfer_realtime_call_slot(processed)
                 if state.lease is not None:
                     state.lease.start()
                     if not await state.lease.renew():

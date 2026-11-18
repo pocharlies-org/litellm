@@ -272,7 +272,7 @@ def route_client(monkeypatch):
         "llm_router",
         SimpleNamespace(
             model_names=("voice",),
-            registry=lambda: SimpleNamespace(aliases=lambda: {}, access_groups=lambda **kwargs: {}),
+            registry=lambda: SimpleNamespace(aliases=lambda: {}, access_groups=lambda **kwargs: {}, index=lambda _: {}),
             model_group_alias={},
             get_model_access_groups=lambda **kwargs: {},
             get_model_list=lambda model_name, team_id=None: [deployment] if model_name in ("voice", "voice-group") else [],
@@ -888,11 +888,11 @@ async def test_failed_live_signaling_releases_real_parallel_limiter_and_can_retr
         )
         result = await live.create_live_session(request)
         assert result.status_code == 403
-        current = await proxy.internal_usage_cache.async_get_cache(
-            "{api_key:live-limiter-owner}:max_parallel_requests", litellm_parent_otel_span=None, local_only=True
-        )
+        from litellm.redis.stores.rate_limits import RateLimitScope
+
+        gauge = RateLimitScope("api_key", auth.api_key).gauge
         limiter = proxy.get_proxy_hook("parallel_request_limiter")
-        assert limiter._gauge_in_flight_from_cache_value(current) == 0
+        assert not limiter.rate_limits.local((gauge,))[0]
     assert transport.request.await_count == 2
     supervisor.assert_not_awaited()
 
@@ -1105,11 +1105,11 @@ async def test_successful_live_session_holds_real_parallel_slot_until_supervisor
         for lease in leases:
             if lease is not None:
                 await lease.close()
-    current = await proxy.internal_usage_cache.async_get_cache(
-        "{api_key:live-held-slot}:max_parallel_requests", litellm_parent_otel_span=None, local_only=True
-    )
+    from litellm.redis.stores.rate_limits import RateLimitScope
+
+    gauge = RateLimitScope("api_key", auth.api_key).gauge
     limiter = proxy.get_proxy_hook("parallel_request_limiter")
-    assert limiter._gauge_in_flight_from_cache_value(current) == 0
+    assert not limiter.rate_limits.local((gauge,))[0]
 
 
 @pytest.mark.asyncio
@@ -2212,7 +2212,7 @@ async def test_precall_aborts_when_transferred_quota_lease_cannot_renew(monkeypa
 
     lease = SimpleNamespace(start=Mock(), renew=AsyncMock(return_value=False), close=AsyncMock())
     limiter = Mock(spec=_PROXY_MaxParallelRequestsHandler_v3)
-    limiter.transfer_realtime_call_slot = Mock(return_value=lease)
+    limiter.transfer_realtime_call_slot = AsyncMock(return_value=lease)
     limiter.async_post_call_failure_hook = AsyncMock()
     monkeypatch.setattr(proxy_server, "proxy_logging_obj", SimpleNamespace(get_proxy_hook=lambda _: limiter))
     monkeypatch.setattr(proxy_server, "general_settings", {})

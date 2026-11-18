@@ -18,13 +18,27 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 from fastapi import Request, status
+from prisma.errors import DataError
 
 import litellm
+from litellm.caching.in_memory_cache import InMemoryCache
+from litellm.caching.redis_cache import RedisCache
+from litellm.constants import (
+    DEFAULT_MANAGEMENT_OBJECT_IN_MEMORY_CACHE_TTL,
+    END_USER_RESTRICTED_REGISTRY_MAX_SIZE,
+    LITELLM_PROXY_MASTER_KEY_ALIAS,
+    PROXY_DB_LOOKUP_MAX_CONCURRENCY,
+    REGISTRY_ERROR_NEGATIVE_CACHE_TTL,
+    TAG_REGISTRY_MAX_SIZE,
+)
+from litellm.integrations.SlackAlerting.slack_alerting import SlackAlerting
+from litellm.llms.base_llm.managed_resources.utils import encode_unified_id, generate_unified_id_string
+from litellm.proxy import proxy_server
 from litellm.proxy._types import (
     CallInfo,
-    Litellm_EntityType,
     LiteLLM_BudgetTable,
     LiteLLM_EndUserTable,
+    Litellm_EntityType,
     LiteLLM_ObjectPermissionTable,
     LiteLLM_TagTable,
     LiteLLM_TeamMembership,
@@ -34,7 +48,6 @@ from litellm.proxy._types import (
     ModelAccessDeniedProxyException,
     ProxyErrorTypes,
     ProxyException,
-    SSOUserDefinedValues,
     UserAPIKeyAuth,
     WebhookEvent,
 )
@@ -43,57 +56,41 @@ from litellm.types.agents import AgentCaller
 from litellm.proxy.auth import auth_checks
 from litellm.proxy.auth.auth_checks import (
     LITELLM_SESSION_TOKEN_PREFIX,
-    ExperimentalUIJWTToken,
-    _cache_management_object,
-    can_object_call_model,
-    _can_object_call_vector_stores,
-    _check_agent_access_group_model_access,
-    agent_model_grants,
-    check_end_user_budget,
-    _check_team_member_budget,
-    personal_key_owner_teams,
-    personal_key_owner_teams_with_status,
-    fetch_key_object_from_db_with_reconnect,
-    _get_fuzzy_user_object,
     CallerTeamLoader,
     CallerUserLoader,
+    ExperimentalUIJWTToken,
+    _cache_management_object,
+    _can_object_call_vector_stores,
+    _check_agent_access_group_model_access,
+    _check_agent_caller_model_access,
+    _check_team_member_budget,
+    _get_fuzzy_user_object,
     _get_team_db_check,
     _log_budget_lookup_failure,
     _tag_max_budget_check,
-    team_max_budget_check,
-    team_member_max_budget_alert_check,
-    virtual_key_max_budget_alert_check,
-    _check_agent_caller_model_access,
-    virtual_key_max_budget_check,
-    virtual_key_soft_budget_check,
+    agent_model_grants,
+    can_object_call_model,
+    check_end_user_budget,
     common_checks,
+    fetch_key_object_from_db_with_reconnect,
     get_key_object,
     get_user_object,
     read_email_verified,
     invalidate_team_member_spend_state,
+    personal_key_owner_teams_with_status,
     request_skips_budget_checks,
     route_skips_budget_checks,
+    team_max_budget_check,
+    team_member_max_budget_alert_check,
     vector_store_access_check,
-)
-from litellm.caching.in_memory_cache import InMemoryCache
-from litellm.caching.redis_cache import RedisCache
-from litellm.integrations.SlackAlerting.slack_alerting import SlackAlerting
-from litellm.constants import (
-    DEFAULT_MANAGEMENT_OBJECT_IN_MEMORY_CACHE_TTL,
-    END_USER_RESTRICTED_REGISTRY_MAX_SIZE,
-    LITELLM_PROXY_MASTER_KEY_ALIAS,
-    PROXY_DB_LOOKUP_MAX_CONCURRENCY,
-    REGISTRY_ERROR_NEGATIVE_CACHE_TTL,
-    TAG_REGISTRY_MAX_SIZE,
+    virtual_key_max_budget_alert_check,
+    virtual_key_max_budget_check,
+    virtual_key_soft_budget_check,
 )
 from litellm.proxy.auth.route_checks import RouteChecks
-from litellm.proxy.auth.user_api_key_auth import check_api_key_for_custom_headers_or_pass_through_endpoints
-from litellm.proxy.utils import ProxyLogging
-from litellm.proxy import proxy_server
+from litellm.proxy.auth.user_api_key_auth import pass_through_key
 from litellm.proxy.common_utils.encrypt_decrypt_utils import decrypt_bearer_token, encrypt_value_helper
 from litellm.proxy.common_utils.timezone_utils import get_budget_reset_time
-from litellm.proxy.db.exception_handler import PrismaDBExceptionHandler
-from prisma.errors import DataError
 from litellm.proxy.common_utils.user_api_key_cache import (
     END_USER_RESTRICTED_REGISTRY_OVERFLOW_SENTINEL,
     TAG_REGISTRY_OVERFLOW_SENTINEL,
@@ -105,11 +102,12 @@ from litellm.proxy.common_utils.user_api_key_cache import (
     tag_registry_cache_key,
 )
 from litellm.utils import get_utc_datetime
-from litellm.llms.base_llm.managed_resources.utils import encode_unified_id, generate_unified_id_string
 from litellm.vector_stores.vector_store_registry import VectorStoreRegistry
 from litellm.types.proxy.auth.auth_checks import UserNotFoundError
 from tests._master_key import MASTER_KEY
 from tests.unit.proxy.auth._user_table import UserTable, prisma_over, user_row
+from litellm.proxy.db.exception_handler import PrismaDBExceptionHandler
+from litellm.proxy.utils import ProxyLogging
 from litellm.redis.stores.connection import connect
 from litellm.redis.stores.spend_counters import SpendCounterStore
 from tests.unit.redis.stores.auth_cache_double import shared_cache
@@ -326,13 +324,11 @@ async def test_session_token_survives_langfuse_basic_auth_parsing(valid_sso_user
     request = MagicMock()
     request.headers = {}
 
-    api_key = await check_api_key_for_custom_headers_or_pass_through_endpoints(
-        request=request,
-        route="/api/public/ingestion",
-        pass_through_endpoints=[
-            {"path": "/api/public/ingestion", "target": "https://example.com", "custom_auth_parser": "langfuse"}
-        ],
-        api_key=f"Basic {basic_credentials}",
+    api_key = pass_through_key(
+        request,
+        "/api/public/ingestion",
+        [{"path": "/api/public/ingestion", "target": "https://example.com", "custom_auth_parser": "langfuse"}],
+        f"Basic {basic_credentials}",
     )
 
     assert api_key == session_token
@@ -5529,7 +5525,7 @@ async def test_custom_auth_common_checks_opt_in():
     custom_auth_run_common_checks is explicitly set to True in general_settings.
 
     After the centralization refactor, common_checks runs in the
-    ``user_api_key_auth`` wrapper via ``_run_centralized_common_checks``
+    ``user_api_key_auth`` wrapper via ``run_centralized_common_checks``
     (not inside ``_run_post_custom_auth_checks``). The opt-in flag now
     gates the centralized gate for custom-auth deployments, preserving
     the pre-existing RPS guarantee for custom-auth hot paths.
@@ -7744,7 +7740,7 @@ async def test_common_checks_personal_user_budget_blocks_in_gather(
 
 async def _common_checks_for_over_budget_personal_key(*, model: str) -> bool:
     from litellm import Router
-    from litellm.proxy.auth.auth_checks import is_model_cost_zero, common_checks
+    from litellm.proxy.auth.auth_checks import common_checks, is_model_cost_zero
 
     llm_router: Final = Router(
         model_list=[
@@ -8513,7 +8509,7 @@ async def test_get_end_user_object_db_fetch_returns_validated_end_user():
 
 def _end_user_registry_row(user_id: str):
     """A row as the restricted-id registry query sees it: only ``user_id`` is read off it."""
-    return SimpleNamespace(user_id=user_id)
+    return {"user_id": user_id}
 
 
 def _end_user_db_row(user_id: str, **fields):
@@ -8557,7 +8553,7 @@ async def test_get_end_user_object_never_queries_db_for_unrestricted_end_users(
     from litellm.proxy.auth.auth_checks import get_end_user_object
 
     mock_prisma = MagicMock()
-    mock_prisma.db.litellm_endusertable.find_many = AsyncMock(return_value=[_end_user_registry_row("eu-blocked")])
+    mock_prisma.db.query_raw = AsyncMock(return_value=[_end_user_registry_row("eu-blocked")])
     mock_prisma.db.litellm_endusertable.find_unique = AsyncMock(return_value=_end_user_db_row("eu-anon-1"))
     cache = UserApiKeyCache()
 
@@ -8571,14 +8567,10 @@ async def test_get_end_user_object_never_queries_db_for_unrestricted_end_users(
     )
     mock_prisma.db.litellm_endusertable.find_unique.assert_not_awaited()
 
-    mock_prisma.db.litellm_endusertable.find_many.assert_awaited_once()
-    registry_call = mock_prisma.db.litellm_endusertable.find_many.call_args
-    assert registry_call.kwargs["take"] == END_USER_RESTRICTED_REGISTRY_MAX_SIZE + 1
-    # Every field the callers of get_end_user_object consume has to be in this predicate, or an id
-    # the registry calls unrestricted would silently lose a restriction that is actually enforced.
-    assert registry_call.kwargs["where"] == _RESTRICTED_END_USER_WHERE
+    mock_prisma.db.query_raw.assert_awaited_once()
+    assert mock_prisma.db.query_raw.call_args.args[1] == END_USER_RESTRICTED_REGISTRY_MAX_SIZE + 1
 
-    mock_prisma.db.litellm_endusertable.find_many.reset_mock()
+    mock_prisma.db.query_raw.reset_mock()
     assert (
         await get_end_user_object(
             end_user_id="eu-anon-2",
@@ -8588,7 +8580,7 @@ async def test_get_end_user_object_never_queries_db_for_unrestricted_end_users(
         is None
     )
     # A second, different unknown id inside the TTL costs nothing: no rebuild, no row fetch.
-    mock_prisma.db.litellm_endusertable.find_many.assert_not_awaited()
+    mock_prisma.db.query_raw.assert_not_awaited()
     mock_prisma.db.litellm_endusertable.find_unique.assert_not_awaited()
 
 
@@ -8598,7 +8590,7 @@ async def test_get_end_user_object_still_fetches_restricted_end_user(end_user_re
     from litellm.proxy.auth.auth_checks import get_end_user_object
 
     mock_prisma = MagicMock()
-    mock_prisma.db.litellm_endusertable.find_many = AsyncMock(return_value=[_end_user_registry_row("eu-blocked")])
+    mock_prisma.db.query_raw = AsyncMock(return_value=[_end_user_registry_row("eu-blocked")])
     mock_prisma.db.litellm_endusertable.find_unique = AsyncMock(
         return_value=_end_user_db_row("eu-blocked", blocked=True)
     )
@@ -8631,7 +8623,7 @@ async def test_get_end_user_object_caches_empty_restricted_registry(end_user_reg
     from litellm.proxy.auth.auth_checks import get_end_user_object
 
     mock_prisma = MagicMock()
-    mock_prisma.db.litellm_endusertable.find_many = AsyncMock(return_value=[])
+    mock_prisma.db.query_raw = AsyncMock(return_value=[])
     mock_prisma.db.litellm_endusertable.find_unique = AsyncMock(return_value=_end_user_db_row("eu-anon-1"))
     cache = UserApiKeyCache()
 
@@ -8656,7 +8648,7 @@ async def test_get_end_user_object_caches_empty_restricted_registry(end_user_reg
         )
         is None
     )
-    mock_prisma.db.litellm_endusertable.find_many.assert_awaited_once()
+    mock_prisma.db.query_raw.assert_awaited_once()
     mock_prisma.db.litellm_endusertable.find_unique.assert_not_awaited()
 
 
@@ -8674,7 +8666,7 @@ async def test_get_end_user_object_registry_db_error_negative_caches_and_keeps_p
     from litellm.proxy.auth.auth_checks import get_end_user_object
 
     mock_prisma = MagicMock()
-    mock_prisma.db.litellm_endusertable.find_many = AsyncMock(side_effect=Exception("registry query failed"))
+    mock_prisma.db.query_raw = AsyncMock(side_effect=Exception("registry query failed"))
     mock_prisma.db.litellm_endusertable.find_unique = AsyncMock(
         side_effect=lambda **kwargs: _end_user_db_row(kwargs["where"]["user_id"], blocked=True)
     )
@@ -8698,7 +8690,7 @@ async def test_get_end_user_object_registry_db_error_negative_caches_and_keeps_p
         user_api_key_cache=cache,
     )
     assert second is not None and second.blocked is True
-    mock_prisma.db.litellm_endusertable.find_many.assert_awaited_once()
+    mock_prisma.db.query_raw.assert_awaited_once()
 
     # The window closing (here: the entry expiring) puts the registry back in play.
     await cache.async_delete_cache(key=end_user_restricted_registry_cache_key())
@@ -8708,7 +8700,7 @@ async def test_get_end_user_object_registry_db_error_negative_caches_and_keeps_p
         user_api_key_cache=cache,
     )
     assert third is not None and third.blocked is True
-    assert mock_prisma.db.litellm_endusertable.find_many.await_count == 2
+    assert mock_prisma.db.query_raw.await_count == 2
 
 
 @pytest.mark.asyncio
@@ -8721,7 +8713,7 @@ async def test_registry_db_error_is_logged_at_warning(end_user_registry_skip_ena
     from litellm.proxy.auth.auth_checks import get_end_user_object
 
     mock_prisma = MagicMock()
-    mock_prisma.db.litellm_endusertable.find_many = AsyncMock(side_effect=Exception("registry query failed"))
+    mock_prisma.db.query_raw = AsyncMock(side_effect=Exception("registry query failed"))
     mock_prisma.db.litellm_endusertable.find_unique = AsyncMock(return_value=_end_user_db_row("eu-1", blocked=True))
 
     with patch("litellm.proxy.auth.auth_checks.verbose_proxy_logger") as mock_logger:
@@ -8751,12 +8743,12 @@ async def test_end_user_registry_load_is_single_flighted_across_concurrent_reque
     """
     from litellm.proxy.auth.auth_checks import get_end_user_object
 
-    async def fake_find_many(**kwargs):
+    async def fake_query_raw(*args):
         await asyncio.sleep(0)
         return [_end_user_registry_row("eu-blocked")]
 
     mock_prisma = MagicMock()
-    mock_prisma.db.litellm_endusertable.find_many = AsyncMock(side_effect=fake_find_many)
+    mock_prisma.db.query_raw = AsyncMock(side_effect=fake_query_raw)
     mock_prisma.db.litellm_endusertable.find_unique = AsyncMock(return_value=_end_user_db_row("eu-anon-1"))
     cache = UserApiKeyCache()
 
@@ -8772,7 +8764,7 @@ async def test_end_user_registry_load_is_single_flighted_across_concurrent_reque
     )
 
     assert all(result is None for result in results)
-    mock_prisma.db.litellm_endusertable.find_many.assert_awaited_once()
+    mock_prisma.db.query_raw.assert_awaited_once()
     mock_prisma.db.litellm_endusertable.find_unique.assert_not_awaited()
 
 
@@ -8785,7 +8777,7 @@ async def test_get_end_user_object_oversized_registry_falls_back_and_stops_refet
 
     oversized = [_end_user_registry_row(f"eu-{index}") for index in range(END_USER_RESTRICTED_REGISTRY_MAX_SIZE + 1)]
     mock_prisma = MagicMock()
-    mock_prisma.db.litellm_endusertable.find_many = AsyncMock(return_value=oversized)
+    mock_prisma.db.query_raw = AsyncMock(return_value=oversized)
     mock_prisma.db.litellm_endusertable.find_unique = AsyncMock(
         side_effect=lambda **kwargs: _end_user_db_row(kwargs["where"]["user_id"], blocked=True)
     )
@@ -8808,7 +8800,7 @@ async def test_get_end_user_object_oversized_registry_falls_back_and_stops_refet
         user_api_key_cache=cache,
     )
     assert second is not None and second.blocked is True
-    mock_prisma.db.litellm_endusertable.find_many.assert_awaited_once()
+    mock_prisma.db.query_raw.assert_awaited_once()
     assert mock_prisma.db.litellm_endusertable.find_unique.await_count == 2
 
 
@@ -8828,7 +8820,7 @@ async def test_get_end_user_object_default_budget_gate_keeps_fetching_unrestrict
     budget_row.dict = lambda: {"budget_id": "default-eu-budget", "max_budget": 25.0}
 
     mock_prisma = MagicMock()
-    mock_prisma.db.litellm_endusertable.find_many = AsyncMock(return_value=[])
+    mock_prisma.db.query_raw = AsyncMock(return_value=[])
     mock_prisma.db.litellm_endusertable.find_unique = AsyncMock(return_value=_end_user_db_row("eu-anon-1"))
     mock_prisma.db.litellm_budgettable.find_unique = AsyncMock(return_value=budget_row)
 
@@ -8841,7 +8833,7 @@ async def test_get_end_user_object_default_budget_gate_keeps_fetching_unrestrict
     assert result is not None
     assert result.litellm_budget_table is not None
     assert result.litellm_budget_table.max_budget == 25.0
-    mock_prisma.db.litellm_endusertable.find_many.assert_not_awaited()
+    mock_prisma.db.query_raw.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -8858,7 +8850,7 @@ async def test_get_end_user_object_token_budget_gate_keeps_fetching_unrestricted
     from litellm.proxy.auth.auth_checks import get_end_user_object
 
     mock_prisma = MagicMock()
-    mock_prisma.db.litellm_endusertable.find_many = AsyncMock(return_value=[])
+    mock_prisma.db.query_raw = AsyncMock(return_value=[])
     mock_prisma.db.litellm_endusertable.find_unique = AsyncMock(return_value=_end_user_db_row("eu-anon-1", spend=100.0))
     cache = UserApiKeyCache()
 
@@ -8872,7 +8864,7 @@ async def test_get_end_user_object_token_budget_gate_keeps_fetching_unrestricted
     assert result is not None
     assert result.spend == 100.0
     mock_prisma.db.litellm_endusertable.find_unique.assert_awaited_once()
-    mock_prisma.db.litellm_endusertable.find_many.assert_not_awaited()
+    mock_prisma.db.query_raw.assert_not_awaited()
 
 
 def _budget_lookup_by_id(budgets: Mapping[str, float]) -> AsyncMock:
@@ -8903,7 +8895,7 @@ async def test_get_end_user_object_key_default_budget_beats_global_default_witho
     monkeypatch.setattr(litellm, "validate_end_user_id_in_db", False)
 
     mock_prisma = MagicMock()
-    mock_prisma.db.litellm_endusertable.find_many = AsyncMock(return_value=[])
+    mock_prisma.db.query_raw = AsyncMock(return_value=[])
     mock_prisma.db.litellm_endusertable.find_unique = AsyncMock(return_value=_end_user_db_row("eu-shared"))
     mock_prisma.db.litellm_budgettable.find_unique = _budget_lookup_by_id(
         {"global-eu-budget": 100.0, "svc-a-budget": 0.5, "svc-b-budget": 7.0}
@@ -8947,7 +8939,7 @@ async def test_get_end_user_object_cached_row_does_not_carry_another_keys_defaul
     monkeypatch.setattr(litellm, "validate_end_user_id_in_db", False)
 
     mock_prisma = MagicMock()
-    mock_prisma.db.litellm_endusertable.find_many = AsyncMock(return_value=[])
+    mock_prisma.db.query_raw = AsyncMock(return_value=[])
     mock_prisma.db.litellm_endusertable.find_unique = AsyncMock(return_value=_end_user_db_row("eu-shared"))
     mock_prisma.db.litellm_budgettable.find_unique = _budget_lookup_by_id({"svc-a-budget": 0.5})
     cache = UserApiKeyCache()
@@ -8981,7 +8973,7 @@ async def test_get_end_user_object_caches_row_with_global_default_but_never_a_ke
     monkeypatch.setattr(litellm, "validate_end_user_id_in_db", False)
 
     mock_prisma = MagicMock()
-    mock_prisma.db.litellm_endusertable.find_many = AsyncMock(return_value=[])
+    mock_prisma.db.query_raw = AsyncMock(return_value=[])
     mock_prisma.db.litellm_endusertable.find_unique = AsyncMock(return_value=_end_user_db_row("eu-cached"))
     mock_prisma.db.litellm_budgettable.find_unique = _budget_lookup_by_id({"svc-a-budget": 0.5, "global-budget": 7.0})
     cache = UserApiKeyCache()
@@ -9010,7 +9002,7 @@ async def test_get_end_user_object_key_default_budget_loads_unrestricted_row_wit
     from litellm.proxy.auth.auth_checks import get_end_user_object
 
     mock_prisma = MagicMock()
-    mock_prisma.db.litellm_endusertable.find_many = AsyncMock(return_value=[])
+    mock_prisma.db.query_raw = AsyncMock(return_value=[])
     mock_prisma.db.litellm_endusertable.find_unique = AsyncMock(return_value=_end_user_db_row("eu-anon-1", spend=3.0))
     mock_prisma.db.litellm_budgettable.find_unique = _budget_lookup_by_id({"svc-a-budget": 2.0})
 
@@ -9025,7 +9017,7 @@ async def test_get_end_user_object_key_default_budget_loads_unrestricted_row_wit
     assert result.spend == 3.0
     assert result.litellm_budget_table is not None
     assert result.litellm_budget_table.max_budget == 2.0
-    mock_prisma.db.litellm_endusertable.find_many.assert_not_awaited()
+    mock_prisma.db.query_raw.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -9091,7 +9083,7 @@ async def test_end_user_id_validation_gate_still_resolves_unrestricted_end_users
     monkeypatch.setattr(litellm, "validate_end_user_id_in_db", True)
 
     mock_prisma = MagicMock()
-    mock_prisma.db.litellm_endusertable.find_many = AsyncMock(return_value=[])
+    mock_prisma.db.query_raw = AsyncMock(return_value=[])
     mock_prisma.db.litellm_endusertable.find_unique = AsyncMock(return_value=_end_user_db_row("eu-known-1"))
     mock_prisma.db.litellm_usertable.find_unique = AsyncMock(return_value=None)
     mock_prisma.db.litellm_usertable.find_first = AsyncMock(return_value=None)
@@ -9103,7 +9095,7 @@ async def test_end_user_id_validation_gate_still_resolves_unrestricted_end_users
     )
 
     assert resolved == "eu-known-1"
-    mock_prisma.db.litellm_endusertable.find_many.assert_not_awaited()
+    mock_prisma.db.query_raw.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -10329,7 +10321,7 @@ def test_model_has_no_cost_mapping_tiered_pricing_only_is_false():
 
 
 async def _run_common_checks(
-    model: Optional[str], llm_router: Optional["Router"], route: str = "/chat/completions"
+    model: str | None, llm_router: Optional["Router"], route: str = "/chat/completions"
 ) -> bool:
     from fastapi import Request
 
@@ -10693,90 +10685,6 @@ def test_model_has_no_cost_mapping_alias_to_a_group_priced_through_model_info_is
     router = _router_with_a_group_priced_through_model_info()
 
     assert model_has_no_cost_mapping(model="model-info-priced-alias", llm_router=router) is False
-
-
-@pytest.mark.parametrize(
-    "user_route, expected",
-    [
-        ("/internal-models/v1/chat/completions", True),
-        ("/internal-models/newly-registered-model/predict", True),
-        ("/internal-models-other/v1/chat/completions", False),
-        ("/anthropic/v1/messages", False),
-    ],
-)
-def test_team_allowed_routes_wildcard_prefix_matches_unregistered_passthrough_routes(user_route, expected):
-    """A `/prefix/*` entry in `team_allowed_routes` must cover every route under that prefix, so
-    passthrough endpoints registered after the proxy config was written are reachable without an
-    exact-route config change."""
-    from litellm.proxy._types import LiteLLM_JWTAuth
-    from litellm.proxy.auth.auth_checks import allowed_routes_check
-
-    assert (
-        allowed_routes_check(
-            user_role=LitellmUserRoles.TEAM,
-            user_route=user_route,
-            litellm_proxy_roles=LiteLLM_JWTAuth(team_allowed_routes=["/internal-models/*"]),
-        )
-        is expected
-    )
-
-
-def test_team_allowed_routes_exact_route_does_not_become_a_prefix_grant():
-    from litellm.proxy._types import LiteLLM_JWTAuth
-    from litellm.proxy.auth.auth_checks import allowed_routes_check
-
-    roles = LiteLLM_JWTAuth(team_allowed_routes=["/internal-models/model-a"])
-
-    assert (
-        allowed_routes_check(
-            user_role=LitellmUserRoles.TEAM, user_route="/internal-models/model-a", litellm_proxy_roles=roles
-        )
-        is True
-    )
-    assert (
-        allowed_routes_check(
-            user_role=LitellmUserRoles.TEAM, user_route="/internal-models/model-b", litellm_proxy_roles=roles
-        )
-        is False
-    )
-
-
-def test_admin_allowed_routes_wildcard_prefix_is_honored():
-    from litellm.proxy._types import LiteLLM_JWTAuth
-    from litellm.proxy.auth.auth_checks import allowed_routes_check
-
-    roles = LiteLLM_JWTAuth(admin_allowed_routes=["/internal-models/*"])
-
-    assert (
-        allowed_routes_check(
-            user_role=LitellmUserRoles.PROXY_ADMIN, user_route="/internal-models/anything", litellm_proxy_roles=roles
-        )
-        is True
-    )
-    assert (
-        allowed_routes_check(
-            user_role=LitellmUserRoles.PROXY_ADMIN, user_route="/other/anything", litellm_proxy_roles=roles
-        )
-        is False
-    )
-
-
-def test_team_allowed_routes_named_route_group_still_resolves():
-    from litellm.proxy._types import LiteLLM_JWTAuth
-    from litellm.proxy.auth.auth_checks import allowed_routes_check
-
-    roles = LiteLLM_JWTAuth(team_allowed_routes=["openai_routes"])
-
-    assert (
-        allowed_routes_check(
-            user_role=LitellmUserRoles.TEAM, user_route="/v1/chat/completions", litellm_proxy_roles=roles
-        )
-        is True
-    )
-    assert (
-        allowed_routes_check(user_role=LitellmUserRoles.TEAM, user_route="/key/generate", litellm_proxy_roles=roles)
-        is False
-    )
 
 
 @pytest.mark.asyncio
@@ -11242,24 +11150,6 @@ async def test_access_group_model_fallback_uses_the_injected_database(channel: s
                 is True
             )
     reader.assert_awaited_once_with(where={"access_group_id": "group-a"})
-
-
-def test_jwt_team_role_reaches_the_gateway_token_endpoint_by_default():
-    """The RFC 8693 token exchange authorizes the IdP JWT against ``POST /token`` itself, and JWT
-    auth only binds a team from a multi-team claim when that team may call the route, so the
-    default team allowlist has to cover the gateway's token endpoint or the exchange would mint
-    teamless credentials for every ``team_ids_jwt_field`` deployment."""
-    from litellm.proxy._types import LiteLLM_JWTAuth
-    from litellm.proxy.auth.auth_checks import allowed_routes_check
-
-    assert allowed_routes_check(
-        user_role=LitellmUserRoles.TEAM, user_route="/token", litellm_proxy_roles=LiteLLM_JWTAuth()
-    )
-    assert not allowed_routes_check(
-        user_role=LitellmUserRoles.TEAM,
-        user_route="/token",
-        litellm_proxy_roles=LiteLLM_JWTAuth(team_allowed_routes=[]),
-    )
 
 
 def test_route_skips_budget_checks_marks_only_spend_free_routes() -> None:

@@ -328,6 +328,9 @@ async def test_codex_processing_merges_model_guardrails(monkeypatch, route_type,
     from litellm.proxy.realtime_endpoints.call_sessions import process_codex_request
 
     class PolicyHook:
+        def get_proxy_hook(self, _: str) -> None:
+            return None
+
         async def pre_call_hook(
             self, user_api_key_dict, data, call_type, *, skip_guardrails=False, internal_realtime_observer=False
         ):
@@ -431,15 +434,14 @@ async def test_supervised_attachments_release_real_limiter_before_reconnect(monk
     from litellm.caching.caching import DualCache
     from litellm.proxy import proxy_server as server
     from litellm.proxy.hooks.parallel_request_limiter_v3 import (
-        _PROXY_MaxParallelRequestsHandler_v3,
         _request_stash,
-        get_request_stash,
     )
     from litellm.proxy.utils import InternalUsageCache
     from litellm.redis.stores.rate_limits import RateLimitScope
+    from tests._support.rust_parallel_request_limiter import RustParallelRequestLimiter, get_request_stash
 
     cache = DualCache()
-    limiter = _PROXY_MaxParallelRequestsHandler_v3(InternalUsageCache(cache))
+    limiter = RustParallelRequestLimiter(InternalUsageCache(cache))
     auth = UserAPIKeyAuth(api_key="attachment-owner", max_parallel_requests=1, tpm_limit=10000)
     rate_limit_scope = RateLimitScope("api_key", auth.api_key)
     call = CodexRealtimeCall(
@@ -505,9 +507,7 @@ async def test_supervised_attachments_release_real_limiter_before_reconnect(monk
                     await codex.codex_realtime_sideband(websocket, encode_call(call), auth)
             else:
                 await codex.codex_realtime_sideband(websocket, encode_call(call), auth)
-            assert limiter._gauge_in_flight_from_cache_value(
-                limiter.rate_limits.local((rate_limit_scope.gauge,))[0]
-            ) == int(ending == "admission")
+            assert bool(limiter.rate_limits.local((rate_limit_scope.gauge,))[0]) == (ending == "admission")
             assert int(limiter.rate_limits.local((rate_limit_scope.counter("tokens"),))[0] or 0) == blocker_reserved
         finally:
             _request_stash.reset(stash_token)
@@ -1051,6 +1051,7 @@ async def test_attachment_releases_quota_before_upstream_close_handshake(monkeyp
     from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
     from litellm.proxy.hooks.parallel_request_limiter_v3 import _request_stash
     from litellm.proxy.utils import ProxyLogging
+    from litellm.redis.stores.rate_limits import RateLimitScope
 
     proxy = ProxyLogging(UserApiKeyCache())
     monkeypatch.setattr(litellm, "callbacks", [])
@@ -1113,21 +1114,16 @@ async def test_attachment_releases_quota_before_upstream_close_handshake(monkeyp
     )
     token = _request_stash.set(None)
     request = asyncio.create_task(codex.codex_realtime_sideband(ws, encode_call(call), auth))
+    limiter = proxy.get_proxy_hook("parallel_request_limiter")
+    gauge = RateLimitScope("api_key", auth.api_key).gauge
     try:
         await asyncio.wait_for(closing.wait(), timeout=5)
-        limiter = proxy.get_proxy_hook("parallel_request_limiter")
-        value = await proxy.internal_usage_cache.async_get_cache(
-            "{api_key:close-order-owner}:max_parallel_requests", litellm_parent_otel_span=None, local_only=True
-        )
-        assert limiter._gauge_in_flight_from_cache_value(value) == 0
+        assert not limiter.rate_limits.local((gauge,))[0]
     finally:
         finish_close.set()
         await asyncio.wait_for(request, timeout=5)
         _request_stash.reset(token)
-    value = await proxy.internal_usage_cache.async_get_cache(
-        "{api_key:close-order-owner}:max_parallel_requests", litellm_parent_otel_span=None, local_only=True
-    )
-    assert limiter._gauge_in_flight_from_cache_value(value) == 0
+    assert not limiter.rate_limits.local((gauge,))[0]
 
 
 @pytest.mark.asyncio
@@ -1245,7 +1241,7 @@ async def test_signaling_rejection_after_admission_refunds_parallel_slot(monkeyp
     class Reject(CustomLogger):
         async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
             current = limiter.rate_limits.local((gauge,))[0]
-            assert limiter._gauge_in_flight_from_cache_value(current) == 1
+            assert isinstance(current, dict) and len(current) == 1
             raise RuntimeError("Policy rejected after admission")
 
     litellm.callbacks.append(Reject())
@@ -1284,7 +1280,7 @@ async def test_signaling_rejection_after_admission_refunds_parallel_slot(monkeyp
         with pytest.raises(RuntimeError, match="Policy rejected after admission"):
             await codex.create_codex_realtime_call(request)
         current = limiter.rate_limits.local((gauge,))[0]
-        assert limiter._gauge_in_flight_from_cache_value(current) == 0
+        assert not current
     route.assert_not_awaited()
 
 
@@ -1396,13 +1392,14 @@ async def test_signaling_settles_tokens_once_with_isolated_sdk_callbacks(monkeyp
         supervisor.assert_not_awaited()
     else:
         assert (await signaling).status_code == 201
-        assert limiter._gauge_in_flight_from_cache_value(await counter("max_parallel_requests")) == 1
+        current = await counter("max_parallel_requests")
+        assert isinstance(current, dict) and len(current) == 1
         await supervisor.call_args.args[3].close()
     assert await counter("tokens") == 0
     release_callback.set()
     await asyncio.gather(*callbacks)
     assert await counter("tokens") == 0
-    assert limiter._gauge_in_flight_from_cache_value(await counter("max_parallel_requests")) == 0
+    assert not await counter("max_parallel_requests")
 
 
 @pytest.mark.asyncio
