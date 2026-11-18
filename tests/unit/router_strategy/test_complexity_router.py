@@ -16463,17 +16463,32 @@ class TestHealthFallbackDispatch:
     @pytest.mark.parametrize("stream", [False, True])
     @pytest.mark.parametrize("source", ["health", "cooldown"])
     async def test_public_call_falls_back_and_recovers(
-        self, surface: str, stream: bool, source: Literal["health", "cooldown"]
+        self, surface: str, stream: bool, source: Literal["health", "cooldown"], monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        class RoutingDecisionRecorder(CustomLogger):
+            def __init__(self) -> None:
+                super().__init__()
+                self.decisions: list[object] = []
+
+            def log_pre_api_call(self, model: object, messages: object, kwargs: Mapping[str, object]) -> None:
+                params: Final = kwargs.get("litellm_params")
+                metadata: Final = params.get("metadata") if isinstance(params, Mapping) else None
+                self.decisions.append(metadata.get("routing_decision") if isinstance(metadata, Mapping) else None)
+
         router: Final = self._router(surface, session=True)
         self._unavailable(router, "primary-id", source)
         metadata: Final[dict[str, object]] = {"session_id": "outage"}
+        recorder: Final = RoutingDecisionRecorder()
+        if surface == "responses":
+            monkeypatch.setattr(litellm, "input_callback", [recorder])
         with respx.mock(assert_all_mocked=True) as upstream:
             upstream.post(host__regex=r"^(primary|peer|fallback)\.test$").mock(side_effect=self._http_response)
             assert await self._request(router, surface, stream, metadata) == "fallback"
-            assert metadata["routing_decision"]["cause"] == "health_default_fallback"
-            assert "tier" not in metadata["routing_decision"]
-            assert "health_displaced:primary" in metadata["routing_decision"]["signals"]
+            decision: Final = recorder.decisions[-1] if surface == "responses" else metadata["routing_decision"]
+            assert isinstance(decision, Mapping)
+            assert decision["cause"] == "health_default_fallback"
+            assert "tier" not in decision
+            assert "health_displaced:primary" in decision["signals"]
             assert [c.request.url.host for c in upstream.calls] == ["fallback.test"]
             strategy: Final = router.complexity_routers["health-router"][0].strategy
             key: Final = strategy._get_session_affinity_cache_key("outage", {})
@@ -16486,7 +16501,13 @@ class TestHealthFallbackDispatch:
                 router.cooldown_cache.cooldown_store.evict_local("primary-id")
             recovered: Final[dict[str, object]] = {"session_id": "outage"}
             assert await self._request(router, surface, stream, recovered) == "primary"
-            assert recovered["routing_decision"]["routed_model"] == "primary"
+            recovered_decision: Final = (
+                recorder.decisions[-1] if surface == "responses" else recovered["routing_decision"]
+            )
+            assert isinstance(recovered_decision, Mapping)
+            assert recovered_decision["routed_model"] == "primary"
+            if surface == "responses":
+                assert metadata == recovered == {"session_id": "outage"}
             assert [c.request.url.host for c in upstream.calls] == ["fallback.test", "primary.test"]
 
     @pytest.mark.asyncio
