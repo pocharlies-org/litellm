@@ -4579,7 +4579,7 @@ class _RegisteredCatalog(Mapping[str, Mapping[str, object]]):
         return iter((*snapshot, *(key for key in self.inputs.registered_keys() if key not in snapshot)))
 
     def __len__(self) -> int:
-        return len(tuple(self))
+        return sum(1 for _ in self)
 
 
 def catalog_with_runtime_registrations() -> Mapping[str, Mapping[str, object]]:

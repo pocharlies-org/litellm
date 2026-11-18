@@ -767,6 +767,7 @@ NAMES_SHARED_WITH_TYPED_MODELS: Final[Mapping[str, tuple[str, ...]]] = MappingPr
         ),
         "router": (
             "caching_groups",
+            "content_policy_fallbacks",
             "context_window_fallbacks",
             "cooldown_time",
             "enable_tag_filtering",
