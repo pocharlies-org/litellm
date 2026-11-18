@@ -7217,12 +7217,19 @@ class BaseLLMHTTPHandler:
           - session: JSON string with {"type": "realtime", "model": "...", ...}
         """
         from litellm.llms.chatgpt.common_utils import without_oauth_identity_headers
-        from litellm.llms.chatgpt.realtime import ChatGPTRealtimeHTTPConfig
+        from litellm.llms.chatgpt.realtime import ChatGPTRealtimeHTTPConfig, realtime_endpoint
 
+        use_json: Final = getattr(provider_config, "realtime_calls_json", False)
+        frameless_live: Final = (
+            use_json
+            and not translation
+            and isinstance(provider_config, ChatGPTRealtimeHTTPConfig)
+            and realtime_endpoint(model or "") == "live"
+        )
         session_data: Final[dict[str, object]] = {  # mutable-ok: model and session type are resolved locally
             **(session_config or {})
         }
-        if "type" not in session_data:
+        if "type" not in session_data and not frameless_live:
             session_data["type"] = "translation" if translation else "realtime"
         if "model" not in session_data and model:
             session_data["model"] = model
@@ -7280,7 +7287,7 @@ class BaseLLMHTTPHandler:
                     content=sdp_text,
                     timeout=timeout,
                 )
-            if getattr(provider_config, "realtime_calls_json", False):
+            if use_json:
                 return await async_httpx_client.post(
                     url=url,
                     headers=headers,

@@ -213,6 +213,10 @@ def encode_call(call: CodexRealtimeCall) -> str:
 def decode_call(token: str, authorization: str) -> CodexRealtimeCall:
     try:
         if not token.startswith("rtc_litellm_"):
+            verbose_proxy_logger.debug(
+                "Realtime sideband rejected a call ID without a proxy handle; "
+                "create the WebRTC call through LiteLLM and use its Location"
+            )
             raise ValueError("Invalid call prefix")
         encoded: Final = token.removeprefix("rtc_litellm_")
         encrypted: Final = base64.b64decode(encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True)

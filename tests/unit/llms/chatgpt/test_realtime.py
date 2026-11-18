@@ -1,6 +1,8 @@
 import json
 import sys
 from contextlib import nullcontext
+from email import policy
+from email.parser import BytesParser
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -105,7 +107,10 @@ async def test_realtime_session_urls_honor_gateway(endpoint, source, chatgpt_tok
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("inbound_headers", [{}, {"openai-alpha": "quicksilver=v2"}])
-@pytest.mark.parametrize("model, endpoint", [("gpt-live-1-codex", "live"), ("gpt-realtime-1.5", "realtime")])
+@pytest.mark.parametrize(
+    "model, endpoint",
+    [("gpt-live-1-codex", "live"), ("gpt-live-1.1-codex", "live"), ("gpt-realtime-1.5", "realtime")],
+)
 async def test_routed_call_preserves_deployment_gateway_headers(
     inbound_headers, model, endpoint, chatgpt_tokens, monkeypatch, local_model_cost_map
 ):
@@ -162,6 +167,10 @@ async def test_routed_call_preserves_deployment_gateway_headers(
             client=client,
         )
         assert requests[0].headers.get("x-gateway-route") == "configured"
+        assert json.loads(requests[0].content) == {
+            "sdp": "v=0\r\n",
+            "session": {"model": model, **({"type": "realtime"} if endpoint == "realtime" else {})},
+        }
         assert dict(requests[0].url.params) == {
             "gateway_token": "configured",
             "intent": "pinned-intent",
@@ -247,7 +256,8 @@ async def test_websocket_forwards_configured_headers_without_client_identity(mod
 @pytest.mark.asyncio
 @pytest.mark.parametrize("profile", [None, "account2", "account3"])
 @pytest.mark.parametrize("api_base", [None, "https://voice.example/backend-api/codex"])
-async def test_chatgpt_call_keeps_profile_and_frameless_session(profile, chatgpt_tokens, api_base):
+@pytest.mark.parametrize("session_fields", [{}, {"type": "transcription"}], ids=["frameless", "explicit-type"])
+async def test_chatgpt_call_keeps_profile_and_frameless_session(profile, chatgpt_tokens, api_base, session_fields):
     requests = []
 
     def respond(request):
@@ -261,7 +271,7 @@ async def test_chatgpt_call_keeps_profile_and_frameless_session(profile, chatgpt
         api_base=api_base,
         openai_ephemeral_key="",
         sdp_body=b"v=0\r\n",
-        session={"model": "chatgpt/gpt-live-1-codex", "audio": {"output": {"voice": "sol"}}},
+        session={"model": "chatgpt/gpt-live-1-codex", "audio": {"output": {"voice": "sol"}}, **session_fields},
         chatgpt_auth_profile=profile,
         extra_query={"intent": "quicksilver", "architecture": "avas"},
         chatgpt_realtime_client_query={"intent": "untrusted-override", "architecture": "avas", "untrusted": "bad"},
@@ -293,8 +303,11 @@ async def test_chatgpt_call_keeps_profile_and_frameless_session(profile, chatgpt
         "sdp": "v=0\r\n",
         "session": {
             "model": "gpt-live-1-codex",
-            "audio": {"output": {"voice": "sol"}},
-            "type": "realtime",
+            "audio": {
+                "output": {"voice": "sol"},
+                **({"input": {"transcription": {"model": "gpt-live-1-codex"}}} if session_fields else {}),
+            },
+            **session_fields,
         },
     }
     await client.client.aclose()
@@ -344,7 +357,17 @@ async def test_openai_call_preserves_explicit_identity_headers():
         assert response.status_code == 201
         assert requests[0].headers["authorization"] == "Bearer explicit-key"
         assert requests[0].headers["chatgpt-account-id"] == "custom-account"
-        assert requests[0].headers["content-type"].startswith("multipart/form-data")
+        content_type = requests[0].headers["content-type"]
+        multipart = BytesParser(policy=policy.default).parsebytes(
+            f"Content-Type: {content_type}\r\n\r\n".encode() + requests[0].content
+        )
+        assert multipart.get_content_type() == "multipart/form-data"
+        parts = {
+            part.get_param("name", header="content-disposition"): part.get_content() for part in multipart.iter_parts()
+        }
+        assert parts.keys() == {"sdp", "session"}
+        assert parts["sdp"] == "v=0\r\n"
+        assert json.loads(parts["session"]) == {"type": "realtime", "model": "gpt-realtime-1.5"}
     finally:
         await client.client.aclose()
 
