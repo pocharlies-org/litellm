@@ -9794,7 +9794,7 @@ def test_anthropic_messages_pt_rejects_non_object_tool_input():
         {"role": "tool", "tool_call_id": "call_1", "content": "a.txt"},
     ]
 
-    with pytest.raises(ValueError, match="arguments must be a JSON object"):
+    with pytest.raises(TypeError, match="arguments must be a JSON object"):
         anthropic_messages_pt(messages, model="claude-sonnet-4-5", llm_provider="anthropic")
 
 

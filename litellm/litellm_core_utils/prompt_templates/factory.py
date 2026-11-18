@@ -2340,7 +2340,7 @@ def _anthropic_tool_inputs(
             raise
         return tuple((identifier, dict(item)) for identifier, item in zip(tool_use_ids, objects, strict=False))
     if not isinstance(parsed, dict):
-        raise ValueError(f"Tool '{tool_name}' arguments must be a JSON object")
+        raise TypeError(f"Tool '{tool_name}' arguments must be a JSON object")
     return ((tool_id, dict(parsed)),)
 
 
