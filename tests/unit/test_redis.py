@@ -3373,10 +3373,21 @@ def test_redis_settings_resolve_like_the_rust_resolver_expects(monkeypatch, kwar
     try:
         outcome = _resolution_view(kwargs)
     except (ValueError, TypeError, AttributeError, RedisError, RedisClusterException) as error:
-        raised: Final = {"type": type(error).__name__, "message": str(error)}
+        raised: Final = {"type": type(error).__name__, "message": _redis_resolution_error_message(error)}
         outcome = _Fails(**raised) if isinstance(expected, _Fails) else {"rejected": raised}
 
     assert outcome == expected
+
+
+def _redis_resolution_error_message(error: Exception) -> str:
+    message: Final = str(error)
+    match error:
+        case AttributeError():
+            return message.replace("'redis.asyncio.connection.RedisSSLContext'", "'RedisSSLContext'")
+        case TypeError():
+            return message.partition(". Did you mean ")[0]
+        case _:
+            return message
 
 
 _REDIS_RESOLVE: Final = Path(__file__).parents[2] / "litellm/rust/crates/redis-resolve"
