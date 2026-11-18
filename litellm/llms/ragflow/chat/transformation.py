@@ -251,4 +251,5 @@ class RAGFlowConfig(OpenAIConfig):
                 actual_model = model
 
         # Use parent's transform_request with the actual model name
-        return super().transform_request(actual_model, messages, optional_params, litellm_params, headers)
+        request_params: Final = {key: value for key, value in optional_params.items() if key != "max_retries"}
+        return super().transform_request(actual_model, messages, request_params, litellm_params, headers)

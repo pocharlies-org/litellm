@@ -396,6 +396,8 @@ WALK_SEEDS: Final[Mapping[str, object]] = MappingProxyType(
         "log_client_error_tracebacks": False,
         "max_agentic_loops": 1,
         "merge_reasoning_content_in_choices": False,
+        "forward_reasoning_content": False,
+        "reasoning_content_field": "reasoning_content",
         "thought_signature_in_tool_call_id": False,
         "enable_json_schema_validation": False,
         "complete_response": False,
@@ -412,6 +414,11 @@ WALK_SEEDS: Final[Mapping[str, object]] = MappingProxyType(
         "mcp_handler_context": {"server": "wire"},
         "_encrypted_content_affinity_pinned": True,
         "_litellm_prompt_management_applied": True,
+        "original_requested_model": "wire-requested",
+        "logical_model_group": "wire-logical",
+        "original_model_group": "wire-original",
+        "fallback_model_group": ["wire-fallback"],
+        "_retry_skipped_deployment_ids": ["wire-skipped"],
         "fallback_depth": 1,
         "max_fallbacks": 1,
         UNDECLARED_SENTINEL: "internal",
@@ -532,8 +539,8 @@ API_BASE_CHAT_PROVIDERS: Final = (
     "cometapi", "compactifai", "coralbricks", "cortecs", "custom", "custom_openai", "darkbloom", "dashscope",
     "databricks", "databricks_agent", "datarobot", "deepinfra", "deepseek", "docker_model_runner", "edenai",
     "empiriolabs", "empower", "featherless_ai", "fireworks_ai", "friendliai", "galadriel", "gemini", "github",
-    "groq", "helicone", "heroku", "hosted_vllm", "hostinger_router", "huggingface", "hyperbolic", "inception",
-    "inferenceapis", "kyma", "lambda_ai", "langflow", "langgraph", "lemonade", "libertai", "litellm_proxy",
+    "groq", "helicone", "heroku", "hosted_vllm", "hosted_vllm_codex", "hostinger_router", "huggingface", "hyperbolic",
+    "inception", "inferenceapis", "kyma", "lambda_ai", "langflow", "langgraph", "lemonade", "libertai", "litellm_proxy",
     "llamafile", "lm_studio", "maritalk", "meta", "meta_llama", "minimax", "mistral", "modelscope", "moonshot",
     "morph", "nadir", "nano-gpt", "nebius", "neosantara", "novita", "nscale", "nvidia_nim", "ollama", "ollama_chat",
     "oobabooga", "openai", "opencode_go", "openinfer", "openrouter", "ovhcloud", "parasail", "perplexity", "petals",
@@ -624,13 +631,6 @@ EMBEDDING_PROVIDERS_OFF_THE_WIRE: Final = MappingProxyType(
 )
 REFUSALS: Final = (openai.OpenAIError, BaseLLMException, ValueError)
 
-CHAT_ROUTE_BUGS: Final = MappingProxyType(
-    {
-        "gradient_ai": "BUG: rejects the max_retries that completion() derives from num_retries, before sending",
-        "huggingface": "BUG: sends the max_retries that completion() derives from num_retries in the request body",
-        "ragflow": "BUG: sends the max_retries that completion() derives from num_retries in the request body",
-    }
-)
 JSON_BODY: Final = TypeAdapter(dict[str, object])
 
 
@@ -722,9 +722,6 @@ def test_every_owned_name_is_seeded_or_has_a_reason_it_is_not() -> None:
 def test_every_chat_route_keeps_internal_params_out_of_the_provider_body(
     provider_wire_environment: None, route_id: str, stream: bool
 ) -> None:
-    if route_id in CHAT_ROUTE_BUGS:
-        pytest.skip(CHAT_ROUTE_BUGS[route_id])
-
     bodies: Final = _walked_bodies(
         CHAT_ROUTES[route_id], WALK_SEEDS, lambda parameters: _complete({**parameters, "stream": stream})
     )

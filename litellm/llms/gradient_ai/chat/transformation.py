@@ -146,7 +146,7 @@ class GradientAIConfig(OpenAILikeChatConfig):
         for param, value in non_default_params.items():
             if param in supported_openai_params:
                 optional_params[param] = value
-            elif not drop_params:
+            elif param != "max_retries" and not drop_params:
                 from litellm.utils import UnsupportedParamsError
 
                 raise UnsupportedParamsError(
