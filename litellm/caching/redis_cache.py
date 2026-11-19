@@ -89,12 +89,6 @@ class _AsyncRedisCommands(Protocol):
 
     def getrange(self, key: str, start: int, end: int) -> Awaitable[object]: ...
 
-    def set(
-        self, name: str, value: str | bytes, *, ex: int | None = None, xx: bool = False, get: bool = False
-    ) -> Awaitable[object]: ...
-
-    def getset(self, name: str, value: str | bytes) -> Awaitable[object]: ...
-
     def pipeline(self, transaction: bool = True) -> "Pipeline[bytes]": ...
 
     def eval(self, script: str, numkeys: int, *keys_and_args: str | bytes | float) -> Awaitable[object]: ...
@@ -159,8 +153,8 @@ _LUA_COUNT: Final = TypeAdapter(int)
 _LUA_OPTIONAL_TOTAL: Final[TypeAdapter[float | None]] = TypeAdapter(float | None)
 _OPTIONAL_COUNTS: Final = TypeAdapter(tuple[int | None, ...])
 _GETRANGE_REPLY: Final[TypeAdapter[bytes | str]] = TypeAdapter(bytes | str)
-_SET_GET_REPLY: Final[TypeAdapter[bytes | str | None]] = TypeAdapter(bytes | str | None)
 _PIPELINE_REPLIES: Final[TypeAdapter[tuple[object, ...]]] = TypeAdapter(tuple[object, ...])
+_WATCH_ATTEMPTS: Final = 3
 
 
 def _decoded_counts(values: Sequence[bytes | str | None]) -> tuple[int | None, ...]:
@@ -451,36 +445,6 @@ def _redis_reply_error_types() -> tuple[type[Exception], type[Exception]]:
     from redis.exceptions import ReadOnlyError, ResponseError
 
     return ResponseError, ReadOnlyError
-
-
-async def _set_existing_reply(commands: _AsyncRedisCommands, name: str, value: str, ttl: int | None) -> object:
-    try:
-        return await commands.set(name, value, ex=ttl, xx=True, get=True)
-    except _redis_reply_error_types()[0]:
-        return await _getset_existing_before_redis_6_2(commands, name, value, ttl)
-
-
-def _transaction_or_cluster_pipeline(commands: _AsyncRedisCommands) -> "Pipeline[bytes]":
-    from redis.exceptions import RedisClusterException
-
-    try:
-        return commands.pipeline(transaction=True)
-    except RedisClusterException:
-        return commands.pipeline(transaction=False)
-
-
-async def _getset_existing_before_redis_6_2(
-    commands: _AsyncRedisCommands, name: str, value: str, ttl: int | None
-) -> object:
-    async with _transaction_or_cluster_pipeline(commands) as pipe:
-        pipe.getset(name, value)
-        if ttl is not None:
-            pipe.expire(name, ttl)
-        replies: Final = _PIPELINE_REPLIES.validate_python(await pipe.execute())
-    previous: Final = replies[0]
-    if previous is None:
-        await commands.delete(name)
-    return previous
 
 
 def _is_redis_reply(exc: BaseException) -> bool:
@@ -1708,11 +1672,30 @@ class RedisCache(BaseCache):
         return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value
 
     @_redis_circuit_breaker_guard
-    async def async_set_existing_returning_previous(self, key: str, value: str, ttl: int | None) -> str | None:
-        previous: Final = _SET_GET_REPLY.validate_python(
-            await _set_existing_reply(self._async_commands(), self.check_and_fix_namespace(key=key), value, ttl)
-        )
-        return previous.decode("utf-8", errors="replace") if isinstance(previous, bytes) else previous
+    async def async_set_existing_unless_prefix(
+        self, key: str, value: str, *, excluded_prefix: str, ttl: int | None
+    ) -> bool:
+        """Write to an existing key only if its current value lacks the given prefix."""
+        from redis.exceptions import WatchError
+
+        commands: Final = self._async_commands()
+        name: Final = self.check_and_fix_namespace(key=key)
+        prefix: Final = excluded_prefix.encode()
+        for _ in range(_WATCH_ATTEMPTS):
+            try:
+                async with commands.pipeline(transaction=True) as pipe:
+                    await pipe.watch(name)
+                    current: Final = _GETRANGE_REPLY.validate_python(await pipe.getrange(name, 0, len(prefix) - 1))
+                    if not current or current in (prefix, excluded_prefix):
+                        return False
+                    pipe.multi()
+                    pipe.set(name, value, ex=ttl, xx=True)
+                    return _PIPELINE_REPLIES.validate_python(await pipe.execute()) == (True,)
+            except WatchError as conflict:
+                transport_error: Final = conflict.__context__
+                if transport_error is not None and _is_redis_health_failure(transport_error):
+                    raise transport_error from None
+        return False
 
     @_redis_circuit_breaker_guard
     async def async_get_cache(

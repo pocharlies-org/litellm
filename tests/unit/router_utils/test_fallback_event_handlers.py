@@ -1040,7 +1040,8 @@ async def test_router_enforces_fallback_quota_once_per_target(
             "openai/gpt-4o-mini": (
                 completion_response(model="gpt-4o-mini") if expected_error is None else server_error("gpt-4o-mini"),
             ),
-        }
+        },
+        expose_router_debug_in_errors=True,
     )
     router: Final = Router.from_config(
         build_router_config(

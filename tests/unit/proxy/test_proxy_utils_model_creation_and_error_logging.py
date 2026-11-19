@@ -4426,6 +4426,8 @@ async def test_internal_realtime_observer_preserves_quota_and_custom_hooks(monke
 
     from litellm.caching.caching import DualCache
     from litellm.integrations.custom_logger import CustomLogger
+    from litellm.integrations.custom_logger_v2 import CustomLoggerV2, on
+    from litellm.integrations.custom_logger_v2 import Hook as V2Hook
     from litellm.proxy._types import UserAPIKeyAuth
     from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
     from litellm.proxy.hooks.parallel_request_limiter import _PROXY_MaxParallelRequestsHandler
@@ -4434,20 +4436,30 @@ async def test_internal_realtime_observer_preserves_quota_and_custom_hooks(monke
         _request_stash,
         get_request_stash,
     )
+    from litellm.proxy.hooks.parallel_request_limiter_v3_native import native_parallel_request_limiter
     from litellm.proxy.utils import InternalUsageCache, ProxyLogging
 
     observed = []
+    observed_v2 = []
 
     class Hook(CustomLogger):
         async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
             observed.append(call_type)
             return {**data, "extra_headers": {"x-hook": "required"}}
 
+    class V2Observer(CustomLoggerV2):
+        @on(V2Hook.pre_call, awaited=True)
+        async def record(self, view, ctx):
+            observed_v2.append(ctx.call.kind.call_type)
+
     cache = DualCache()
     limiter_type = _PROXY_MaxParallelRequestsHandler if limiter_version == 1 else _PROXY_MaxParallelRequestsHandler_v3
     limiter = limiter_type(InternalUsageCache(dual_cache=cache))
     proxy = ProxyLogging(UserApiKeyCache())
-    monkeypatch.setattr(litellm, "callbacks", [limiter, Hook()])
+    callbacks = [limiter, Hook(), V2Observer()]
+    if isinstance(limiter, _PROXY_MaxParallelRequestsHandler_v3):
+        callbacks = [native_parallel_request_limiter(limiter), *callbacks]
+    monkeypatch.setattr(litellm, "callbacks", callbacks)
     token = _request_stash.set(None)
     try:
         auth = UserAPIKeyAuth(api_key="observer-quota-test", **{limit: 1})
@@ -4464,7 +4476,9 @@ async def test_internal_realtime_observer_preserves_quota_and_custom_hooks(monke
         )
         assert result["extra_headers"] == {"x-hook": "required"}
         assert observed == ["arealtime_calls", "_arealtime"]
+        assert observed_v2 == observed
         if limiter_version == 3:
+            assert initial_stash is not None
             assert get_request_stash() is initial_stash
             assert initial_stash.owner_litellm_call_id == "signaling"
         if limit == "max_parallel_requests":

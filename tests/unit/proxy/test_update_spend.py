@@ -280,14 +280,16 @@ async def test_update_spend_logs_non_connection_error():
 
     # Verify error message
     assert str(exc_info.value) == "Unexpected database error"
-    # The batch is isolated into individual entries before raising when all fail.
-    assert create_many_mock.call_count == 3
+    # Unexpected errors are not treated as rejected rows.
+    create_many_mock.assert_awaited_once()
     # Verify failure handler was called
     assert proxy_logging_obj.failure_handler.called
 
 
 @pytest.mark.asyncio
 async def test_update_spend_logs_isolates_single_bad_entry_in_batch():
+    from prisma.errors import DataError
+
     prisma_client = MockPrismaClient()
     proxy_logging_obj = create_mock_proxy_logging()
 
@@ -298,10 +300,8 @@ async def test_update_spend_logs_isolates_single_bad_entry_in_batch():
 
     async def create_many_side_effect(**kwargs):
         data = kwargs["data"]
-        if len(data) > 1:
-            raise ValueError("unsupported Unicode escape sequence")
-        if data[0]["id"] == "bad":
-            raise ValueError("unsupported Unicode escape sequence")
+        if any(row["id"] == "bad" for row in data):
+            raise DataError({"user_facing_error": {"message": "Inconsistent column data: 22P05 invalid Unicode escape"}})
         return None
 
     create_many_mock = AsyncMock(side_effect=create_many_side_effect)
@@ -310,6 +310,7 @@ async def test_update_spend_logs_isolates_single_bad_entry_in_batch():
     await update_spend(prisma_client, None, proxy_logging_obj)
 
     assert create_many_mock.call_count == 3
+    assert [row["id"] for row in create_many_mock.await_args.kwargs["data"]] == ["good"]
     assert len(prisma_client.spend_log_transactions) == 0
     proxy_logging_obj.failure_handler.assert_not_called()
 

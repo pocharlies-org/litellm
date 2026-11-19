@@ -63,12 +63,15 @@ class _RedisStandIn(BaseCache):
     async def async_getrange(self, key: str, start: int, end: int) -> str:
         return self.stored.get(key, "")[start : end + 1]
 
-    async def async_set_existing_returning_previous(self, key: str, value: str, ttl: Optional[int]) -> Optional[str]:
+    async def async_set_existing_unless_prefix(
+        self, key: str, value: str, *, excluded_prefix: str, ttl: Optional[int]
+    ) -> bool:
         previous: Final = self.stored.get(key)
-        if previous is not None:
-            self.stored[key] = value
-            self.ttls[key] = ttl
-        return previous
+        if previous is None or previous.startswith(excluded_prefix):
+            return False
+        self.stored[key] = value
+        self.ttls[key] = ttl
+        return True
 
     def async_register_script(self, script: str) -> Callable[..., Awaitable[int]]:
         async def write_unless_cancelled(keys: Sequence[str], args: Sequence[object]) -> int:
@@ -89,19 +92,23 @@ class _ScriptRefusingRedisStandIn(_RedisStandIn):
         return refused
 
 
-class _CancelledRightAfterTheStatusCheckRedisStandIn(_ScriptRefusingRedisStandIn):
-    async def async_getrange(self, key: str, start: int, end: int) -> str:
-        prefix: Final = await super().async_getrange(key, start, end)
+class _CancelledBeforeTheWriteRedisStandIn(_ScriptRefusingRedisStandIn):
+    async def async_set_existing_unless_prefix(
+        self, key: str, value: str, *, excluded_prefix: str, ttl: Optional[int]
+    ) -> bool:
         self.stored[key] = json.dumps(json.dumps(_CANCELLED_ELSEWHERE))
-        return prefix
+        self.ttls[key] = 30
+        return await super().async_set_existing_unless_prefix(key, value, excluded_prefix=excluded_prefix, ttl=ttl)
 
 
 _CANCELLED_ELSEWHERE: Final = {"status": "cancelled", "id": "litellm_poll_test", "object": "response", "output": []}
 
 
 class _PipelineRefusingRedisStandIn(_ScriptRefusingRedisStandIn):
-    async def async_set_existing_returning_previous(self, key: str, value: str, ttl: Optional[int]) -> NoReturn:
-        raise NoPermissionError(f"Command # 1 (GETSET {key} {value}) of pipeline caused error: NOPERM")
+    async def async_set_existing_unless_prefix(
+        self, key: str, value: str, *, excluded_prefix: str, ttl: Optional[int]
+    ) -> NoReturn:
+        raise NoPermissionError(f"Command # 1 (SET {key} {value}) of pipeline caused error: NOPERM")
 
 
 class _UnreachableRedisStandIn(_RedisStandIn):
@@ -675,7 +682,8 @@ class TestResponsePollingHandler:
         handler: Final = ResponsePollingHandler(redis_cache=redis_cache, ttl=120)
 
         await handler.update_state(polling_id="litellm_poll_test", output=[{"id": "item_1"}])
-        await handler.cancel_polling("litellm_poll_test")
+        assert await handler.cancel_polling("litellm_poll_test")
+        assert await handler.cancel_polling("litellm_poll_test")
         await handler.update_state(polling_id="litellm_poll_test", status="completed", output=[{"id": "item_2"}])
 
         assert await handler.get_state("litellm_poll_test") == {
@@ -688,19 +696,17 @@ class TestResponsePollingHandler:
         assert redis_cache.ttls == {ResponsePollingHandler.get_cache_key("litellm_poll_test"): 120}
 
     @pytest.mark.asyncio
-    async def test_a_cancel_landing_between_the_status_check_and_the_write_stays_cancelled_without_scripts(
-        self,
-    ) -> None:
-        handler: Final = ResponsePollingHandler(
-            redis_cache=_CancelledRightAfterTheStatusCheckRedisStandIn.holding(
-                {"status": "in_progress", "id": "litellm_poll_test", "object": "response", "output": []}
-            )
+    async def test_a_cancel_landing_before_the_write_stays_cancelled_without_scripts(self) -> None:
+        redis_cache: Final = _CancelledBeforeTheWriteRedisStandIn.holding(
+            {"status": "in_progress", "id": "litellm_poll_test", "object": "response", "output": []}
         )
+        handler: Final = ResponsePollingHandler(redis_cache=redis_cache, ttl=120)
 
         await handler.update_state(polling_id="litellm_poll_test", status="completed", output=[{"id": "item_1"}])
 
         assert await handler.get_state("litellm_poll_test") == _CANCELLED_ELSEWHERE
         assert await handler.is_cancelled_or_gone("litellm_poll_test") is True
+        assert redis_cache.ttls == {ResponsePollingHandler.get_cache_key("litellm_poll_test"): 30}
 
     @pytest.mark.asyncio
     async def test_a_failed_state_write_keeps_the_stored_state_and_does_not_raise(self) -> None:
@@ -731,6 +737,16 @@ class TestResponsePollingHandler:
         messages: Final = [record.getMessage() for record in caplog.records]
         assert "Failed to write the polling state for litellm_poll_test: NoPermissionError" in messages
         assert not [message for message in messages if "private system prompt" in message]
+        assert await handler.get_state("litellm_poll_test") == {"status": "in_progress"}
+
+    @pytest.mark.asyncio
+    async def test_a_refused_cancel_reports_failure_and_does_not_change_the_response(self) -> None:
+        handler: Final = ResponsePollingHandler(
+            redis_cache=_PipelineRefusingRedisStandIn.holding({"status": "in_progress"})
+        )
+
+        assert not await handler.cancel_polling("litellm_poll_test")
+        assert await handler.get_state("litellm_poll_test") == {"status": "in_progress"}
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

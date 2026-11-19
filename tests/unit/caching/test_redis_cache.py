@@ -12,8 +12,7 @@ import pytest
 from fakeredis import FakeServer
 from fakeredis.aioredis import FakeRedis
 from redis.asyncio.client import Pipeline
-from redis.exceptions import ConnectionError as RedisConnectionError
-from redis.exceptions import RedisClusterException, ResponseError
+from redis.exceptions import RedisClusterException
 
 import litellm
 from litellm._service_logger import ServiceLogging
@@ -104,53 +103,94 @@ async def test_async_getrange_reads_a_prefix_of_what_was_set_under_the_namespace
     await client.aclose()
 
 
-class _FakeRedisBefore62(FakeRedis):
-    async def set(self, name: str, value: str | bytes, *args: object, get: bool = False, **kwargs: object) -> object:
-        if get:
-            raise ResponseError("syntax error")
-        return await super().set(name, value, *args, **kwargs)
-
-
-class _FakeRedisBefore62LosingTheLinkAfterEachWrite(_FakeRedisBefore62):
-    async def expire(self, name: str, time: int | timedelta, *args: object, **kwargs: object) -> bool:
-        raise RedisConnectionError("connection lost")
-
-
-class _FakeRedisBefore62RefusingTransactionsLikeACluster(_FakeRedisBefore62):
+class _FakeRedisRefusingTransactions(FakeRedis):
     def pipeline(self, transaction: bool = True, shard_hint: str | None = None) -> Pipeline:
         if transaction:
             raise RedisClusterException("transaction is deprecated in cluster mode")
         return super().pipeline(transaction=False, shard_hint=shard_hint)
 
 
-@pytest.mark.parametrize(
-    "redis_type",
-    [
-        FakeRedis,
-        _FakeRedisBefore62,
-        _FakeRedisBefore62LosingTheLinkAfterEachWrite,
-        _FakeRedisBefore62RefusingTransactionsLikeACluster,
-    ],
-)
 @pytest.mark.parametrize("decode_responses", [False, True])
 @pytest.mark.asyncio
-async def test_async_set_existing_returning_previous_replaces_only_a_key_that_exists(
-    redis_type: type[FakeRedis], decode_responses: bool, monkeypatch: pytest.MonkeyPatch, redis_no_ping: None
+async def test_conditional_redis_write_refreshes_only_an_unprotected_key(
+    decode_responses: bool, monkeypatch: pytest.MonkeyPatch, redis_no_ping: None
 ) -> None:
     monkeypatch.setenv("REDIS_HOST", "https://my-test-host")
     redis_cache: Final = RedisCache(namespace="litellm")
-    client: Final = redis_type(server=FakeServer(), decode_responses=decode_responses)
+    async with FakeRedis(server=FakeServer(), decode_responses=decode_responses) as client:
+        with patch.object(redis_cache, "init_async_client", return_value=client):
+            await client.set("litellm:polling:1", "active", ex=600)
+            await client.set("litellm:polling:2", "cancelled", ex=600)
+            assert await redis_cache.async_set_existing_unless_prefix(
+                "polling:1", "completed", excluded_prefix="cancelled", ttl=30
+            )
+            for key in ("polling:2", "polling:never-set"):
+                assert not await redis_cache.async_set_existing_unless_prefix(
+                    key, "completed", excluded_prefix="cancelled", ttl=30
+                )
 
-    with patch.object(redis_cache, "init_async_client", return_value=client):
-        await redis_cache.async_set_cache("polling:1", "first", ttl=600)
+        assert await client.get("litellm:polling:1") == ("completed" if decode_responses else b"completed")
+        assert await client.get("litellm:polling:2") == ("cancelled" if decode_responses else b"cancelled")
+        assert 0 < await client.ttl("litellm:polling:1") <= 30
+        assert 30 < await client.ttl("litellm:polling:2") <= 600
+        assert not await client.exists("litellm:polling:never-set", "polling:1", "polling:2")
 
-        assert await redis_cache.async_set_existing_returning_previous("polling:1", "second", 30) == '"first"'
-        assert await redis_cache.async_set_existing_returning_previous("polling:never-set", "second", 30) is None
-        assert await redis_cache.async_getrange("polling:1", 0, -1) == "second"
 
-    assert 0 < await client.ttl("litellm:polling:1") <= 30
-    assert await client.exists("litellm:polling:never-set") == 0
-    await client.aclose()
+@pytest.mark.parametrize("interleave", ["cancelled", "deleted", "another_active_update"])
+@pytest.mark.asyncio
+async def test_conditional_redis_write_rechecks_state_after_concurrent_changes(
+    interleave: str, monkeypatch: pytest.MonkeyPatch, redis_no_ping: None
+) -> None:
+    monkeypatch.setenv("REDIS_HOST", "https://my-test-host")
+    cache: Final = RedisCache(namespace="litellm")
+    server: Final = FakeServer()
+    name: Final = "litellm:polling:1"
+    async with FakeRedis(server=server) as writer, FakeRedis(server=server) as observer:
+        pipe: Final = writer.pipeline(transaction=True)
+        await observer.set(name, "active", ex=600)
+        original_getrange: Final = pipe.getrange
+
+        async def read_then_apply_concurrent_change(key: str, start: int, end: int) -> object:
+            prefix: Final = await original_getrange(key, start, end)
+            if interleave == "deleted":
+                await observer.delete(name)
+            else:
+                await observer.set(name, interleave, ex=120)
+            return prefix
+
+        with (
+            patch.object(pipe, "getrange", side_effect=read_then_apply_concurrent_change),
+            patch.object(writer, "pipeline", side_effect=[pipe, writer.pipeline(transaction=True)]),
+            patch.object(cache, "init_async_client", return_value=writer),
+        ):
+            written: Final = await cache.async_set_existing_unless_prefix(
+                "polling:1", "completed", excluded_prefix="cancelled", ttl=30
+            )
+
+        assert written is (interleave == "another_active_update")
+        if interleave == "deleted":
+            assert await observer.get(name) is None
+        elif interleave == "cancelled":
+            assert await observer.get(name) == b"cancelled"
+            assert 30 < await observer.ttl(name) <= 120
+        else:
+            assert await observer.get(name) == b"completed"
+            assert 0 < await observer.ttl(name) <= 30
+
+
+@pytest.mark.asyncio
+async def test_conditional_redis_write_cannot_change_state_when_transactions_are_unavailable(
+    monkeypatch: pytest.MonkeyPatch, redis_no_ping: None
+) -> None:
+    monkeypatch.setenv("REDIS_HOST", "https://my-test-host")
+    cache: Final = RedisCache(namespace="litellm")
+    async with _FakeRedisRefusingTransactions(server=FakeServer()) as client:
+        await client.set("litellm:polling:1", "active", ex=600)
+        with patch.object(cache, "init_async_client", return_value=client), pytest.raises(RedisClusterException):
+            await cache.async_set_existing_unless_prefix("polling:1", "completed", excluded_prefix="cancelled", ttl=30)
+
+        assert await client.get("litellm:polling:1") == b"active"
+        assert 30 < await client.ttl("litellm:polling:1") <= 600
 
 
 @pytest.mark.asyncio

@@ -3661,7 +3661,15 @@ class ProxyLogging:
                 return run.latest
 
             subscribers: Final = hook_subscribers(
-                Hook.pre_call, caps.hook_callbacks, include_v2=not run.guardrails_only
+                Hook.pre_call,
+                tuple(
+                    callback
+                    for callback in caps.hook_callbacks
+                    if not isinstance(callback, ParallelRequestLimiterNativeLogger)
+                )
+                if run.internal_realtime_observer
+                else caps.hook_callbacks,
+                include_v2=not run.guardrails_only,
             )
             request_fields: Final = KwargsFields(run.latest, PROXY_REQUEST_KEYS)
             try:

@@ -4232,6 +4232,34 @@
     "default_model_placeholder": "gpt-3.5-turbo"
   },
   {
+    "provider": "Hosted_Vllm_Codex",
+    "provider_display_name": "Hosted vLLM (Codex)",
+    "litellm_provider": "hosted_vllm_codex",
+    "credential_fields": [
+      {
+        "key": "api_base",
+        "label": "API Base",
+        "placeholder": "https://...",
+        "tooltip": null,
+        "required": true,
+        "field_type": "text",
+        "options": null,
+        "default_value": null
+      },
+      {
+        "key": "api_key",
+        "label": "vLLM API Key",
+        "placeholder": null,
+        "tooltip": null,
+        "required": false,
+        "field_type": "password",
+        "options": null,
+        "default_value": null
+      }
+    ],
+    "default_model_placeholder": null
+  },
+  {
     "provider": "VLLM",
     "provider_display_name": "Local vLLM",
     "litellm_provider": "vllm",

@@ -153,7 +153,7 @@ class ResponsePollingHandler:
         user: str | None = None,
         store: bool | None = None,
         timing: Mapping[str, float] | None = None,
-    ) -> None:
+    ) -> bool:
         """
         Update the polling state in Redis
 
@@ -182,9 +182,12 @@ class ResponsePollingHandler:
             user: User identifier
             store: Whether to store the response
             timing: Server execution timings in milliseconds
+
+        Returns:
+            Whether the updated state was stored.
         """
         if not self.redis_cache:
-            return
+            return False
 
         cache_key: Final = self.get_cache_key(polling_id)
 
@@ -192,7 +195,7 @@ class ResponsePollingHandler:
         cached_state: Final = _CACHED_VALUE.validate_python(await self.redis_cache.async_get_cache(cache_key))
         if not cached_state:
             verbose_proxy_logger.warning("No cached state found for polling_id: %s", sanitize_for_log(polling_id))
-            return
+            return False
 
         # Parse existing ResponsesAPIResponse from cache
         state: Final = _JSON_OBJECT.validate_python(json.loads(_json_document(cached_state)))
@@ -261,18 +264,19 @@ class ResponsePollingHandler:
                 sanitize_for_log(polling_id),
                 type(write_error).__name__,
             )
-            return
+            return False
         if written != _WRITTEN:
             verbose_proxy_logger.debug(
                 "Skipped the polling state write for %s: the response was cancelled or has expired",
                 sanitize_for_log(polling_id),
             )
-            return
+            return False
 
         output_count: Final = len(_JSON_LIST.validate_python(state.get("output", [])))
         verbose_proxy_logger.debug(
             "Updated polling state for %s: status=%s, output_items=%s", polling_id, state["status"], output_count
         )
+        return True
 
     @with_service_target(_RESPONSE_POLLING_TARGET)
     async def get_state(self, polling_id: str) -> Mapping[str, object] | None:
@@ -291,33 +295,25 @@ class ResponsePollingHandler:
     async def _write_unless_cancelled(
         self, redis_cache: RedisCache, cache_key: str, state: Mapping[str, object]
     ) -> int:
+        value: Final = _encoded_state(state)
+        ttl: Final = redis_cache.get_ttl(ttl=self.ttl)
         write_unless_cancelled: Final = redis_cache.async_register_script(_WRITE_UNLESS_CANCELLED_SCRIPT)
         try:
             return _SCRIPT_REPLY.validate_python(
                 await write_unless_cancelled(
                     keys=(cache_key,),
-                    args=(_encoded_state(state), redis_cache.get_ttl(ttl=self.ttl), _CANCELLED_PREFIX),
+                    args=(value, ttl, _CANCELLED_PREFIX),
                 )
             )
         except ResponseError as script_error:
             verbose_proxy_logger.debug(
-                "Redis did not run the polling write script, writing with GETRANGE and SET XX GET: %s", script_error
+                "Redis did not run the polling write script, trying a watched transaction: %s",
+                type(script_error).__name__,
             )
-        if await _stored_status_prefix(redis_cache, cache_key) in ("", _CANCELLED_PREFIX):
-            return 0
-        return await self._replace_and_restore_a_cancel(redis_cache, cache_key, state)
-
-    async def _replace_and_restore_a_cancel(
-        self, redis_cache: RedisCache, cache_key: str, state: Mapping[str, object]
-    ) -> int:
-        ttl: Final = redis_cache.get_ttl(ttl=self.ttl)
-        previous: Final = await redis_cache.async_set_existing_returning_previous(cache_key, _encoded_state(state), ttl)
-        if previous is None:
-            return 0
-        if not previous.startswith(_CANCELLED_PREFIX):
-            return _WRITTEN
-        await redis_cache.async_set_existing_returning_previous(cache_key, previous, ttl)
-        return 0
+        written: Final = await redis_cache.async_set_existing_unless_prefix(
+            cache_key, value, excluded_prefix=_CANCELLED_PREFIX, ttl=ttl
+        )
+        return _WRITTEN if written else 0
 
     @with_service_target(_RESPONSE_POLLING_TARGET)
     async def is_cancelled_or_gone(self, polling_id: str) -> bool:
@@ -331,11 +327,10 @@ class ResponsePollingHandler:
 
         Following OpenAI Response object format for cancelled status
         """
-        await self.update_state(
-            polling_id=polling_id,
-            status="cancelled",
-        )
-        return True
+        if await self.update_state(polling_id=polling_id, status="cancelled"):
+            return True
+        state: Final = await self.get_state(polling_id)
+        return state is not None and state.get("status") == "cancelled"
 
     @with_service_target(_RESPONSE_POLLING_TARGET)
     async def delete_polling(self, polling_id: str) -> bool:

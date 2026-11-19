@@ -69,7 +69,7 @@ from litellm.proxy.spend_tracking.budget_reservation import (
 )
 from litellm.repositories.budget_repository import BudgetRepository
 from litellm.repositories.chunked_in import IN_LIST_CHUNK_SIZE
-from litellm.repositories.table_repositories import ModelAccessGroupBudgetRepository
+from litellm.repositories.model_access_group_budget_repository import ModelAccessGroupBudgetRepository
 from litellm.repositories.team_repository import TeamRepository
 
 _routes: Final = APIRouter()

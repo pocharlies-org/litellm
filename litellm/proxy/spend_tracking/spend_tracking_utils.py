@@ -759,7 +759,7 @@ def get_logging_payload(
         response_obj = {"result": str(response_obj)}
     # standardize this function to be used across, s3, dynamoDB, langfuse logging
     litellm_params: Final = kwargs.get("litellm_params", {})
-    metadata: Final = get_litellm_metadata_from_kwargs(kwargs)
+    metadata: Final = get_litellm_metadata_from_kwargs(kwargs, include_fallback_attribution=True)
     routing_litellm_params: Final[Mapping[str, object] | None] = (
         litellm_params if isinstance(litellm_params, Mapping) else None
     )

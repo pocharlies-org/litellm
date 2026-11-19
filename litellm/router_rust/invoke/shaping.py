@@ -630,9 +630,17 @@ def _apply_profile_policy(
         )
     managed: Final = deployment_params.get("use_anthropic_oauth") is True
     for bucket_name in frozenset((metadata_variable_name, "metadata", "litellm_metadata")):
-        if bucket_name != metadata_variable_name and kwargs.get(bucket_name) is None:
+        existing: Final = kwargs.get(bucket_name)
+        if bucket_name != metadata_variable_name and (
+            not isinstance(existing, Mapping)
+            or (
+                "used_server_oauth_token" not in existing
+                and "anthropic_auth_profile" not in existing
+                and (not managed or "used_client_oauth_token" not in existing)
+            )
+        ):
             continue
-        if kwargs.get(bucket_name) is None:
+        if existing is None:
             kwargs[bucket_name] = {}  # rebind-ok: normalize the request's nullable metadata before dispatch
         metadata_bucket(kwargs, bucket_name).update(
             {

@@ -352,14 +352,19 @@ def test_vllm_provider_display_names_are_distinct():
     providers = response.json()
 
     hosted = next((p for p in providers if p["provider"] == "Hosted_Vllm"), None)
+    codex = next((p for p in providers if p["provider"] == "Hosted_Vllm_Codex"), None)
     local = next((p for p in providers if p["provider"] == "VLLM"), None)
     assert hosted is not None, "Hosted vLLM provider entry not found"
+    assert codex is not None, "Hosted vLLM Codex provider entry not found"
     assert local is not None, "Local vLLM provider entry not found"
 
     assert hosted["provider_display_name"] == "Hosted vLLM"
     assert local["provider_display_name"] == "Local vLLM"
     assert hosted["provider_display_name"].casefold() != local["provider_display_name"].casefold()
     assert hosted["litellm_provider"] == "hosted_vllm"
+    assert codex["litellm_provider"] == "hosted_vllm_codex"
+    assert codex["provider_display_name"] == "Hosted vLLM (Codex)"
+    assert any(field["key"] == "api_base" and field["required"] for field in codex["credential_fields"])
     assert local["litellm_provider"] == "vllm"
 
 

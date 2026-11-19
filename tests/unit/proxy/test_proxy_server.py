@@ -3946,7 +3946,7 @@ def test_live_session_ignores_query_model_and_authorizes_frame_model(
         return upgrade_auth
 
     auth_call: Final = AsyncMock(side_effect=authenticate)
-    monkeypatch.setattr("litellm.proxy.realtime_endpoints.live.user_api_key_auth", auth_call)
+    monkeypatch.setattr("litellm.proxy.auth.user_api_key_auth.user_api_key_auth", auth_call)
     frame_auth: Final = UserAPIKeyAuth(token="frame-authorized", models=["gpt-live-1"])
     authorize: Final = AsyncMock(return_value=frame_auth)
     monkeypatch.setattr(proxy_server, "route_request", route)
@@ -3961,6 +3961,7 @@ def test_live_session_ignores_query_model_and_authorizes_frame_model(
         websocket.send_json({"type": "session.start", "session": {"model": "gpt-live-1"}})
         assert websocket.receive_text() == "routed"
 
+    auth_call.assert_awaited_once()
     request_arg: Final = auth_call.await_args.kwargs["request"]
     assert json.loads(asyncio.run(request_arg.body())) == {"model": ""}
     assert authorize.await_args.args[1] == "gpt-live-1"

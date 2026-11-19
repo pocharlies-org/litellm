@@ -1,4 +1,3 @@
-import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Final, cast
@@ -24,9 +23,6 @@ from litellm.litellm_core_utils.llm_cost_calc.utils import (
     get_billed_token_rates,
     get_regional_uplift_multiplier,
     get_token_type_cost_breakdown,
-)
-from litellm.llms.gemini.image_generation.cost_calculator import (
-    cost_calculator as gemini_image_generation_cost_calculator,
 )
 from litellm.llms.gemini.image_usage_transformation import transform_gemini_image_usage
 from litellm.llms.vertex_ai.image_generation.cost_calculator import (
@@ -2851,6 +2847,7 @@ def test_get_cost_per_unit_falls_back_from_service_tier_key_to_base():
 )
 def test_flat_input_price_keeps_other_token_thresholds(field: str) -> None:
     from typing import Final, cast
+
     from litellm.litellm_core_utils.llm_cost_calc.utils import _get_token_base_cost
 
     info: Final = cast(
@@ -2877,6 +2874,7 @@ def test_flat_input_price_keeps_other_token_thresholds(field: str) -> None:
 @pytest.mark.parametrize("higher_rate", (0.0, 0.009))
 def test_mixed_token_thresholds_preserve_each_crossed_rate(prompt_tokens: int, higher_rate: float) -> None:
     from typing import Final, cast
+
     from litellm.litellm_core_utils.llm_cost_calc.utils import _get_token_base_cost
 
     info: Final = cast(
@@ -3607,7 +3605,8 @@ def test_image_response_input_image_tokens_priced_at_image_rate(details_as_dict)
     assert round(cost, 12) == round(expected, 12)
 
 
-def test_image_response_cached_tokens_use_effective_deployment_rates():
+@pytest.mark.parametrize("cache_total", [{}, {"cached_tokens": 15}], ids=["implicit-total", "explicit-total"])
+def test_image_response_cached_tokens_use_effective_deployment_rates(cache_total: Mapping[str, int]) -> None:
     from unittest.mock import patch
 
     from litellm.litellm_core_utils.llm_cost_calc.utils import calculate_image_response_cost_from_usage
@@ -3622,6 +3621,7 @@ def test_image_response_cached_tokens_use_effective_deployment_rates():
             "text_tokens": 10,
             "image_tokens": 20,
             "cached_tokens_details": {"text_tokens": 5, "image_tokens": 10},
+            **cache_total,
         },
         output_tokens_details={"image_tokens": 10, "text_tokens": 0},
     )

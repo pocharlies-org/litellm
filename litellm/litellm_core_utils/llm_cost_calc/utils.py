@@ -2104,6 +2104,33 @@ def calculate_prompt_caching_savings(
     return (read_discount - write_premium) * uplift
 
 
+def _image_prompt_tokens_details(input_tokens_details: object) -> PromptTokensDetailsWrapper | None:
+    if input_tokens_details is None:
+        return None
+    input_text_tokens: Final = _get_token_detail_value(input_tokens_details, "text_tokens")
+    input_image_tokens: Final = _get_token_detail_value(input_tokens_details, "image_tokens")
+    raw_cached_details: Final[object] = (
+        _IMAGE_TOKEN_DETAILS.validate_python(input_tokens_details).get("cached_tokens_details")
+        if isinstance(input_tokens_details, dict)
+        else getattr(input_tokens_details, "cached_tokens_details", None)
+    )
+    cached_details: Final = (
+        CachedTokensDetails.model_validate(raw_cached_details) if raw_cached_details is not None else None
+    )
+    cached_text: Final = (cached_details.text_tokens or 0) if cached_details is not None else 0
+    cached_image: Final = (cached_details.image_tokens or 0) if cached_details is not None else 0
+    if cached_details is not None and not (
+        0 <= cached_text <= (input_text_tokens or 0) and 0 <= cached_image <= (input_image_tokens or 0)
+    ):
+        raise ValueError("Image cached token counts exceed their input modality counts")
+    return PromptTokensDetailsWrapper(
+        text_tokens=input_text_tokens,
+        image_tokens=input_image_tokens,
+        cached_tokens=_get_token_detail_value(input_tokens_details, "cached_tokens") or cached_text + cached_image,
+        cached_tokens_details=cached_details,
+    )
+
+
 def calculate_image_response_cost_from_usage(
     model: str,
     image_response: ImageResponse,
@@ -2139,29 +2166,6 @@ def calculate_image_response_cost_from_usage(
         return None
 
     input_tokens_details: Final[object] = getattr(usage, "input_tokens_details", None)
-    prompt_tokens_details: PromptTokensDetailsWrapper | None = None
-    if input_tokens_details is not None:
-        # input_tokens_details may be a dict (e.g. OpenAI image edit responses)
-        # or an object; read it tolerantly like the output side below, so image
-        # input tokens are priced at input_cost_per_image_token instead of
-        # silently falling back to the text rate.
-        input_text_tokens: Final = _get_token_detail_value(input_tokens_details, "text_tokens")
-        input_image_tokens: Final = _get_token_detail_value(input_tokens_details, "image_tokens")
-        input_cached_tokens: Final = _get_token_detail_value(input_tokens_details, "cached_tokens") or 0
-        cached_details: Final[object] = (
-            _IMAGE_TOKEN_DETAILS.validate_python(input_tokens_details).get("cached_tokens_details")
-            if isinstance(input_tokens_details, dict)
-            else getattr(input_tokens_details, "cached_tokens_details", None)
-        )
-        prompt_tokens_details = PromptTokensDetailsWrapper(
-            text_tokens=input_text_tokens,
-            image_tokens=input_image_tokens,
-            cached_tokens=input_cached_tokens,
-            cached_tokens_details=(
-                CachedTokensDetails.model_validate(cached_details) if cached_details is not None else None
-            ),
-        )
-
     completion_tokens_details_attr: Final[object] = getattr(usage, "completion_tokens_details", None)
     output_tokens_details: Final[object] = (
         getattr(usage, "output_tokens_details", None)
@@ -2190,7 +2194,7 @@ def calculate_image_response_cost_from_usage(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
         total_tokens=total_tokens,
-        prompt_tokens_details=prompt_tokens_details,
+        prompt_tokens_details=_image_prompt_tokens_details(input_tokens_details),
         completion_tokens_details=completion_tokens_details,
     )
 
@@ -2202,48 +2206,7 @@ def calculate_image_response_cost_from_usage(
         vertex_location=vertex_location,
         service_tier=service_tier,
     )
-    cached_details: Final = (
-        input_tokens_details.get("cached_tokens_details")
-        if isinstance(input_tokens_details, dict)
-        else getattr(input_tokens_details, "cached_tokens_details", None)
-    )
-    if cached_details is None:
-        return prompt_cost + completion_cost
-    effective_model_info: Final = apply_provider_cache_read_default(
-        model_info if model_info is not None else get_model_info(model=model, custom_llm_provider=custom_llm_provider),
-        custom_llm_provider,
-    )
-    token_rates: Final = get_billed_token_rates(
-        model=model,
-        custom_llm_provider=custom_llm_provider,
-        usage=normalized_usage,
-        model_info=effective_model_info,
-        vertex_location=vertex_location,
-    )
-    if token_rates is None:
-        return prompt_cost + completion_cost
-    details_adapter: Final = TypeAdapter[object](object)
-    cached_token_details: Final = details_adapter.validate_python(cached_details)
-    input_token_details: Final = details_adapter.validate_python(input_tokens_details)
-    cached_text: Final = _get_token_detail_value(cached_token_details, "text_tokens") or 0
-    cached_image: Final = _get_token_detail_value(cached_token_details, "image_tokens") or 0
-    input_text_tokens: Final = _get_token_detail_value(input_token_details, "text_tokens") or 0
-    input_image_tokens: Final = _get_token_detail_value(input_token_details, "image_tokens") or 0
-    if not (0 <= cached_text <= input_text_tokens and 0 <= cached_image <= input_image_tokens):
-        raise ValueError("Image cached token counts exceed their input modality counts")
-    text_rate: Final = token_rates.input_cost_per_token
-    image_rate: Final = get_cost_per_unit(effective_model_info, "input_cost_per_image_token", text_rate)
-    cache_text_rate: Final = token_rates.cache_read_input_token_cost
-    cache_image_rate: Final = get_cost_per_unit(
-        effective_model_info, "cache_read_input_image_token_cost", cache_text_rate
-    )
-    text_savings: Final = cached_text * (text_rate - cache_text_rate) if cache_text_rate is not None else 0.0
-    image_savings: Final = (
-        cached_image * ((image_rate if image_rate is not None else text_rate) - cache_image_rate)
-        if cache_image_rate is not None
-        else 0.0
-    )
-    return prompt_cost + completion_cost - text_savings - image_savings
+    return prompt_cost + completion_cost
 
 
 def calculate_image_response_web_search_cost(
