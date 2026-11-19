@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "extension_version": "0.1.0",
-  "core_version_range": ">=1.106.0,<1.112.0",
+  "core_version_range": ">=1.106.0,<1.113.0",
   "upstream_baseline_commit": "429f814a043fc62656d5f02287416383a90e85d6",
   "provider_upstream": {
     "path": "litellm/llms/chatgpt/authenticator.py",

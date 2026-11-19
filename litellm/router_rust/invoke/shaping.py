@@ -24,6 +24,7 @@ from litellm.constants import (
 )
 from litellm.litellm_core_utils.batch_utils import get_router_metadata_variable_name
 from litellm.litellm_core_utils.clientside_credential_handler import (
+    clientside_credential_keys,
     get_dynamic_litellm_params,  # pyright: ignore[reportUnknownVariableType]  # litellm's untyped helpers and request values
     is_clientside_credential,  # pyright: ignore[reportUnknownVariableType]  # litellm's untyped helpers and request values
 )
@@ -429,6 +430,33 @@ def _clientside_deployment(
 # --- the deployment --------------------------------------------------------------------------
 
 
+def forwarded_caller_authorization(kwargs: Mapping[str, object], deployment_params: Mapping[str, object]) -> str | None:
+    """The caller's ``Authorization`` a credential-isolating provider sends instead of the deployment's key."""
+    from litellm.litellm_core_utils.get_provider_specific_headers import ProviderSpecificHeaderUtils
+
+    declared_provider: Final = deployment_params.get("custom_llm_provider")
+    declared_model: Final = deployment_params.get("model")
+    deployment_provider: Final = (
+        declared_provider
+        if isinstance(declared_provider, str)
+        else inferred_provider(declared_model if isinstance(declared_model, str) else None)
+    )
+    if deployment_provider not in _FORWARDED_CREDENTIAL_ISOLATION_PROVIDERS:
+        return None
+    header: Final = kwargs.get("provider_specific_header")
+    return ProviderSpecificHeaderUtils.forwarded_authorization(header, deployment_provider)
+
+
+def serves_caller_credentials(kwargs: Mapping[str, object], deployment: Mapping[str, object]) -> bool:
+    """Whether the attempt authenticates with what its caller sent: a client-side credential field that carries a
+    value (``api_key: null`` leaves the deployment's own auth in use), or a forwarded ``Authorization``."""
+    deployment_params: Final = as_dict(deployment.get("litellm_params"))
+    return deployment_params.get("use_anthropic_oauth") is not True and (
+        any(kwargs.get(key) is not None for key in clientside_credential_keys)
+        or forwarded_caller_authorization(kwargs, deployment_params) is not None
+    )
+
+
 def update_kwargs_with_deployment(
     shaping: Shaping,
     deployment: Mapping[str, object],
@@ -459,25 +487,11 @@ def update_kwargs_with_deployment(
     deployment_model: object = deployment_params.get("model")  # rebind-ok: same
     deployment_api_base: object = deployment_params.get("api_base")  # rebind-ok: same
     deployment_model_name: Final = deployment.get("model_name")
-    from litellm.litellm_core_utils.get_provider_specific_headers import ProviderSpecificHeaderUtils
-
     for key in _malformed_request_params_the_deployment_sets(deployment_params, defaults, kwargs):
         kwargs.pop(key)
-    declared_provider: Final = deployment_params.get("custom_llm_provider")
-    declared_model: Final = deployment_params.get("model")
-    deployment_provider: Final = (
-        declared_provider
-        if isinstance(declared_provider, str)
-        else inferred_provider(declared_model if isinstance(declared_model, str) else None)
-    )
-    forwarded_authorization: Final = (
-        ProviderSpecificHeaderUtils.forwarded_authorization(kwargs.get("provider_specific_header"), deployment_provider)
-        if deployment_provider in _FORWARDED_CREDENTIAL_ISOLATION_PROVIDERS
-        else None
-    )
-    if deployment_params.get("use_anthropic_oauth") is not True and (
-        is_clientside_credential(request_kwargs=dict(kwargs)) or forwarded_authorization is not None
-    ):
+    managed: Final = deployment_params.get("use_anthropic_oauth") is True
+    forwarded_authorization: Final = None if managed else forwarded_caller_authorization(kwargs, deployment_params)
+    if not managed and (is_clientside_credential(request_kwargs=dict(kwargs)) or forwarded_authorization is not None):
         model_info, deployment_model, deployment_api_base = (  # rebind-ok: rebound as the Python router rebinds it
             _clientside_deployment(
                 deployment,
@@ -580,7 +594,9 @@ def update_kwargs_with_deployment(
 
 
 def _prepare_profile_policy(
-    policy: "RustProfilePolicy | None", deployment_params: Mapping[str, object], kwargs: MutableMapping[str, object]
+    policy: "RustProfilePolicy | None",
+    deployment_params: Mapping[str, object],
+    kwargs: MutableMapping[str, object],  # mutable-ok: the attempt kwargs are shaped in place
 ) -> None:
     if policy is None:
         return
@@ -594,7 +610,7 @@ def _apply_profile_policy(
     policy: "RustProfilePolicy",
     deployment_params: Mapping[str, object],
     deployment: Mapping[str, object],
-    kwargs: MutableMapping[str, object],
+    kwargs: MutableMapping[str, object],  # mutable-ok: the attempt kwargs are shaped in place
     model_info: Mapping[str, object],
     prior_info: Mapping[str, object],
     metadata_variable_name: str,
@@ -609,7 +625,9 @@ def _apply_profile_policy(
         kwargs.clear()
         kwargs.update(sanitized_effective)
     if is_anthropic_native_sdk(kwargs):
-        kwargs[NATIVE_IDENTITY_FIELD] = policy.native_sdk_deployment_identity(kwargs, model_info)
+        kwargs[NATIVE_IDENTITY_FIELD] = (  # rebind-ok: bind the native identity to the picked deployment
+            policy.native_sdk_deployment_identity(kwargs, model_info)
+        )
     managed: Final = deployment_params.get("use_anthropic_oauth") is True
     for bucket_name in frozenset((metadata_variable_name, "metadata", "litellm_metadata")):
         if bucket_name != metadata_variable_name and kwargs.get(bucket_name) is None:
