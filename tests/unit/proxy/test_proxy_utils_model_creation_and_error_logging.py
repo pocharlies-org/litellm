@@ -4426,6 +4426,8 @@ async def test_internal_realtime_observer_preserves_quota_and_custom_hooks(monke
 
     from litellm.caching.caching import DualCache
     from litellm.integrations.custom_logger import CustomLogger
+    from litellm.integrations.custom_logger_v2 import CustomLoggerV2, on
+    from litellm.integrations.custom_logger_v2 import Hook as V2Hook
     from litellm.proxy._types import UserAPIKeyAuth
     from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
     from litellm.proxy.hooks.parallel_request_limiter import _PROXY_MaxParallelRequestsHandler
@@ -4434,20 +4436,30 @@ async def test_internal_realtime_observer_preserves_quota_and_custom_hooks(monke
         _request_stash,
         get_request_stash,
     )
+    from litellm.proxy.hooks.parallel_request_limiter_v3_native import native_parallel_request_limiter
     from litellm.proxy.utils import InternalUsageCache, ProxyLogging
 
     observed = []
+    observed_v2 = []
 
     class Hook(CustomLogger):
         async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
             observed.append(call_type)
             return {**data, "extra_headers": {"x-hook": "required"}}
 
+    class V2Observer(CustomLoggerV2):
+        @on(V2Hook.pre_call, awaited=True)
+        async def record(self, view, ctx):
+            observed_v2.append(ctx.call.kind.call_type)
+
     cache = DualCache()
     limiter_type = _PROXY_MaxParallelRequestsHandler if limiter_version == 1 else _PROXY_MaxParallelRequestsHandler_v3
     limiter = limiter_type(InternalUsageCache(dual_cache=cache))
     proxy = ProxyLogging(UserApiKeyCache())
-    monkeypatch.setattr(litellm, "callbacks", [limiter, Hook()])
+    callbacks = [limiter, Hook(), V2Observer()]
+    if isinstance(limiter, _PROXY_MaxParallelRequestsHandler_v3):
+        callbacks = [native_parallel_request_limiter(limiter), *callbacks]
+    monkeypatch.setattr(litellm, "callbacks", callbacks)
     token = _request_stash.set(None)
     try:
         auth = UserAPIKeyAuth(api_key="observer-quota-test", **{limit: 1})
@@ -4464,7 +4476,9 @@ async def test_internal_realtime_observer_preserves_quota_and_custom_hooks(monke
         )
         assert result["extra_headers"] == {"x-hook": "required"}
         assert observed == ["arealtime_calls", "_arealtime"]
+        assert observed_v2 == observed
         if limiter_version == 3:
+            assert initial_stash is not None
             assert get_request_stash() is initial_stash
             assert initial_stash.owner_litellm_call_id == "signaling"
         if limit == "max_parallel_requests":
@@ -4727,3 +4741,65 @@ def test_is_client_error_exception_existing_behaviour_unchanged() -> None:
     assert _is_client_error_exception(HTTPException(status_code=500, detail="x")) is False
     assert _is_client_error_exception(ProxyException(message="x", type="x", param=None, code="429")) is True
     assert _is_client_error_exception(ValueError("x")) is False
+
+
+class _NativeHookMCPGuardrail(_RecordingMCPGuardrail):
+    use_native_lifecycle_hooks = True
+
+    async def apply_guardrail(self, inputs, request_data, input_type, **kwargs):
+        return await super().apply_guardrail(inputs, request_data, input_type, **kwargs)
+
+
+class _NativeHookDeclaringPostMCPCall(_NativeHookMCPGuardrail):
+    @classmethod
+    def get_supported_event_hooks(cls):
+        return [GuardrailEventHooks.post_call, GuardrailEventHooks.post_mcp_call]
+
+    async def apply_guardrail(self, inputs, request_data, input_type, **kwargs):
+        return await super().apply_guardrail(inputs, request_data, input_type, **kwargs)
+
+
+class _NativeHookDeclaringOtherHooks(_NativeHookMCPGuardrail):
+    @classmethod
+    def get_supported_event_hooks(cls):
+        return [GuardrailEventHooks.post_call]
+
+    async def apply_guardrail(self, inputs, request_data, input_type, **kwargs):
+        return await super().apply_guardrail(inputs, request_data, input_type, **kwargs)
+
+
+class _NativeHookDeclaringNoHooks(_NativeHookMCPGuardrail):
+    @classmethod
+    def get_supported_event_hooks(cls):
+        return None
+
+    async def apply_guardrail(self, inputs, request_data, input_type, **kwargs):
+        return await super().apply_guardrail(inputs, request_data, input_type, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("guardrail_class", "expected_calls", "expected_text"),
+    [
+        (_NativeHookDeclaringPostMCPCall, 1, "<MASKED>"),
+        (_NativeHookDeclaringOtherHooks, 0, "jane@example.com"),
+        (_NativeHookDeclaringNoHooks, 0, "jane@example.com"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_post_mcp_call_hook_runs_a_native_hook_guardrail_only_when_it_supports_post_mcp_call(
+    restore_callbacks, guardrail_class, expected_calls, expected_text
+):
+    from mcp.types import CallToolResult, TextContent
+
+    guardrail = guardrail_class(event_hook=GuardrailEventHooks.post_mcp_call)
+    litellm.callbacks = [guardrail]  # test-quality-ok: post_mcp_call_hook reads litellm.callbacks, restore_callbacks undoes it
+    proxy_logging_obj = ProxyLogging(user_api_key_cache=DualCache())
+    result = CallToolResult(content=[TextContent(type="text", text="jane@example.com")], isError=False)
+
+    returned = await proxy_logging_obj.post_mcp_call_hook(
+        response=result,
+        request_data={"mcp_tool_name": "echo"},
+        user_api_key_dict=None,
+    )
+
+    assert (guardrail.call_count, [item.text for item in returned.content]) == (expected_calls, [expected_text])

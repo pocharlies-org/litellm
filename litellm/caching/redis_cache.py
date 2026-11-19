@@ -19,7 +19,8 @@ import logging
 import threading
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import timedelta
@@ -87,6 +88,8 @@ class _AsyncRedisCommands(Protocol):
 
     def lpop(self, name: str, count: int | None = None) -> Awaitable[object]: ...
 
+    def getrange(self, key: str, start: int, end: int) -> Awaitable[object]: ...
+
     def pipeline(self, transaction: bool = True) -> "Pipeline[bytes]": ...
 
     def eval(self, script: str, numkeys: int, *keys_and_args: str | bytes | float) -> Awaitable[object]: ...
@@ -150,6 +153,9 @@ _INCREMENT_IF_PRESENT_LUA: Final = (
 _LUA_COUNT: Final = TypeAdapter(int)
 _LUA_OPTIONAL_TOTAL: Final[TypeAdapter[float | None]] = TypeAdapter(float | None)
 _OPTIONAL_COUNTS: Final = TypeAdapter(tuple[int | None, ...])
+_GETRANGE_REPLY: Final[TypeAdapter[bytes | str]] = TypeAdapter(bytes | str)
+_PIPELINE_REPLIES: Final[TypeAdapter[tuple[object, ...]]] = TypeAdapter(tuple[object, ...])
+_WATCH_ATTEMPTS: Final = 3
 
 
 def _decoded_counts(values: Sequence[bytes | str | None]) -> tuple[int | None, ...]:
@@ -249,6 +255,38 @@ def _cluster_node_pubsub_client(  # pyright: ignore[reportUnknownParameterType] 
     )
     pool: Final = ConnectionPool(host=node.host, port=node.port, **node_kwargs)  # pyright: ignore[reportCallIssue, reportArgumentType]  # cluster kwargs validated by redis-py at runtime
     return Redis.from_pool(pool)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]  # redis generics
+
+
+@asynccontextmanager
+async def _single_key_transaction(
+    commands: _AsyncRedisCommands, key: str, moved_to: tuple[str, int] | None
+) -> AsyncGenerator["Pipeline[bytes]"]:
+    from redis.asyncio import ConnectionPool, Redis, RedisCluster
+    from redis.exceptions import RedisClusterException
+
+    if not isinstance(commands, RedisCluster):
+        async with commands.pipeline(transaction=True) as pipe:
+            yield pipe
+        return
+
+    # Keep WATCH through EXEC on a single connection and avoid replay on transport failure.
+    await commands.initialize()
+    node: Final = commands.get_node_from_key(key, replica=False) if moved_to is None else commands.get_node(*moved_to)
+    if node is None:
+        raise RedisClusterException("No primary found for the transaction key")
+    connection_kwargs: Final = MappingProxyType(
+        {
+            name: value  # pyright: ignore[reportAny]  # redis-py exposes node connection options as Any
+            for name, value in node.connection_kwargs.items()  # pyright: ignore[reportAny]  # external options
+            if name not in {"redis_connect_func", "retry"}
+        }
+    )
+    pool: Final = ConnectionPool(connection_class=node.connection_class, **connection_kwargs)  # pyright: ignore[reportArgumentType, reportAny]  # preserve configured TLS and auth
+    try:
+        async with Redis(connection_pool=pool).pipeline(transaction=True) as pipe:
+            yield pipe
+    finally:
+        await pool.disconnect()
 
 
 @functools.lru_cache(maxsize=1)
@@ -1658,6 +1696,46 @@ class RedisCache(BaseCache):
             log_redis_failure(verbose_logger, logging.ERROR, "Error occurred in batch get cache", e)
             _record_swallowed_redis_failure(self._health, e)
             return key_value_dict
+
+    @_redis_circuit_breaker_guard
+    async def async_getrange(self, key: str, start: int, end: int) -> str:
+        value: Final = _GETRANGE_REPLY.validate_python(
+            await self._async_commands().getrange(self.check_and_fix_namespace(key=key), start, end)
+        )
+        return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value
+
+    @_redis_circuit_breaker_guard
+    async def async_set_existing_unless_prefix(
+        self, key: str, value: str, *, excluded_prefix: str, ttl: int | None
+    ) -> bool:
+        """Write to an existing key only if its current value lacks the given prefix."""
+        from redis.asyncio import RedisCluster
+        from redis.exceptions import MovedError, WatchError
+
+        commands: Final = self._async_commands()
+        name: Final = self.check_and_fix_namespace(key=key)
+        prefix: Final = excluded_prefix.encode()
+        moved_to: tuple[str, int] | None = None
+        for _ in range(_WATCH_ATTEMPTS):
+            try:
+                async with _single_key_transaction(commands, name, moved_to) as pipe:
+                    await pipe.watch(name)
+                    current = _GETRANGE_REPLY.validate_python(await pipe.getrange(name, 0, len(prefix) - 1))
+                    if not current or current in (prefix, excluded_prefix):
+                        return False
+                    pipe.multi()
+                    pipe.set(name, value, ex=ttl, xx=True)
+                    return _PIPELINE_REPLIES.validate_python(await pipe.execute()) == (True,)
+            except MovedError as moved:
+                if not isinstance(commands, RedisCluster) or moved.slot_id != commands.keyslot(name):
+                    raise
+                # Resolve the known peer on the next attempt without changing the shared slot map.
+                moved_to = moved.node_addr
+            except WatchError as conflict:
+                transport_error = conflict.__cause__ or conflict.__context__
+                if transport_error is not None and _is_redis_health_failure(transport_error):
+                    raise transport_error from None
+        return False
 
     @_redis_circuit_breaker_guard
     async def async_get_cache(

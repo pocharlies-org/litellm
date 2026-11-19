@@ -5,9 +5,11 @@ as a bare ``redis.get``."""
 import ast
 import asyncio
 import contextvars
+import os
 import re
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Final
 
@@ -23,6 +25,7 @@ from litellm._internal_context import (
 _REPO: Final = Path(__file__).resolve().parents[2]
 
 _REDIS_PRODUCER_ROOTS: Final = ("litellm", "enterprise")
+_GENERATED_SCAN_DIRS: Final = frozenset({"litellm/rust/target", "litellm/ui/litellm-dashboard/node_modules"})
 # The cache implementations and facades: they emit the service events, their callers declare the family.
 _CACHE_LAYER_DIRS: Final = ("litellm/caching",)
 # Helpers that act on a cache handed in by the declaring caller, forward to the response-cache facade, or call a
@@ -83,7 +86,6 @@ _IN_MEMORY_ONLY_CALLERS: Final = frozenset(
         "litellm/proxy/ui_crud_endpoints/latest_release_endpoints.py",
         "litellm/responses/litellm_completion_transformation/transformation.py",
         "litellm/router_rust/surface/model_info.py",
-        "litellm/router_utils/client_initalization_utils.py",
         "litellm/router_utils/pre_call_checks/prompt_caching_deployment_check.py",
         "litellm/router_utils/router_callbacks/track_deployment_metrics.py",
         "litellm/secret_managers/cyberark_secret_manager.py",
@@ -103,14 +105,43 @@ _DECLARES_TARGET: Final = re.compile(r"\b(?:with_service_target|service_target|r
 _BUILDS_A_REDIS_CACHE: Final = re.compile(r"\bRedisCache\(|\bredis_cache=(?!None\b)")
 
 
+def _python_sources(repo: Path) -> Iterator[Path]:
+    for source_root in _REDIS_PRODUCER_ROOTS:
+        for directory, subdirs, filenames in os.walk(repo / source_root):
+            path: Final = Path(directory)
+            subdirs[:] = [
+                name for name in subdirs if (path / name).relative_to(repo).as_posix() not in _GENERATED_SCAN_DIRS
+            ]
+            yield from (path / name for name in filenames if name.endswith(".py"))
+
+
+@cache
 def _redis_producers() -> tuple[str, ...]:
-    files: Final = tuple(
-        path for root in _REDIS_PRODUCER_ROOTS for path in sorted((_REPO / root).rglob("*.py"))
-    )  # comprehension-ok: flatten the producer roots
     relative: Final = tuple(
-        path.relative_to(_REPO).as_posix() for path in files if _CACHE_CALL.search(path.read_text())
+        path.relative_to(_REPO).as_posix()
+        for path in sorted(_python_sources(_REPO))
+        if _CACHE_CALL.search(path.read_text())
     )
     return tuple(name for name in relative if not name.startswith(_CACHE_LAYER_DIRS))
+
+
+def test_source_scan_keeps_untracked_python_and_skips_only_generated_trees(tmp_path: Path) -> None:
+    sources: Final = (
+        "litellm/new_module.py",
+        "litellm/rust/crates/python_bridge/script.py",
+        "litellm/ui/litellm-dashboard/target/own_script.py",
+        "enterprise/new_module.py",
+    )
+    generated: Final = (
+        "litellm/rust/target/generated.py",
+        "litellm/ui/litellm-dashboard/node_modules/dependency.py",
+    )
+    for name in (*sources, *generated):
+        path: Final = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    assert {path.relative_to(tmp_path).as_posix() for path in _python_sources(tmp_path)} == set(sources)
 
 
 def test_every_redis_producer_declares_a_key_family() -> None:
@@ -219,9 +250,21 @@ class _FunctionScan:
     referenced_names: frozenset[str]
 
 
-def _scan_function(source: str, fn: ast.FunctionDef | ast.AsyncFunctionDef) -> _FunctionScan:
-    body: Final = ast.get_source_segment(source, fn) or ""
-    decorators: Final = "\n".join(ast.get_source_segment(source, d) or "" for d in fn.decorator_list)
+def _source_segment(lines: tuple[bytes, ...], node: ast.expr | ast.stmt) -> str:
+    if node.end_lineno is None or node.end_col_offset is None:
+        return ""
+    start: Final = node.lineno - 1
+    end: Final = node.end_lineno - 1
+    if start == end:
+        return lines[start][node.col_offset : node.end_col_offset].decode()
+    return b"\n".join(
+        (lines[start][node.col_offset :], *lines[start + 1 : end], lines[end][: node.end_col_offset])
+    ).decode()
+
+
+def _scan_function(lines: tuple[bytes, ...], fn: ast.FunctionDef | ast.AsyncFunctionDef) -> _FunctionScan:
+    body: Final = _source_segment(lines, fn)
+    decorators: Final = "\n".join(_source_segment(lines, d) for d in fn.decorator_list)
     nodes: Final = tuple(ast.walk(fn))
     names: Final = frozenset(n.id for n in nodes if isinstance(n, ast.Name))
     attrs: Final = frozenset(n.attr for n in nodes if isinstance(n, ast.Attribute))
@@ -249,8 +292,9 @@ def _covered_by_callers(scans: tuple[_FunctionScan, ...], covered: frozenset[str
 
 def _direct_redis_callers_without_a_family(name: str) -> tuple[str, ...]:
     source: Final = (_REPO / name).read_text()
+    lines: Final = tuple(source.encode().split(b"\n"))
     scans: Final = tuple(
-        _scan_function(source, node)
+        _scan_function(lines, node)
         for node in ast.walk(ast.parse(source))
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     )
