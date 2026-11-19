@@ -27,7 +27,8 @@ describe("VectorStorePermissions", () => {
       />,
     );
 
-    const chip = await screen.findByTitle("Granted via access groups kb-readers, support. Full ID: store-a");
+    await screen.findByText("Parks knowledge base (store-a) (access group)");
+    const chip = screen.getByTitle("Granted via access groups kb-readers, support. Full ID: store-a");
     expect(chip).toHaveTextContent("Parks knowledge base (store-a) (access group)");
     expect(screen.getByText("1")).toBeInTheDocument();
     expect(screen.queryByText("No vector stores configured")).not.toBeInTheDocument();
