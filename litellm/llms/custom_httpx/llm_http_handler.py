@@ -7246,7 +7246,9 @@ class BaseLLMHTTPHandler:
                     api_base=api_base, model=model or "", api_version=api_version
                 )
             )
-            headers: dict[str, object] = provider_config.get_realtime_calls_headers(ephemeral_key=openai_ephemeral_key)
+            headers: dict[str, object] = {
+                **provider_config.get_realtime_calls_headers(ephemeral_key=openai_ephemeral_key)
+            }
         else:
             path: Final = "translations/calls" if translation else "calls"
             url = join_api_base(api_base, f"v1/realtime/{path}")
