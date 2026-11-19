@@ -112,15 +112,6 @@ def _get_realtime_provider(
     return get_llm_provider(**provider_arguments)
 
 
-def _resolved_session_model(session: Mapping[str, object] | None, model_name: str) -> str:
-    if session is None:
-        return model_name
-    nested: Final = as_str_mapping(session.get("audio"))
-    audio_input: Final = None if nested is None else as_str_mapping(nested.get("input"))
-    transcription: Final = None if audio_input is None else as_str_mapping(audio_input.get("transcription"))
-    return str(session.get("model") or (transcription or {}).get("model") or model_name)
-
-
 def _model_params_with_stored_credentials(model_params: Mapping[str, object]) -> Mapping[str, object]:
     credential_name: Final = model_params.get("litellm_credential_name")
     credential_values: Final = (
@@ -405,7 +396,7 @@ async def acreate_realtime_client_secret(
         litellm_params={"api_base": resolved_api_base},
         custom_llm_provider=custom_llm_provider,
     )
-    session_body: Final = _client_secret_session_body(req, _resolved_session_model(session, model_name))
+    session_body: Final = _client_secret_session_body(req, model_name)
     return await base_llm_http_handler.async_realtime_client_secret_handler(
         api_base=resolved_api_base,
         api_key=await _realtime_http_bearer_token(

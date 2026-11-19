@@ -1,5 +1,10 @@
 # Fedora: add the Staticduo Codex voice deployment
 
+The shared router deployment below is on hold. Use the [isolated voice
+lab](fedora-voice-lab/README.md) for the profile mapping and acceptance.
+Do not register the voice alias globally until access is enforced across
+all routes and the intended Codex client flow passes device acceptance.
+
 The preflight and request body below are ready for review. Applying the body requires a separate rollout and proof of the access rules in an isolated proxy; the `realtime` model metadata alone does not restrict which endpoints can use the deployment
 
 ## Read-only preflight

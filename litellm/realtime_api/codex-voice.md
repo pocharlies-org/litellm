@@ -33,12 +33,14 @@ channel does not establish that the control connection succeeded.
    the identical image to NAS. An in-process provider test does not replace
    either device check.
 
-## Fedora rollout: staticduo voice profile
+## Voice account mapping
 
-Fedora's default ChatGPT profile belongs to a different account. Provision
-the NAS account as the named Fedora profile `staticduo` with its own OAuth
-session. The public deployment name is `chatgpt-staticduo/gpt-live-1.1-codex`.
-The intended deployment parameters (no credential material) are:
+The voice service associates its dedicated credential with the authenticated
+`staticduo` user. On Fedora it uses the named ChatGPT profile `staticduo`;
+on NAS it uses the default ChatGPT profile. Both must resolve to the same
+verified ChatGPT account. Fedora's default profile belongs to a different
+account. Both configurations use the isolated voice deployment
+`chatgpt-staticduo/gpt-live-1.1-codex`. For Fedora its parameters are:
 
 ```yaml
 model_name: chatgpt-staticduo/gpt-live-1.1-codex
@@ -47,12 +49,10 @@ litellm_params:
   chatgpt_auth_profile: staticduo
 ```
 
-Register only this exact model, with no wildcard or text fallback to the
-profile. Keep the profile out of automatic account discovery and rotation;
-check that a text request cannot select it through a caller-supplied profile
-override. Bind only authorized voice callers to this deployment when
-implementing external-call attach. Verify both the allowed voice case and
-rejection of an unrelated account's call before promoting to NAS.
+Keep the deployment in the isolated voice service while validating the
+account boundary. It must not become a wildcard or fallback in the shared
+text router. The NAS configuration deliberately omits the named profile.
+Neither clients nor request parameters choose the account.
 
 ## Execution status, 2026-11-18
 
@@ -89,16 +89,10 @@ request supplies no provider-signed receipt for the call; its thread
 attestation is not bound to that ID. No successful device audio test or
 production rollout is recorded. Keep the existing owner-bound handle check.
 
-## Operator-trusted external attach
+## External calls
 
-A raw provider call ID does not prove who created it, so the owner-bound handle stays required
-by default and every other caller keeps receiving `Invalid realtime call`. The operator of this
-deployment grants that trust to named callers: set `STATICDUO_TRUSTED_VOICE_CALL_USERS` to a
-comma-separated list of key `user_id`s and `STATICDUO_TRUSTED_VOICE_CALL_ALIAS` to the voice
-deployment alias. A listed caller may then attach an `rtc_...` call its client created directly
-with the provider. Routing comes only from that deployment: `model`, `chatgpt_auth_profile` and
-`api_base` are read from the model inventory, so the caller cannot steer the account, and the
-attach still passes model access, budget and rate-limit checks before the socket is accepted.
-This is an operator statement, not proof from the provider: it asserts that the listed user is
-the only client and that their own account created the call. Keep the voice alias in the caller's
-allowed models and the voice credential configured only on that deployment.
+The voice account mapping applies when LiteLLM creates the call and returns
+its owner-bound handle. It does not establish ownership of a call created
+directly by Codex. A raw provider ID remains forbidden even for the dedicated
+voice identity. The standard Codex `ExistingCall` transport can only be
+enabled once LiteLLM can verify an authorization bound to the exact call.

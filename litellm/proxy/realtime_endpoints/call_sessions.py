@@ -3,7 +3,7 @@ import base64
 import hashlib
 import json
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack, nullcontext
 from contextvars import Token
 from types import MappingProxyType
@@ -233,30 +233,6 @@ def decode_call(token: str, authorization: str) -> CodexRealtimeCall:
     ):
         raise HTTPException(403, "Invalid or expired realtime call")
     return call
-
-
-def trusted_external_call(
-    token: str, user_id: str | None, api_key: str, model_list: Sequence[object] | None
-) -> CodexRealtimeCall:
-    """Attach a call the client created directly with the provider, under operator trust."""
-    from staticduo_litellm.codex.trusted_voice import resolve_trusted_voice_call
-
-    pinned: Final = resolve_trusted_voice_call(user_id, token, model_list)
-    if pinned is None:
-        verbose_proxy_logger.debug(
-            "Realtime sideband rejected an external call ID: caller or voice alias is not trusted"
-        )
-        raise HTTPException(403, "Invalid realtime call")
-    verbose_proxy_logger.debug("Realtime sideband attached an external call ID under operator trust")
-    return CodexRealtimeCall(
-        call_id=token,
-        model=pinned.model,
-        alias=pinned.alias,
-        profile=pinned.profile,
-        api_base=pinned.api_base,
-        owner=hashlib.sha256(f"Bearer {api_key}".encode(), usedforsecurity=False).hexdigest(),
-        expires_at=time.time() + 3600,
-    )
 
 
 MAX_REALTIME_OFFER_BYTES: Final = 8 * 1024 * 1024
@@ -494,12 +470,7 @@ async def codex_realtime_sideband(websocket: WebSocket, token: str, auth: UserAP
             api_key: Final = get_websocket_api_key(websocket)
             if not api_key:
                 raise HTTPException(403, "No API key provided")
-            # The trusted path reads the router inventory to pin routing; it never trusts the call ID for it.
-            call: Final = (
-                decode_call(token, f"Bearer {api_key}")
-                if token.startswith(PROXY_CALL_PREFIX)
-                else trusted_external_call(token, auth.user_id, api_key, server.llm_model_list)
-            )
+            call: Final = decode_call(token, f"Bearer {api_key}")
             await can_key_call_resolved_model(
                 model=call.alias,
                 llm_model_list=TypeAdapter[tuple[object, ...] | None](tuple[object, ...] | None).validate_python(

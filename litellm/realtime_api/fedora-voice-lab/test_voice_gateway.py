@@ -1,12 +1,15 @@
 import asyncio
+import base64
 import json
 import secrets
 import time
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Final
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -15,35 +18,74 @@ from starlette.websockets import WebSocketDisconnect
 from voice_gateway import MODEL, create_app
 
 
-def test_isolated_proxy_voice_boundary(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from litellm.llms.custom_httpx import llm_http_handler
-    from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
-    from litellm.proxy import proxy_server
-    from litellm.proxy.realtime_endpoints import call_sessions
-
-    profile: Final = tmp_path / "staticduo.json"
-    profile.write_text(
-        json.dumps(
-            {"access_token": "synthetic-profile-token", "account_id": "synthetic", "expires_at": time.time() + 900}
+def write_profile(
+    profile: Path, *, user: str | None = "synthetic-user", stored_account: str = "synthetic", lifetime: int = 900
+) -> str:
+    expiry: Final = int(time.time()) + lifetime
+    payload: Final = (
+        base64.urlsafe_b64encode(
+            json.dumps(
+                {
+                    "exp": expiry,
+                    "https://api.openai.com/auth": {
+                        "chatgpt_account_id": "synthetic",
+                        "chatgpt_user_id": user,
+                    },
+                }
+            ).encode()
         )
+        .decode()
+        .rstrip("=")
     )
+    token: Final = f"eyJhbGciOiJSUzI1NiJ9.{payload}.synthetic-signature"
+    profile.write_text(json.dumps({"access_token": token, "account_id": stored_account, "expires_at": expiry}))
     profile.chmod(0o600)
+    return token
+
+
+def setup_voice_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, selection: str | None) -> str:
     voice_key: Final = "sk-" + secrets.token_urlsafe(32)
+    tmp_path.chmod(0o700)
     monkeypatch.setenv("CHATGPT_TOKEN_DIR", str(tmp_path))
-    monkeypatch.setenv("CHATGPT_API_BASE", "https://voice.invalid/backend-api/codex")
+    monkeypatch.setenv("CHATGPT_API_BASE", "https://wrong-base.invalid")
     monkeypatch.setenv("VOICE_GATEWAY_KEY", voice_key)
+    monkeypatch.setenv("VOICE_GATEWAY_IDENTITY_SHA256", sha256(b'["synthetic","synthetic-user"]').hexdigest())
     monkeypatch.setenv("LITELLM_SALT_KEY", secrets.token_urlsafe(48))
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("LITELLM_MASTER_KEY", raising=False)
     monkeypatch.setenv("CONFIG_FILE_PATH", "unused")
     monkeypatch.setenv("CHATGPT_AUTH_FILE", "unused")
-    supervise: Final = AsyncMock()
-    monkeypatch.setattr(call_sessions, "supervise_codex_call", supervise)
+    monkeypatch.setenv("VOICE_GATEWAY_ROUTER_PROFILE", "wrong-profile")
+    monkeypatch.setenv("STATICDUO_AUTH_READ_ONLY", "false")
+    if selection is None:
+        monkeypatch.delenv("VOICE_GATEWAY_PROFILE", raising=False)
+    else:
+        monkeypatch.setenv("VOICE_GATEWAY_PROFILE", selection)
+    return voice_key
+
+
+@pytest.mark.parametrize(
+    ("selection", "filename", "router_profile"),
+    (("fedora-staticduo", "staticduo.json", "staticduo"), ("nas-default", "auth.json", None)),
+)
+def test_isolated_proxy_voice_boundary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, selection: str, filename: str, router_profile: str | None
+) -> None:
+    from litellm.llms.custom_httpx import llm_http_handler
+    from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
+    from litellm.proxy import proxy_server
+    from litellm.proxy.realtime_endpoints.call_supervision import CALL_SUPERVISORS
+
+    profile: Final = tmp_path / filename
+    provider_token: Final = write_profile(profile)
+    provider_snapshot: Final = profile.read_bytes()
+    voice_key: Final = setup_voice_env(monkeypatch, tmp_path, selection)
 
     def provider_signal(request: httpx.Request) -> httpx.Response:
-        assert request.url.host == "voice.invalid"
+        assert request.url.host == "chatgpt.com"
         assert request.url.path == "/backend-api/codex/realtime/calls"
-        assert request.headers["authorization"] == "Bearer synthetic-profile-token"
+        assert request.headers["authorization"] == f"Bearer {provider_token}"
+        assert request.headers["ChatGPT-Account-Id"] == "synthetic"
         assert json.loads(request.content) == {"sdp": "v=0\r\n", "session": {"model": "gpt-live-1.1-codex"}}
         return httpx.Response(201, text="v=0\r\ns=answer\r\n", headers={"location": "/backend-api/codex/live/rtc_stub"})
 
@@ -51,10 +93,37 @@ def test_isolated_proxy_voice_boundary(monkeypatch: pytest.MonkeyPatch, tmp_path
     handler: Final = AsyncHTTPHandler(transport=httpx.MockTransport(signal))
     monkeypatch.setattr(llm_http_handler, "get_async_httpx_client", Mock(return_value=handler))
 
+    terminal: Final = asyncio.Event()
+    observer_closed: Final = asyncio.Event()
+    close_call: Final = Mock()
+
+    def provider_socket(url: str, *, additional_headers: httpx.Headers, **kwargs: object) -> object:
+        assert httpx.URL(url).host == "chatgpt.com"
+        assert httpx.URL(url).path == "/backend-api/codex/live/rtc_stub"
+        assert httpx.Headers(additional_headers)["authorization"] == f"Bearer {provider_token}"
+        assert httpx.Headers(additional_headers)["ChatGPT-Account-Id"] == "synthetic"
+        if connect.call_count == 1:
+            return observer_connection()
+        return client_connection()
+
+    class ObserverSocket:
+        async def __aiter__(self) -> AsyncIterator[str]:
+            yield '{"type":"session.started"}'
+            await asyncio.wait_for(terminal.wait(), timeout=10)
+            yield '{"type":"session.closed","usage":{"total_tokens":1}}'
+
+        async def send(self, message: str) -> None:
+            close_call(json.loads(message))
+            terminal.set()
+
+        async def close(self) -> None:
+            observer_closed.set()
+
+    async def observer_connection() -> ObserverSocket:
+        return ObserverSocket()
+
     @asynccontextmanager
-    async def provider_socket(*args: object, **kwargs: object):
-        assert httpx.URL(args[0]).path == "/backend-api/codex/live/rtc_stub"
-        assert httpx.Headers(kwargs["additional_headers"])["authorization"] == "Bearer synthetic-profile-token"
+    async def client_connection() -> AsyncIterator[SimpleNamespace]:
         event: Final = asyncio.Event()
 
         async def send(message: str) -> None:
@@ -77,7 +146,7 @@ def test_isolated_proxy_voice_boundary(monkeypatch: pytest.MonkeyPatch, tmp_path
             assert proxy_server.master_key and proxy_server.master_key != voice_key
             assert proxy_server.prisma_client is None
             assert [row["model_name"] for row in proxy_server.llm_model_list] == [MODEL]
-            assert proxy_server.llm_model_list[0]["litellm_params"]["chatgpt_auth_profile"] == "staticduo"
+            assert proxy_server.llm_model_list[0]["litellm_params"].get("chatgpt_auth_profile") == router_profile
             assert proxy_server.user_custom_auth is not None
 
             body: Final = {"sdp": "v=0\r\n", "session": {"model": MODEL}}
@@ -111,7 +180,7 @@ def test_isolated_proxy_voice_boundary(monkeypatch: pytest.MonkeyPatch, tmp_path
             location: Final = response.headers["location"]
             assert location.startswith("/v1/live/rtc_litellm_") and "rtc_stub" not in location
             signal.assert_called_once()
-            supervise.assert_awaited_once()
+            connect.assert_called_once()
 
             for path, headers in (
                 (location, other_key),
@@ -123,12 +192,52 @@ def test_isolated_proxy_voice_boundary(monkeypatch: pytest.MonkeyPatch, tmp_path
                 with pytest.raises(WebSocketDisconnect) as failure, client.websocket_connect(path, headers=headers):
                     pytest.fail("Rejected sideband was accepted")
                 assert failure.value.code == 1008
-            connect.assert_not_called()
+            connect.assert_called_once()
+
+            write_profile(profile, user="different-user")
+            assert client.post("/v1/live", headers=auth, json=body).status_code == 503
+            with pytest.raises(WebSocketDisconnect) as wrong_identity, client.websocket_connect(location, headers=auth):
+                pytest.fail("A different OAuth identity was accepted")
+            assert wrong_identity.value.code == 1008
+            signal.assert_called_once()
+            connect.assert_called_once()
+            profile.write_bytes(provider_snapshot)
 
             with client.websocket_connect(location, headers=auth) as websocket:
                 websocket.send_json({"type": "response.create"})
                 assert websocket.receive_json()["delta"] == "stub"
-            connect.assert_called_once()
+            assert connect.call_count == 2
         finally:
             assert client.portal is not None
+            client.portal.call(CALL_SUPERVISORS.shutdown)
             client.portal.call(handler.client.aclose)
+    close_call.assert_called_once_with({"type": "session.close"})
+    assert observer_closed.is_set()
+
+
+@pytest.mark.parametrize("selection", (None, "auto", "nas", "staticduo"))
+def test_voice_gateway_requires_explicit_profile(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, selection: str | None
+) -> None:
+    setup_voice_env(monkeypatch, tmp_path, selection)
+    write_profile(tmp_path / "auth.json")
+    with pytest.raises(RuntimeError, match="Set VOICE_GATEWAY_PROFILE"):
+        create_app()
+
+
+@pytest.mark.parametrize(
+    ("user", "stored_account", "lifetime"),
+    (
+        ("different-user", "synthetic", 900),
+        (None, "synthetic", 900),
+        ("synthetic-user", "other", 900),
+        ("synthetic-user", "synthetic", -1),
+    ),
+)
+def test_voice_gateway_rejects_unpinned_or_inconsistent_oauth_identity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, user: str | None, stored_account: str, lifetime: int
+) -> None:
+    setup_voice_env(monkeypatch, tmp_path, "fedora-staticduo")
+    write_profile(tmp_path / "staticduo.json", user=user, stored_account=stored_account, lifetime=lifetime)
+    with pytest.raises(RuntimeError, match="Voice OAuth identity could not be verified"):
+        create_app()

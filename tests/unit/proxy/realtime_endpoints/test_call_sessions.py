@@ -20,7 +20,7 @@ def test_live_offer_location_connects_only_the_call_owner(
     import json
     from contextlib import asynccontextmanager
     from threading import Event
-    from unittest.mock import AsyncMock, Mock
+    from unittest.mock import Mock
 
     import httpx
     from fastapi import FastAPI, Request, WebSocketDisconnect
@@ -31,6 +31,7 @@ def test_live_offer_location_connects_only_the_call_owner(
     from litellm.llms.custom_httpx import llm_http_handler
     from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
     from litellm.proxy import proxy_server
+    from litellm.proxy.realtime_endpoints.call_supervision import CALL_SUPERVISORS
 
     alias: Final = "chatgpt-staticduo/gpt-live-1.1-codex"
     provider_model: Final = "gpt-live-1.1-codex"
@@ -71,7 +72,6 @@ def test_live_offer_location_connects_only_the_call_owner(
     monkeypatch.setattr(proxy_server, "llm_model_list", model_list)
     monkeypatch.setattr(proxy_server, "llm_router", litellm.Router(model_list=model_list, num_retries=0))
     monkeypatch.setattr(litellm, "enable_post_custom_auth_checks", False, raising=False)
-    monkeypatch.setattr(codex, "supervise_codex_call", AsyncMock())
 
     def answer_offer(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST"
@@ -99,7 +99,39 @@ def test_live_offer_location_connects_only_the_call_owner(
 
         yield SimpleNamespace(send=send, recv=recv)
 
-    connect: Final = Mock(side_effect=provider_socket)
+    class ProviderObserver:
+        def __init__(self) -> None:
+            self.ended = asyncio.Event()
+
+        async def __aiter__(self):
+            yield '{"type":"session.started"}'
+            await self.ended.wait()
+            yield '{"type":"session.closed","usage":{"seconds":0}}'
+
+        async def send(self, message: str) -> None:
+            assert json.loads(message) == {"type": "session.close"}
+            self.ended.set()
+
+        async def close(self) -> None:
+            self.ended.set()
+
+    class ProviderConnect:
+        def __await__(self):
+            async def open_observer() -> ProviderObserver:
+                return ProviderObserver()
+
+            return open_observer().__await__()
+
+        async def __aenter__(self):
+            return await self.socket.__aenter__()
+
+        async def __aexit__(self, *exc: object):
+            await self.socket.__aexit__(*exc)
+
+        def __init__(self) -> None:
+            self.socket = provider_socket()
+
+    connect: Final = Mock(side_effect=lambda *args, **kwargs: ProviderConnect())
     monkeypatch.setattr("websockets.connect", connect)
     owner_headers: Final = {"Authorization": "Bearer owner"}
 
@@ -137,7 +169,7 @@ def test_live_offer_location_connects_only_the_call_owner(
                     with client.websocket_connect(path, headers=headers):
                         pytest.fail("Rejected call was accepted")
                 assert rejected.value.code == 1008
-                connect.assert_not_called()
+                assert connect.call_count == 1
                 signal.assert_called_once()
 
             owner_disconnected.clear()
@@ -146,7 +178,7 @@ def test_live_offer_location_connects_only_the_call_owner(
                 assert websocket.receive_json() == upstream_event
                 websocket.close()
                 assert owner_disconnected.wait(timeout=5)
-            connect.assert_called_once()
+            assert connect.call_count == 2
             upstream_url: Final = httpx.URL(connect.call_args.args[0])
             assert upstream_url.path == f"/backend-api/codex/live/{upstream_id}"
             assert (
@@ -156,6 +188,7 @@ def test_live_offer_location_connects_only_the_call_owner(
             signal.assert_called_once()
         finally:
             assert client.portal is not None
+            client.portal.call(CALL_SUPERVISORS.shutdown)
             client.portal.call(http_handler.client.aclose)
 
 
@@ -294,6 +327,7 @@ async def test_oversized_pre_read_offer_is_rejected_before_decoding(monkeypatch)
 @pytest.mark.parametrize("malformed", [False, True])
 async def test_mixed_case_offer_preserves_boundary_metadata_and_closes_extra_files(monkeypatch, malformed):
     from fastapi import Request
+
     from litellm.proxy.common_utils.http_parsing_utils import _read_request_body
 
     boundary = "AbCdEf123"
@@ -470,6 +504,7 @@ async def test_offer_auth_enforces_session_model_policy_before_upstream(
 @pytest.mark.parametrize("observer", [False, True])
 async def test_codex_processing_merges_model_guardrails(monkeypatch, route_type, observer):
     from fastapi import Request
+
     from litellm import Router
     from litellm.proxy import proxy_server as server
     from litellm.proxy._types import UserAPIKeyAuth
@@ -529,8 +564,9 @@ async def test_codex_processing_merges_model_guardrails(monkeypatch, route_type,
 @pytest.mark.parametrize("logged_success", [False, True])
 @pytest.mark.parametrize("disconnect_error", [False, True])
 async def test_sideband_preserves_pending_cost_reconciliation(monkeypatch, logged_success, disconnect_error):
-    import litellm
     from unittest.mock import AsyncMock
+
+    import litellm
     from litellm.litellm_core_utils.realtime_streaming import REALTIME_SESSION_SUCCESS_LOGGED_KEY
 
     monkeypatch.setenv("LITELLM_SALT_KEY", "test-only-salt-for-codex-realtime")
@@ -738,7 +774,9 @@ async def test_sideband_rejects_revoked_model_access(monkeypatch):
 @pytest.mark.parametrize("call_id", ["rtc_raw", "", "rtc_litellm_invalid"])
 async def test_realtime_endpoint_rejects_untrusted_call_ids(monkeypatch, call_id):
     from unittest.mock import AsyncMock
+
     from fastapi import WebSocket
+
     from litellm.proxy import proxy_server as server
     from litellm.proxy._types import UserAPIKeyAuth
 
@@ -766,89 +804,6 @@ async def test_realtime_endpoint_rejects_untrusted_call_ids(monkeypatch, call_id
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("enabled", "call_id", "key_model", "attaches"),
-    [
-        (True, "rtc_ext_test", "voice-alias", True),
-        (False, "rtc_ext_test", "voice-alias", False),
-        (True, "rtc_ext_test", "text-alias", False),
-        (True, "rtc_litellm_invalid", "voice-alias", False),
-    ],
-)
-async def test_realtime_endpoint_checks_trust_and_model_access_for_existing_calls(
-    monkeypatch: pytest.MonkeyPatch,
-    local_model_cost_map: None,
-    enabled: bool,
-    call_id: str,
-    key_model: str,
-    attaches: bool,
-) -> None:
-    from unittest.mock import AsyncMock
-
-    from starlette.types import Message
-
-    import litellm
-    from litellm.proxy import proxy_server as server
-
-    if enabled:
-        monkeypatch.setenv("STATICDUO_TRUSTED_VOICE_CALL_USERS", "voice-user")
-    else:
-        monkeypatch.delenv("STATICDUO_TRUSTED_VOICE_CALL_USERS", raising=False)
-    monkeypatch.setenv("STATICDUO_TRUSTED_VOICE_CALL_ALIAS", "voice-alias")
-    model_list: Final = [
-        {
-            "model_name": "voice-alias",
-            "litellm_params": {
-                "model": "chatgpt/gpt-live-1.1-codex",
-                "chatgpt_auth_profile": "voice-oauth",
-                "api_base": "https://voice.example/backend-api/codex",
-            },
-        }
-    ]
-    monkeypatch.setattr(server, "llm_model_list", model_list)
-    monkeypatch.setattr(server, "llm_router", litellm.Router(model_list=model_list, num_retries=0))
-    forward: Final = AsyncMock()
-    monkeypatch.setattr(litellm, "_arealtime", forward)
-    sent: Final = AsyncMock()
-    websocket: Final = WebSocket(
-        {
-            "type": "websocket",
-            "path": "/v1/realtime",
-            "headers": [(b"authorization", b"Bearer test-owner")],
-            "query_string": b"",
-        },
-        AsyncMock(return_value={"type": "websocket.connect"}),
-        sent,
-    )
-    auth: Final = UserAPIKeyAuth(api_key="test-owner", user_id="voice-user", models=[key_model])
-
-    await server.realtime_websocket_endpoint(
-        websocket,
-        model="request-model",
-        call_id=call_id,
-        intent=None,
-        guardrails=None,
-        user_api_key_dict=auth,
-    )
-
-    expected: Final[Message] = (
-        {"type": "websocket.accept", "subprotocol": None, "headers": []}
-        if attaches
-        else {"type": "websocket.close", "code": 1008, "reason": "Invalid realtime call"}
-    )
-    sent.assert_awaited_once_with(expected)
-    if attaches:
-        forward.assert_awaited_once()
-        assert forward.await_args.kwargs["model"] == "chatgpt/gpt-live-1.1-codex"
-        assert forward.await_args.kwargs["chatgpt_auth_profile"] == "voice-oauth"
-        assert forward.await_args.kwargs["api_base"] == "https://voice.example/backend-api/codex"
-        assert forward.await_args.kwargs["chatgpt_realtime_call_id"] == call_id
-        assert forward.await_args.kwargs["chatgpt_call_accounting"] is None
-    else:
-        forward.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("multipart", [False, True])
 @pytest.mark.parametrize("credential", ["authorization", "api-key", "subprotocol", "x-litellm-api-key", "custom"])
 @pytest.mark.parametrize("signaling_credential", ["authorization", "api-key", "x-litellm-api-key", "mixed"])
@@ -861,10 +816,11 @@ async def test_offer_exchange_wraps_call_and_filters_client_headers(
 
     import httpx
     from fastapi import Request, WebSocket
+
+    import litellm
     from litellm.proxy import common_request_processing, proxy_server
     from litellm.proxy._types import UserAPIKeyAuth
     from litellm.proxy.realtime_endpoints import call_sessions as codex
-    import litellm
 
     monkeypatch.setenv("LITELLM_SALT_KEY", "test-only-salt-for-codex-realtime")
     session = {"model": "voice-alias", "audio": {"output": {"voice": "sol"}}}
@@ -1031,7 +987,9 @@ async def test_offer_exchange_wraps_call_and_filters_client_headers(
 @pytest.mark.parametrize("body", [b"not json", b"{}", b'{"sdp":"v=0","session":{}}'])
 async def test_invalid_offers_fail_before_authentication(monkeypatch, body):
     from unittest.mock import AsyncMock
+
     from fastapi import Request
+
     from litellm.proxy.realtime_endpoints import call_sessions as codex
 
     async def receive():
@@ -1049,7 +1007,9 @@ async def test_invalid_offers_fail_before_authentication(monkeypatch, body):
 @pytest.mark.asyncio
 async def test_sideband_pre_call_block_prevents_upstream_connection(monkeypatch):
     from unittest.mock import AsyncMock
+
     from fastapi import WebSocket
+
     import litellm
     from litellm.proxy import common_request_processing
     from litellm.proxy._types import UserAPIKeyAuth
@@ -1365,11 +1325,11 @@ async def test_signaling_keeps_or_releases_owned_call_lease(monkeypatch, failure
 
     import httpx
     from fastapi import Request
-    from litellm.proxy.hooks.realtime_call_lease import RealtimeCallLease
 
     from litellm.proxy import proxy_server as server
     from litellm.proxy.hooks.parallel_request_limiter import _PROXY_MaxParallelRequestsHandler
     from litellm.proxy.hooks.parallel_request_limiter_v3 import _PROXY_MaxParallelRequestsHandler_v3
+    from litellm.proxy.hooks.realtime_call_lease import RealtimeCallLease
 
     auth = UserAPIKeyAuth(max_parallel_requests=None if failure == "legacy_global" else 1)
     lease = MagicMock(spec=RealtimeCallLease)
@@ -1524,8 +1484,9 @@ async def test_signaling_settles_tokens_once_with_isolated_sdk_callbacks(monkeyp
     from unittest.mock import AsyncMock
 
     import httpx
-    import litellm
     from fastapi import Request
+
+    import litellm
     from litellm.proxy import proxy_server as server
     from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
     from litellm.proxy.hooks.parallel_request_limiter_v3 import get_request_stash, isolated_request_stash

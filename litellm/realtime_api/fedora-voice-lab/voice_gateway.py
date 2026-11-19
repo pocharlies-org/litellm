@@ -2,11 +2,15 @@ import json
 import os
 import re
 import secrets
+import time
+from collections.abc import Mapping
+from hashlib import sha256
 from hmac import compare_digest
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 from urllib.parse import parse_qsl
 
+from pydantic import JsonValue, TypeAdapter, ValidationError
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
@@ -18,6 +22,8 @@ if TYPE_CHECKING:
 
 _CALL: Final = re.compile(rb"/v1/live/rtc_litellm_[A-Za-z0-9_-]+")
 MODEL: Final = "chatgpt-staticduo/gpt-live-1.1-codex"
+VOICE_USER_ID: Final = "staticduo"
+_JSON_OBJECT: Final = TypeAdapter(Mapping[str, JsonValue])
 _OFFER_QUERY: Final = frozenset((("intent", "quicksilver"), ("architecture", "avas")))
 _PROFILE_FIELDS: Final = frozenset(("chatgpt_auth_profile", "chatgpt_token_dir", "chatgpt_auth_file"))
 _FORWARDED_HEADERS: Final = frozenset(
@@ -34,11 +40,13 @@ _FORWARDED_HEADERS: Final = frozenset(
 
 
 class VoiceGateway:
-    def __init__(self, backend: ASGIApp, client_key: str) -> None:
+    def __init__(self, backend: ASGIApp, client_key: str, profile_file: Path, identity_pin: str) -> None:
         if not re.fullmatch(r"sk-[A-Za-z0-9_-]{32,}", client_key):
             raise ValueError("Expected a randomly generated voice key")
         self.backend = backend
         self.client_auth = f"Bearer {client_key}".encode()
+        self.profile_file = profile_file
+        self.identity_pin = identity_pin
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         protocol: Final = scope["type"]
@@ -67,6 +75,9 @@ class VoiceGateway:
         auth: Final = tuple(value for name, value in inbound if name == b"authorization")
         if len(auth) != 1 or not compare_digest(auth[0], self.client_auth):
             await self.deny(protocol, scope, receive, send, 401)
+            return
+        if not matches_voice_identity(self.profile_file, self.identity_pin):
+            await self.deny(protocol, scope, receive, send, 503)
             return
         filtered: Final = tuple((name, value) for name, value in inbound if name in _FORWARDED_HEADERS)
         await self.backend({**scope, "headers": (*filtered, (b"authorization", auth[0]))}, receive, send)
@@ -102,7 +113,7 @@ async def authenticate(request: Request, api_key: str) -> "UserAPIKeyAuth":
             raise HTTPException(403, "Voice key is limited to the configured model")
         if has_profile_override(session):
             raise HTTPException(400, "The proxy selects the voice profile")
-    return UserAPIKeyAuth(api_key=key, user_role=LitellmUserRoles.INTERNAL_USER, models=[MODEL])
+    return UserAPIKeyAuth(api_key=key, user_id=VOICE_USER_ID, user_role=LitellmUserRoles.INTERNAL_USER, models=[MODEL])
 
 
 def has_profile_override(value: object) -> bool:
@@ -111,26 +122,74 @@ def has_profile_override(value: object) -> bool:
     return isinstance(value, list) and any(map(has_profile_override, value))
 
 
+def matches_voice_identity(profile_file: Path, expected: str) -> bool:
+    from litellm.llms.chatgpt.common_utils import OPENAI_AUTH_CLAIM_KEY, decode_jwt_claims
+    from litellm.llms.chatgpt.oauth_engine import TOKEN_EXPIRY_SKEW_SECONDS
+
+    try:
+        record: Final = _JSON_OBJECT.validate_json(profile_file.read_bytes())
+    except (OSError, ValidationError):
+        return False
+    token: Final = record.get("access_token")
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", token):
+        return False
+    token_claims: Final = decode_jwt_claims(token)
+    expiry: Final = token_claims.get("exp")
+    if type(expiry) is not int or expiry <= time.time() + TOKEN_EXPIRY_SKEW_SECONDS:
+        return False
+    claims: Final = token_claims.get(OPENAI_AUTH_CLAIM_KEY)
+    if not isinstance(claims, dict):
+        return False
+    account_id: Final = claims.get("chatgpt_account_id")
+    user_id: Final = claims.get("chatgpt_user_id")
+    if (
+        not isinstance(account_id, str)
+        or not account_id
+        or record.get("account_id") != account_id
+        or not isinstance(user_id, str)
+        or not user_id
+    ):
+        return False
+    identity: Final = json.dumps((account_id, user_id), separators=(",", ":")).encode()
+    return compare_digest(sha256(identity).hexdigest(), expected)
+
+
 def create_app() -> VoiceGateway:
     if "LITELLM_MASTER_KEY" in os.environ or "DATABASE_URL" in os.environ:
         raise RuntimeError("The voice lab requires a dedicated environment without an admin key or database")
     if not re.fullmatch(r"[A-Za-z0-9_-]{40,}", os.environ.get("LITELLM_SALT_KEY", "")):
         raise RuntimeError("Expected a dedicated random call handle signing salt")
+    selection: Final = os.environ.get("VOICE_GATEWAY_PROFILE")
+    if selection not in ("nas-default", "fedora-staticduo"):
+        raise RuntimeError("Set VOICE_GATEWAY_PROFILE to nas-default or fedora-staticduo")
+    pin: Final = os.environ.get("VOICE_GATEWAY_IDENTITY_SHA256", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", pin):
+        raise RuntimeError("Expected a SHA-256 pin for the dedicated voice OAuth identity")
     auth_dir: Final = Path(os.environ["CHATGPT_TOKEN_DIR"])
-    voice_auth: Final = auth_dir / "staticduo.json"
+    filename: Final = "auth.json" if selection == "nas-default" else "staticduo.json"
+    voice_auth: Final = auth_dir / filename
     if (
         not auth_dir.is_absolute()
         or auth_dir.is_symlink()
+        or not auth_dir.is_dir()
+        or auth_dir.stat().st_mode & 0o777 != 0o700
         or voice_auth.is_symlink()
         or not voice_auth.is_file()
         or voice_auth.stat().st_nlink != 1
         or voice_auth.stat().st_mode & 0o777 != 0o600
-        or any(path.name not in ("staticduo.json", "staticduo.json.lock") for path in auth_dir.iterdir())
+        or any(path.name not in (filename, f"{filename}.lock") for path in auth_dir.iterdir())
     ):
         raise RuntimeError("Expected a private credential directory containing only the dedicated voice profile")
+    if not matches_voice_identity(voice_auth, pin):
+        raise RuntimeError("Voice OAuth identity could not be verified")
     os.environ["CONFIG_FILE_PATH"] = str(Path(__file__).with_name("voice-models.yaml").resolve())
-    os.environ["CHATGPT_AUTH_FILE"] = "no-default-profile.json"
+    os.environ["CHATGPT_AUTH_FILE"] = "auth.json" if selection == "nas-default" else "no-default-profile.json"
+    if selection == "nas-default":
+        os.environ.pop("VOICE_GATEWAY_ROUTER_PROFILE", None)
+    else:
+        os.environ["VOICE_GATEWAY_ROUTER_PROFILE"] = VOICE_USER_ID
+    os.environ["STATICDUO_AUTH_READ_ONLY"] = "true"
     os.environ["LITELLM_MASTER_KEY"] = "sk-" + secrets.token_hex(32)
     from litellm.proxy.proxy_server import app
 
-    return VoiceGateway(app, os.environ["VOICE_GATEWAY_KEY"])
+    return VoiceGateway(app, os.environ["VOICE_GATEWAY_KEY"], voice_auth, pin)
