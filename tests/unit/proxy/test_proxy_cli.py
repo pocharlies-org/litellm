@@ -942,7 +942,7 @@ class TestProxyInitializationHelpers:
             mock_uvicorn_run.reset_mock()
             result = runner.invoke(
                 run_server,
-                ["--local", "--port", "4000", "--prometheus_metrics_port", "4000"],
+                ["--local", "--port", "45999", "--prometheus_metrics_port", "45999"],
             )
             assert result.exit_code == 2
             assert "--prometheus_metrics_port must differ from --port" in result.output
