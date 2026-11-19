@@ -19,7 +19,7 @@ import logging
 import threading
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -260,7 +260,7 @@ def _cluster_node_pubsub_client(  # pyright: ignore[reportUnknownParameterType] 
 @asynccontextmanager
 async def _single_key_transaction(
     commands: _AsyncRedisCommands, key: str, moved_to: tuple[str, int] | None
-) -> AsyncIterator["Pipeline[bytes]"]:
+) -> AsyncGenerator["Pipeline[bytes]"]:
     from redis.asyncio import ConnectionPool, Redis, RedisCluster
     from redis.exceptions import RedisClusterException
 
@@ -1720,7 +1720,7 @@ class RedisCache(BaseCache):
             try:
                 async with _single_key_transaction(commands, name, moved_to) as pipe:
                     await pipe.watch(name)
-                    current: Final = _GETRANGE_REPLY.validate_python(await pipe.getrange(name, 0, len(prefix) - 1))
+                    current = _GETRANGE_REPLY.validate_python(await pipe.getrange(name, 0, len(prefix) - 1))
                     if not current or current in (prefix, excluded_prefix):
                         return False
                     pipe.multi()
@@ -1732,7 +1732,7 @@ class RedisCache(BaseCache):
                 # Resolve the known peer on the next attempt without changing the shared slot map.
                 moved_to = moved.node_addr
             except WatchError as conflict:
-                transport_error: Final = conflict.__cause__ or conflict.__context__
+                transport_error = conflict.__cause__ or conflict.__context__
                 if transport_error is not None and _is_redis_health_failure(transport_error):
                     raise transport_error from None
         return False

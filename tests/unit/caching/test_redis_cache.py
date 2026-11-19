@@ -1534,8 +1534,10 @@ async def test_write_path_timeouts_inside_the_interval_stay_at_debug(call_method
     client.incrbyfloat = AsyncMock(side_effect=timeout)
     client.rpush = AsyncMock(side_effect=timeout)
     client.lpop = AsyncMock(side_effect=timeout)
-    monkeypatch.setenv("REDIS_HOST", "https://my-test-host")
-    cache = RedisCache()
+    with patch(  # test-quality-ok: RedisCache eagerly creates and pings the sync transport
+        "litellm._redis.get_redis_client", return_value=MagicMock()
+    ):
+        cache = RedisCache(host=f"write-throttle-{uuid.uuid4().hex}.invalid", port=6379)
 
     with (
         patch.object(cache, "init_async_client", return_value=client),

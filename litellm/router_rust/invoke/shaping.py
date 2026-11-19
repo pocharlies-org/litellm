@@ -636,7 +636,7 @@ def _apply_profile_policy(
     }
     attribution_keys: Final = frozenset(attribution)
     for bucket_name in frozenset((metadata_variable_name, "metadata", "litellm_metadata")):
-        existing: Final = kwargs.get(bucket_name)
+        existing = kwargs.get(bucket_name)
         if bucket_name != metadata_variable_name and (
             not isinstance(existing, Mapping) or attribution_keys.isdisjoint(existing)
         ):

@@ -537,7 +537,7 @@ def add_missing_spend_metadata_to_litellm_metadata(litellm_metadata: dict, metad
     """
     potential_spend_tracking_metadata_substring: Final = "user_api_key"
     for key, value in dict(metadata).items():
-        carry_missing_stamp: Final = key == "litellm_received_at" and key not in litellm_metadata
+        carry_missing_stamp = key == "litellm_received_at" and key not in litellm_metadata
         if potential_spend_tracking_metadata_substring in key or carry_missing_stamp:
             litellm_metadata[key] = value
     return litellm_metadata
