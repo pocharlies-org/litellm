@@ -3,7 +3,7 @@ import os
 import re
 import secrets
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from hashlib import sha256
 from hmac import compare_digest
 from pathlib import Path
@@ -24,6 +24,8 @@ _CALL: Final = re.compile(rb"/v1/live/rtc_litellm_[A-Za-z0-9_-]+")
 MODEL: Final = "chatgpt-staticduo/gpt-live-1.1-codex"
 VOICE_USER_ID: Final = "staticduo"
 _JSON_OBJECT: Final = TypeAdapter(Mapping[str, JsonValue])
+_JSON_VALUE: Final = TypeAdapter[JsonValue](JsonValue)
+_HEADERS: Final = TypeAdapter(Sequence[tuple[bytes, bytes]])
 _OFFER_QUERY: Final = frozenset((("intent", "quicksilver"), ("architecture", "avas")))
 _PROFILE_FIELDS: Final = frozenset(("chatgpt_auth_profile", "chatgpt_token_dir", "chatgpt_auth_file"))
 _FORWARDED_HEADERS: Final = frozenset(
@@ -39,6 +41,10 @@ _FORWARDED_HEADERS: Final = frozenset(
 )
 
 
+def scope_fields(scope: Scope) -> Mapping[str, object]:
+    return scope
+
+
 class VoiceGateway:
     def __init__(self, backend: ASGIApp, client_key: str, profile_file: Path, identity_pin: str) -> None:
         if not re.fullmatch(r"sk-[A-Za-z0-9_-]{32,}", client_key):
@@ -49,18 +55,28 @@ class VoiceGateway:
         self.identity_pin = identity_pin
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        protocol: Final = scope["type"]
+        fields: Final = scope_fields(scope)
+        protocol: Final[object] = fields["type"]
         if protocol == "lifespan":
             await self.backend(scope, receive, send)
             return
-        raw_path: Final = scope.get("raw_path", b"")
-        path: Final = scope.get("path", "")
-        canonical: Final = raw_path == path.encode("utf-8") and not scope.get("root_path")
-        offer: Final = protocol == "http" and raw_path == b"/v1/live" and scope["method"] == "POST"
-        sideband: Final = protocol == "websocket" and _CALL.fullmatch(raw_path) is not None
-        query: Final = scope.get("query_string", b"")
-        if not canonical or not (offer or sideband) or (sideband and query):
+        if not isinstance(protocol, str) or protocol not in ("http", "websocket"):
+            return
+        raw_path: Final[object] = fields.get("raw_path", b"")
+        path: Final[object] = fields.get("path", "")
+        if not isinstance(raw_path, bytes) or not isinstance(path, str):
             await self.deny(protocol, scope, receive, send, 404)
+            return
+        canonical: Final = raw_path == path.encode("utf-8") and not fields.get("root_path")
+        offer: Final = protocol == "http" and raw_path == b"/v1/live" and fields.get("method") == "POST"
+        sideband: Final = protocol == "websocket" and _CALL.fullmatch(raw_path) is not None
+        query: Final[object] = fields.get("query_string", b"")
+        allowed: Final = offer or (sideband and query == b"")
+        if not canonical or not allowed:
+            await self.deny(protocol, scope, receive, send, 404)
+            return
+        if not isinstance(query, bytes):
+            await self.deny(protocol, scope, receive, send, 400)
             return
         if query:
             try:
@@ -71,7 +87,7 @@ class VoiceGateway:
             if len(params) != 2 or frozenset(params) != _OFFER_QUERY:
                 await self.deny(protocol, scope, receive, send, 400)
                 return
-        inbound: Final = tuple(scope["headers"])
+        inbound: Final = _HEADERS.validate_python(fields["headers"], strict=True)
         auth: Final = tuple(value for name, value in inbound if name == b"authorization")
         if len(auth) != 1 or not compare_digest(auth[0], self.client_auth):
             await self.deny(protocol, scope, receive, send, 401)
@@ -102,10 +118,10 @@ async def authenticate(request: Request, api_key: str) -> "UserAPIKeyAuth":
     if path == "/v1/live":
         try:
             media_type: Final = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-            session: Final = (
-                json.loads(str((await request.form()).get("session", "{}")))
+            session: Final[JsonValue] = (
+                _JSON_VALUE.validate_json(str((await request.form()).get("session", "{}")))
                 if media_type == "multipart/form-data"
-                else (await request.json()).get("session")
+                else _JSON_OBJECT.validate_python(await request.json()).get("session")
             )
         except (AttributeError, ValueError) as exc:
             raise HTTPException(400, "Invalid voice session") from exc
@@ -116,7 +132,7 @@ async def authenticate(request: Request, api_key: str) -> "UserAPIKeyAuth":
     return UserAPIKeyAuth(api_key=key, user_id=VOICE_USER_ID, user_role=LitellmUserRoles.INTERNAL_USER, models=[MODEL])
 
 
-def has_profile_override(value: object) -> bool:
+def has_profile_override(value: JsonValue) -> bool:
     if isinstance(value, dict):
         return any(key in _PROFILE_FIELDS or has_profile_override(child) for key, child in value.items())
     return isinstance(value, list) and any(map(has_profile_override, value))
@@ -142,13 +158,9 @@ def matches_voice_identity(profile_file: Path, expected: str) -> bool:
         return False
     account_id: Final = claims.get("chatgpt_account_id")
     user_id: Final = claims.get("chatgpt_user_id")
-    if (
-        not isinstance(account_id, str)
-        or not account_id
-        or record.get("account_id") != account_id
-        or not isinstance(user_id, str)
-        or not user_id
-    ):
+    if not isinstance(account_id, str) or not isinstance(user_id, str):
+        return False
+    if not account_id or not user_id or record.get("account_id") != account_id:
         return False
     identity: Final = json.dumps((account_id, user_id), separators=(",", ":")).encode()
     return compare_digest(sha256(identity).hexdigest(), expected)
@@ -168,17 +180,19 @@ def create_app() -> VoiceGateway:
     auth_dir: Final = Path(os.environ["CHATGPT_TOKEN_DIR"])
     filename: Final = "auth.json" if selection == "nas-default" else "staticduo.json"
     voice_auth: Final = auth_dir / filename
-    if (
+    private_dir: Final = not (
         not auth_dir.is_absolute()
         or auth_dir.is_symlink()
         or not auth_dir.is_dir()
         or auth_dir.stat().st_mode & 0o777 != 0o700
-        or voice_auth.is_symlink()
-        or not voice_auth.is_file()
-        or voice_auth.stat().st_nlink != 1
-        or voice_auth.stat().st_mode & 0o777 != 0o600
-        or any(path.name not in (filename, f"{filename}.lock") for path in auth_dir.iterdir())
-    ):
+    )
+    profile_file: Final = voice_auth.is_file() and not voice_auth.is_symlink()
+    if not private_dir or not profile_file:
+        raise RuntimeError("Expected a private credential directory containing only the dedicated voice profile")
+    profile_stat: Final = voice_auth.stat()
+    private_profile: Final = profile_stat.st_nlink == 1 and profile_stat.st_mode & 0o777 == 0o600
+    only_profile: Final = all(path.name in (filename, f"{filename}.lock") for path in auth_dir.iterdir())
+    if not private_profile or not only_profile:
         raise RuntimeError("Expected a private credential directory containing only the dedicated voice profile")
     if not matches_voice_identity(voice_auth, pin):
         raise RuntimeError("Voice OAuth identity could not be verified")

@@ -3,16 +3,18 @@ import base64
 import json
 import secrets
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
+from ssl import SSLContext
 from types import SimpleNamespace
 from typing import Final
 from unittest.mock import Mock
 
 import httpx
 import pytest
+from pydantic import JsonValue, TypeAdapter
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 from voice_gateway import MODEL, create_app
@@ -98,7 +100,14 @@ def test_isolated_proxy_voice_boundary(
     observer_closed: Final = asyncio.Event()
     close_call: Final = Mock()
 
-    def provider_socket(url: str, *, additional_headers: httpx.Headers, **kwargs: object) -> object:
+    def provider_socket(
+        url: str,
+        *,
+        additional_headers: Mapping[str, str],
+        max_size: int,
+        ssl: SSLContext | bool | None,
+        open_timeout: int | None = None,
+    ) -> object:
         assert httpx.URL(url).host == "api.openai.com"
         assert httpx.URL(url).path == "/v1/live/rtc_stub"
         assert httpx.Headers(additional_headers)["authorization"] == f"Bearer {provider_token}"
@@ -124,7 +133,7 @@ def test_isolated_proxy_voice_boundary(
         return ObserverSocket()
 
     @asynccontextmanager
-    async def client_connection() -> AsyncIterator[SimpleNamespace]:
+    async def client_connection() -> AsyncGenerator[SimpleNamespace]:
         event: Final = asyncio.Event()
 
         async def send(message: str) -> None:
@@ -146,11 +155,18 @@ def test_isolated_proxy_voice_boundary(
         try:
             assert proxy_server.master_key and proxy_server.master_key != voice_key
             assert proxy_server.prisma_client is None
-            assert [row["model_name"] for row in proxy_server.llm_model_list] == [MODEL]
-            assert proxy_server.llm_model_list[0]["litellm_params"].get("chatgpt_auth_profile") == router_profile
+            deployments: Final = TypeAdapter(tuple[Mapping[str, JsonValue], ...]).validate_python(
+                getattr(proxy_server, "llm_model_list", None)
+            )
+            assert [row["model_name"] for row in deployments] == [MODEL]
+            deployment_params: Final = deployments[0]["litellm_params"]
+            assert isinstance(deployment_params, dict)
+            assert deployment_params.get("chatgpt_auth_profile") == router_profile
             assert proxy_server.user_custom_auth is not None
 
-            body: Final = {"sdp": "v=0\r\n", "session": {"model": MODEL}}
+            sdp: Final = "v=0\r\n"
+            session: Final = {"model": MODEL}
+            body: Final = {"sdp": sdp, "session": session}
             for path in (
                 "/v1/responses",
                 "/v1/chat/completions",
@@ -167,14 +183,18 @@ def test_isolated_proxy_voice_boundary(
             assert client.post("/v1/live", headers=auth, json={**body, "session": {"model": "text"}}).status_code == 401
             for field in ("chatgpt_auth_profile", "chatgpt_token_dir", "chatgpt_auth_file"):
                 assert client.post("/v1/live", headers=auth, json={**body, field: "other"}).status_code == 401
-                nested: Final = {**body, "session": {"model": MODEL, field: "other"}}
-                assert client.post("/v1/live", headers=auth, json=nested).status_code == 401
+                assert (
+                    client.post(
+                        "/v1/live", headers=auth, json={**body, "session": {**session, field: "other"}}
+                    ).status_code
+                    == 401
+                )
             signal.assert_not_called()
 
             response: Final = client.post(
                 "/v1/live",
                 headers={**auth, "x-litellm-api-key": "ignored-alternate-header"},
-                files={"sdp": (None, body["sdp"]), "session": (None, json.dumps(body["session"]), "application/json")},
+                files={"sdp": (None, sdp), "session": (None, json.dumps(session), "application/json")},
             )
             assert response.status_code == 201, response.text
             assert response.text == "v=0\r\ns=answer\r\n"
