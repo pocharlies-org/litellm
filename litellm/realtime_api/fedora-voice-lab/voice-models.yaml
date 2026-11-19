@@ -3,7 +3,6 @@ model_list:
     litellm_params:
       model: chatgpt/gpt-live-1.1-codex
       chatgpt_auth_profile: os.environ/VOICE_GATEWAY_ROUTER_PROFILE
-      api_base: https://chatgpt.com/backend-api/codex
     model_info:
       mode: realtime
 

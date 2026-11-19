@@ -183,6 +183,8 @@ def create_app() -> VoiceGateway:
     if not matches_voice_identity(voice_auth, pin):
         raise RuntimeError("Voice OAuth identity could not be verified")
     os.environ["CONFIG_FILE_PATH"] = str(Path(__file__).with_name("voice-models.yaml").resolve())
+    os.environ.pop("CHATGPT_API_BASE", None)
+    os.environ.pop("OPENAI_CHATGPT_API_BASE", None)
     os.environ["CHATGPT_AUTH_FILE"] = "auth.json" if selection == "nas-default" else "no-default-profile.json"
     if selection == "nas-default":
         os.environ.pop("VOICE_GATEWAY_ROUTER_PROFILE", None)

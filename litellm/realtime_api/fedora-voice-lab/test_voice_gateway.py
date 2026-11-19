@@ -48,6 +48,7 @@ def setup_voice_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, selection: 
     tmp_path.chmod(0o700)
     monkeypatch.setenv("CHATGPT_TOKEN_DIR", str(tmp_path))
     monkeypatch.setenv("CHATGPT_API_BASE", "https://wrong-base.invalid")
+    monkeypatch.setenv("OPENAI_CHATGPT_API_BASE", "https://also-wrong.invalid")
     monkeypatch.setenv("VOICE_GATEWAY_KEY", voice_key)
     monkeypatch.setenv("VOICE_GATEWAY_IDENTITY_SHA256", sha256(b'["synthetic","synthetic-user"]').hexdigest())
     monkeypatch.setenv("LITELLM_SALT_KEY", secrets.token_urlsafe(48))
@@ -87,7 +88,7 @@ def test_isolated_proxy_voice_boundary(
         assert request.headers["authorization"] == f"Bearer {provider_token}"
         assert request.headers["ChatGPT-Account-Id"] == "synthetic"
         assert json.loads(request.content) == {"sdp": "v=0\r\n", "session": {"model": "gpt-live-1.1-codex"}}
-        return httpx.Response(201, text="v=0\r\ns=answer\r\n", headers={"location": "/backend-api/codex/live/rtc_stub"})
+        return httpx.Response(201, text="v=0\r\ns=answer\r\n", headers={"location": "/v1/realtime/calls/rtc_stub"})
 
     signal: Final = Mock(side_effect=provider_signal)
     handler: Final = AsyncHTTPHandler(transport=httpx.MockTransport(signal))
@@ -98,8 +99,8 @@ def test_isolated_proxy_voice_boundary(
     close_call: Final = Mock()
 
     def provider_socket(url: str, *, additional_headers: httpx.Headers, **kwargs: object) -> object:
-        assert httpx.URL(url).host == "chatgpt.com"
-        assert httpx.URL(url).path == "/backend-api/codex/live/rtc_stub"
+        assert httpx.URL(url).host == "api.openai.com"
+        assert httpx.URL(url).path == "/v1/live/rtc_stub"
         assert httpx.Headers(additional_headers)["authorization"] == f"Bearer {provider_token}"
         assert httpx.Headers(additional_headers)["ChatGPT-Account-Id"] == "synthetic"
         if connect.call_count == 1:
