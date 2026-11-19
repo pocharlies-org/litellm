@@ -110,7 +110,7 @@ def test_isolated_proxy_voice_boundary(
         async def __aiter__(self) -> AsyncIterator[str]:
             yield '{"type":"session.started"}'
             await asyncio.wait_for(terminal.wait(), timeout=10)
-            yield '{"type":"session.closed","usage":{"total_tokens":1}}'
+            yield '{"type":"session.closed","usage":{"seconds":1}}'
 
         async def send(self, message: str) -> None:
             close_call(json.loads(message))
