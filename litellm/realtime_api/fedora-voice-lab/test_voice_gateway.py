@@ -14,10 +14,13 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
+import voice_gateway
+from existing_call_transport import ExistingCallAuthorization
 from pydantic import JsonValue, TypeAdapter
 from starlette.testclient import TestClient
-from starlette.websockets import WebSocketDisconnect
-from voice_gateway import MODEL, create_app
+from starlette.types import Receive, Scope, Send
+from starlette.websockets import WebSocket, WebSocketDisconnect
+from voice_gateway import MODEL, VoiceGateway, create_app
 
 
 def write_profile(
@@ -52,6 +55,7 @@ def setup_voice_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, selection: 
     monkeypatch.setenv("CHATGPT_API_BASE", "https://wrong-base.invalid")
     monkeypatch.setenv("OPENAI_CHATGPT_API_BASE", "https://also-wrong.invalid")
     monkeypatch.setenv("VOICE_GATEWAY_KEY", voice_key)
+    monkeypatch.delenv("VOICE_GATEWAY_EXISTING_CALLS", raising=False)
     monkeypatch.setenv("VOICE_GATEWAY_IDENTITY_SHA256", sha256(b'["synthetic","synthetic-user"]').hexdigest())
     monkeypatch.setenv("LITELLM_SALT_KEY", secrets.token_urlsafe(48))
     monkeypatch.delenv("DATABASE_URL", raising=False)
@@ -98,6 +102,7 @@ def test_isolated_proxy_voice_boundary(
 
     terminal: Final = asyncio.Event()
     observer_closed: Final = asyncio.Event()
+    attachment_closed: Final = asyncio.Event()
     close_call: Final = Mock()
 
     def provider_socket(
@@ -145,7 +150,13 @@ def test_isolated_proxy_voice_boundary(
             event.clear()
             return b'{"type":"response.output_text.delta","delta":"stub"}'
 
-        yield SimpleNamespace(send=send, recv=recv)
+        try:
+            yield SimpleNamespace(send=send, recv=recv)
+        finally:
+            attachment_closed.set()
+
+    async def wait_for_attachment_close() -> None:
+        await asyncio.wait_for(attachment_closed.wait(), timeout=5)
 
     connect: Final = Mock(side_effect=provider_socket)
     monkeypatch.setattr("websockets.connect", connect)
@@ -227,6 +238,9 @@ def test_isolated_proxy_voice_boundary(
             with client.websocket_connect(location, headers=auth) as websocket:
                 websocket.send_json({"type": "response.create"})
                 assert websocket.receive_json()["delta"] == "stub"
+                websocket.close()
+                assert client.portal is not None
+                client.portal.call(wait_for_attachment_close)
             assert connect.call_count == 2
         finally:
             assert client.portal is not None
@@ -244,6 +258,59 @@ def test_voice_gateway_requires_explicit_profile(
     write_profile(tmp_path / "auth.json")
     with pytest.raises(RuntimeError, match="Set VOICE_GATEWAY_PROFILE"):
         create_app()
+
+
+@pytest.mark.parametrize("filename", ("staticduo.json", "auth.json"))
+def test_existing_call_is_relayed_only_by_the_private_gateway(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, filename: str
+) -> None:
+    profile: Final = tmp_path / filename
+    provider_token: Final = write_profile(profile)
+    voice_key: Final = "sk-" + secrets.token_urlsafe(32)
+    auth: Final = {"Authorization": f"Bearer {voice_key}"}
+    pin: Final = sha256(b'["synthetic","synthetic-user"]').hexdigest()
+    attached: Final = Mock()
+
+    async def backend(scope: Scope, receive: Receive, send: Send) -> None:
+        pytest.fail("ExistingCall must not reach the signaling backend")
+
+    async def relay(client: WebSocket, authorization: ExistingCallAuthorization) -> None:
+        attached(authorization.call_id)
+        assert authorization.access_token == provider_token
+        assert authorization.account_id == "synthetic"
+        await client.accept()
+        await client.send_json({"type": "session.started"})
+
+    monkeypatch.setattr(voice_gateway, "relay_existing_call", relay)
+    path: Final = "/v1/live/rtc_provider_call"
+    disabled: Final = TestClient(VoiceGateway(backend, voice_key, profile, pin, allow_existing_calls=False))
+    with pytest.raises(WebSocketDisconnect) as rejected, disabled.websocket_connect(path, headers=auth):
+        pytest.fail("The external call path must be off by default")
+    assert rejected.value.code == 1008
+
+    client: Final = TestClient(VoiceGateway(backend, voice_key, profile, pin, allow_existing_calls=True))
+    for target, headers in (
+        (path, {"Authorization": "Bearer sk-another-key"}),
+        (path, {"X-Litellm-Api-Key": voice_key}),
+        (path + "?account=other", auth),
+        ("/v1/live/%72tc_provider_call", auth),
+        ("/v1/live/rtc_provider%2fother", auth),
+    ):
+        with pytest.raises(WebSocketDisconnect) as rejected, client.websocket_connect(target, headers=headers):
+            pytest.fail("Unauthorized relay")
+        assert rejected.value.code == 1008
+    assert client.post(path, headers=auth).status_code == 404
+    attached.assert_not_called()
+
+    with client.websocket_connect(path, headers={**auth, "ChatGPT-Account-Id": "other"}) as socket:
+        assert socket.receive_json() == {"type": "session.started"}
+    attached.assert_called_once_with("rtc_provider_call")
+
+    write_profile(profile, user="different-user")
+    with pytest.raises(WebSocketDisconnect) as rejected, client.websocket_connect(path, headers=auth):
+        pytest.fail("A different OAuth identity was accepted")
+    assert rejected.value.code == 1008
+    attached.assert_called_once()
 
 
 @pytest.mark.parametrize(

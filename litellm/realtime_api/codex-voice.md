@@ -21,12 +21,10 @@ channel does not establish that the control connection succeeded.
    the returned Location, and exchange an event using the caller's key.
    Check that a different key and a raw external call ID cannot attach.
    The debug log should identify a missing proxy handle without echoing it.
-4. For a client-owned call, require a trustworthy association between the
-   provider call, its creating account/project and the authorized proxy
-   caller. A raw call ID and a valid LiteLLM key do not establish that
-   association. Use proxy signaling where the client supports it. Otherwise
-   the creator must provide verifiable enrollment; don't select a pooled
-   account or grant access based on an ID prefix.
+4. For a client-owned call, test the separate route in the private voice
+   gateway. It allows the designated operator to attach using the fixed
+   OAuth identity and leaves the attach decision to OpenAI. It does not
+   infer ownership from the call ID or select an account from a pool.
 5. Acceptance on devices: use a known target host, confirm the handshake,
    speak and hear a reply, then hang up. Verify one accounting record and
    release of the call's concurrency slot. Run on Fedora before promoting
@@ -91,8 +89,10 @@ production rollout is recorded. Keep the existing owner-bound handle check.
 
 ## External calls
 
-The voice account mapping applies when LiteLLM creates the call and returns
-its owner-bound handle. It does not establish ownership of a call created
-directly by Codex. A raw provider ID remains forbidden even for the dedicated
-voice identity. The standard Codex `ExistingCall` transport can only be
-enabled once LiteLLM can verify an authorization bound to the exact call.
+The shared proxy keeps the owner-bound handle check. On the opt-in [private
+gateway](fedora-voice-lab/README.md), a separate `ExistingCall` route relays
+the control WebSocket for a provider call ID supplied by the operator.
+WebRTC signaling and media stay between the client and OpenAI. The gateway
+pins the OAuth identity and requires the dedicated key. Neither check
+identifies the creator of the upstream call. The lab does not book LiteLLM
+usage or reserve a proxy-created call slot for an externally managed call.

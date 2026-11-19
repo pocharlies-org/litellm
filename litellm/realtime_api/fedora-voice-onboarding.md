@@ -13,7 +13,9 @@ Do not copy an active refresh token between hosts.
 
 Compare the account and user from that login with the known NAS identity
 without printing either. Mount the staged snapshot read only using the
-lab instructions. Use a dedicated key, leave the live Fedora default and
-existing text fallbacks alone, and test media, sideband, hangup, billing
-and quota before promotion. External Codex calls still require verifiable
-ownership of the provider call.
+lab instructions. Use a dedicated key and keep the live Fedora default and
+existing text fallbacks. For proxy-created calls, verify media, sideband,
+hangup, billing, and quota before promotion. For `ExistingCall`, enable the
+separate lab route and verify that Codex creates the call independently,
+that OpenAI accepts the control connection, and that audio and hangup work
+on the device. The lab relay does not handle billing or quota for that call

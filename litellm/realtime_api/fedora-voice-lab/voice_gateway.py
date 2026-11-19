@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 from urllib.parse import parse_qsl
 
+from existing_call_transport import ExistingCallAuthorization, is_provider_call_id, relay_existing_call
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
     from litellm.proxy._types import UserAPIKeyAuth
 
 _CALL: Final = re.compile(rb"/v1/live/rtc_litellm_[A-Za-z0-9_-]+")
+_LIVE_PREFIX: Final = "/v1/live/"
 MODEL: Final = "chatgpt-staticduo/gpt-live-1.1-codex"
 VOICE_USER_ID: Final = "staticduo"
 _JSON_OBJECT: Final = TypeAdapter(Mapping[str, JsonValue])
@@ -46,13 +48,16 @@ def scope_fields(scope: Scope) -> Mapping[str, object]:
 
 
 class VoiceGateway:
-    def __init__(self, backend: ASGIApp, client_key: str, profile_file: Path, identity_pin: str) -> None:
+    def __init__(
+        self, backend: ASGIApp, client_key: str, profile_file: Path, identity_pin: str, *, allow_existing_calls: bool
+    ) -> None:
         if not re.fullmatch(r"sk-[A-Za-z0-9_-]{32,}", client_key):
             raise ValueError("Expected a randomly generated voice key")
         self.backend = backend
         self.client_auth = f"Bearer {client_key}".encode()
         self.profile_file = profile_file
         self.identity_pin = identity_pin
+        self.allow_existing_calls = allow_existing_calls
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         fields: Final = scope_fields(scope)
@@ -70,8 +75,10 @@ class VoiceGateway:
         canonical: Final = raw_path == path.encode("utf-8") and not fields.get("root_path")
         offer: Final = protocol == "http" and raw_path == b"/v1/live" and fields.get("method") == "POST"
         sideband: Final = protocol == "websocket" and _CALL.fullmatch(raw_path) is not None
+        call_id: Final = path.removeprefix(_LIVE_PREFIX) if path.startswith(_LIVE_PREFIX) else ""
+        existing: Final = protocol == "websocket" and self.allow_existing_calls and is_provider_call_id(call_id)
         query: Final[object] = fields.get("query_string", b"")
-        allowed: Final = offer or (sideband and query == b"")
+        allowed: Final = offer or ((sideband or existing) and query == b"")
         if not canonical or not allowed:
             await self.deny(protocol, scope, receive, send, 404)
             return
@@ -92,8 +99,15 @@ class VoiceGateway:
         if len(auth) != 1 or not compare_digest(auth[0], self.client_auth):
             await self.deny(protocol, scope, receive, send, 401)
             return
-        if not matches_voice_identity(self.profile_file, self.identity_pin):
+        identity: Final = read_voice_identity(self.profile_file, self.identity_pin)
+        if identity is None:
             await self.deny(protocol, scope, receive, send, 503)
+            return
+        if existing:
+            access_token, account_id = identity
+            await relay_existing_call(
+                WebSocket(scope, receive, send), ExistingCallAuthorization(call_id, access_token, account_id)
+            )
             return
         filtered: Final = tuple((name, value) for name, value in inbound if name in _FORWARDED_HEADERS)
         await self.backend({**scope, "headers": (*filtered, (b"authorization", auth[0]))}, receive, send)
@@ -138,32 +152,32 @@ def has_profile_override(value: JsonValue) -> bool:
     return isinstance(value, list) and any(map(has_profile_override, value))
 
 
-def matches_voice_identity(profile_file: Path, expected: str) -> bool:
+def read_voice_identity(profile_file: Path, expected: str) -> tuple[str, str] | None:
     from litellm.llms.chatgpt.common_utils import OPENAI_AUTH_CLAIM_KEY, decode_jwt_claims
     from litellm.llms.chatgpt.oauth_engine import TOKEN_EXPIRY_SKEW_SECONDS
 
     try:
         record: Final = _JSON_OBJECT.validate_json(profile_file.read_bytes())
     except (OSError, ValidationError):
-        return False
+        return None
     token: Final = record.get("access_token")
     if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", token):
-        return False
+        return None
     token_claims: Final = decode_jwt_claims(token)
     expiry: Final = token_claims.get("exp")
     if type(expiry) is not int or expiry <= time.time() + TOKEN_EXPIRY_SKEW_SECONDS:
-        return False
+        return None
     claims: Final = token_claims.get(OPENAI_AUTH_CLAIM_KEY)
     if not isinstance(claims, dict):
-        return False
+        return None
     account_id: Final = claims.get("chatgpt_account_id")
     user_id: Final = claims.get("chatgpt_user_id")
     if not isinstance(account_id, str) or not isinstance(user_id, str):
-        return False
+        return None
     if not account_id or not user_id or record.get("account_id") != account_id:
-        return False
+        return None
     identity: Final = json.dumps((account_id, user_id), separators=(",", ":")).encode()
-    return compare_digest(sha256(identity).hexdigest(), expected)
+    return (token, account_id) if compare_digest(sha256(identity).hexdigest(), expected) else None
 
 
 def create_app() -> VoiceGateway:
@@ -194,8 +208,11 @@ def create_app() -> VoiceGateway:
     only_profile: Final = all(path.name in (filename, f"{filename}.lock") for path in auth_dir.iterdir())
     if not private_profile or not only_profile:
         raise RuntimeError("Expected a private credential directory containing only the dedicated voice profile")
-    if not matches_voice_identity(voice_auth, pin):
+    if read_voice_identity(voice_auth, pin) is None:
         raise RuntimeError("Voice OAuth identity could not be verified")
+    existing_calls: Final = os.environ.get("VOICE_GATEWAY_EXISTING_CALLS", "false")
+    if existing_calls not in ("true", "false"):
+        raise RuntimeError("Set VOICE_GATEWAY_EXISTING_CALLS to true or false")
     os.environ["CONFIG_FILE_PATH"] = str(Path(__file__).with_name("voice-models.yaml").resolve())
     os.environ.pop("CHATGPT_API_BASE", None)
     os.environ.pop("OPENAI_CHATGPT_API_BASE", None)
@@ -208,4 +225,6 @@ def create_app() -> VoiceGateway:
     os.environ["LITELLM_MASTER_KEY"] = "sk-" + secrets.token_hex(32)
     from litellm.proxy.proxy_server import app
 
-    return VoiceGateway(app, os.environ["VOICE_GATEWAY_KEY"], voice_auth, pin)
+    return VoiceGateway(
+        app, os.environ["VOICE_GATEWAY_KEY"], voice_auth, pin, allow_existing_calls=existing_calls == "true"
+    )
