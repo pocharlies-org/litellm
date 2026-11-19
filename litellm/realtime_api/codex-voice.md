@@ -72,3 +72,33 @@ The [Fedora procedure](fedora-voice-onboarding.md) stages a separate login.
 Before promoting, require a client-owned fresh-call test, a negative isolation
 test using another controlled identity, and successful audio from both
 unmodified clients. Neither host has received this candidate.
+
+## Personal and work routing, 2026-11-19
+
+The configured Codex endpoint confirmed an active virtual key for user
+`staticduo` with a team assigned. Select the dedicated OAuth account only
+for Codex voice. Do not change the user's default text deployment, team,
+project, budget, or work fallbacks. Merely changing the attribution in the
+proxy's spend log does not change which upstream subscription pays for a call.
+
+The isolated Fedora probe received a real SDP answer and a sideband event.
+The same account also received `session.started` on a second call created
+by the probe outside the proxy. Neither result authenticates the creator
+of a call ID supplied later by a client. The standard Codex existing-call
+request supplies no provider-signed receipt for the call; its thread
+attestation is not bound to that ID. No successful device audio test or
+production rollout is recorded. Keep the existing owner-bound handle check.
+
+## Operator-trusted external attach
+
+A raw provider call ID does not prove who created it, so the owner-bound handle stays required
+by default and every other caller keeps receiving `Invalid realtime call`. The operator of this
+deployment grants that trust to named callers: set `STATICDUO_TRUSTED_VOICE_CALL_USERS` to a
+comma-separated list of key `user_id`s and `STATICDUO_TRUSTED_VOICE_CALL_ALIAS` to the voice
+deployment alias. A listed caller may then attach an `rtc_...` call its client created directly
+with the provider. Routing comes only from that deployment: `model`, `chatgpt_auth_profile` and
+`api_base` are read from the model inventory, so the caller cannot steer the account, and the
+attach still passes model access, budget and rate-limit checks before the socket is accepted.
+This is an operator statement, not proof from the provider: it asserts that the listed user is
+the only client and that their own account created the call. Keep the voice alias in the caller's
+allowed models and the voice credential configured only on that deployment.

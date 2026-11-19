@@ -766,6 +766,89 @@ async def test_realtime_endpoint_rejects_untrusted_call_ids(monkeypatch, call_id
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("enabled", "call_id", "key_model", "attaches"),
+    [
+        (True, "rtc_ext_test", "voice-alias", True),
+        (False, "rtc_ext_test", "voice-alias", False),
+        (True, "rtc_ext_test", "text-alias", False),
+        (True, "rtc_litellm_invalid", "voice-alias", False),
+    ],
+)
+async def test_realtime_endpoint_checks_trust_and_model_access_for_existing_calls(
+    monkeypatch: pytest.MonkeyPatch,
+    local_model_cost_map: None,
+    enabled: bool,
+    call_id: str,
+    key_model: str,
+    attaches: bool,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from starlette.types import Message
+
+    import litellm
+    from litellm.proxy import proxy_server as server
+
+    if enabled:
+        monkeypatch.setenv("STATICDUO_TRUSTED_VOICE_CALL_USERS", "voice-user")
+    else:
+        monkeypatch.delenv("STATICDUO_TRUSTED_VOICE_CALL_USERS", raising=False)
+    monkeypatch.setenv("STATICDUO_TRUSTED_VOICE_CALL_ALIAS", "voice-alias")
+    model_list: Final = [
+        {
+            "model_name": "voice-alias",
+            "litellm_params": {
+                "model": "chatgpt/gpt-live-1.1-codex",
+                "chatgpt_auth_profile": "voice-oauth",
+                "api_base": "https://voice.example/backend-api/codex",
+            },
+        }
+    ]
+    monkeypatch.setattr(server, "llm_model_list", model_list)
+    monkeypatch.setattr(server, "llm_router", litellm.Router(model_list=model_list, num_retries=0))
+    forward: Final = AsyncMock()
+    monkeypatch.setattr(litellm, "_arealtime", forward)
+    sent: Final = AsyncMock()
+    websocket: Final = WebSocket(
+        {
+            "type": "websocket",
+            "path": "/v1/realtime",
+            "headers": [(b"authorization", b"Bearer test-owner")],
+            "query_string": b"",
+        },
+        AsyncMock(return_value={"type": "websocket.connect"}),
+        sent,
+    )
+    auth: Final = UserAPIKeyAuth(api_key="test-owner", user_id="voice-user", models=[key_model])
+
+    await server.realtime_websocket_endpoint(
+        websocket,
+        model="request-model",
+        call_id=call_id,
+        intent=None,
+        guardrails=None,
+        user_api_key_dict=auth,
+    )
+
+    expected: Final[Message] = (
+        {"type": "websocket.accept", "subprotocol": None, "headers": []}
+        if attaches
+        else {"type": "websocket.close", "code": 1008, "reason": "Invalid realtime call"}
+    )
+    sent.assert_awaited_once_with(expected)
+    if attaches:
+        forward.assert_awaited_once()
+        assert forward.await_args.kwargs["model"] == "chatgpt/gpt-live-1.1-codex"
+        assert forward.await_args.kwargs["chatgpt_auth_profile"] == "voice-oauth"
+        assert forward.await_args.kwargs["api_base"] == "https://voice.example/backend-api/codex"
+        assert forward.await_args.kwargs["chatgpt_realtime_call_id"] == call_id
+        assert forward.await_args.kwargs["chatgpt_call_accounting"] is None
+    else:
+        forward.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("multipart", [False, True])
 @pytest.mark.parametrize("credential", ["authorization", "api-key", "subprotocol", "x-litellm-api-key", "custom"])
 @pytest.mark.parametrize("signaling_credential", ["authorization", "api-key", "x-litellm-api-key", "mixed"])
