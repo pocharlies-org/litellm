@@ -258,7 +258,9 @@ def _cluster_node_pubsub_client(  # pyright: ignore[reportUnknownParameterType] 
 
 
 @asynccontextmanager
-async def _single_key_transaction(commands: _AsyncRedisCommands, key: str) -> AsyncIterator["Pipeline[bytes]"]:
+async def _single_key_transaction(
+    commands: _AsyncRedisCommands, key: str, moved_to: tuple[str, int] | None
+) -> AsyncIterator["Pipeline[bytes]"]:
     from redis.asyncio import ConnectionPool, Redis, RedisCluster
     from redis.exceptions import RedisClusterException
 
@@ -267,10 +269,9 @@ async def _single_key_transaction(commands: _AsyncRedisCommands, key: str) -> As
             yield pipe
         return
 
-    # Pin WATCH through EXEC to one primary. Retrying or following a redirect
-    # on another connection would lose the watch.
+    # Keep WATCH through EXEC on a single connection and avoid replay on transport failure.
     await commands.initialize()
-    node: Final = commands.get_node_from_key(key, replica=False)
+    node: Final = commands.get_node_from_key(key, replica=False) if moved_to is None else commands.get_node(*moved_to)
     if node is None:
         raise RedisClusterException("No primary found for the transaction key")
     connection_kwargs: Final = MappingProxyType(
@@ -1708,14 +1709,16 @@ class RedisCache(BaseCache):
         self, key: str, value: str, *, excluded_prefix: str, ttl: int | None
     ) -> bool:
         """Write to an existing key only if its current value lacks the given prefix."""
-        from redis.exceptions import WatchError
+        from redis.asyncio import RedisCluster
+        from redis.exceptions import MovedError, WatchError
 
         commands: Final = self._async_commands()
         name: Final = self.check_and_fix_namespace(key=key)
         prefix: Final = excluded_prefix.encode()
+        moved_to: tuple[str, int] | None = None
         for _ in range(_WATCH_ATTEMPTS):
             try:
-                async with _single_key_transaction(commands, name) as pipe:
+                async with _single_key_transaction(commands, name, moved_to) as pipe:
                     await pipe.watch(name)
                     current: Final = _GETRANGE_REPLY.validate_python(await pipe.getrange(name, 0, len(prefix) - 1))
                     if not current or current in (prefix, excluded_prefix):
@@ -1723,8 +1726,13 @@ class RedisCache(BaseCache):
                     pipe.multi()
                     pipe.set(name, value, ex=ttl, xx=True)
                     return _PIPELINE_REPLIES.validate_python(await pipe.execute()) == (True,)
+            except MovedError as moved:
+                if not isinstance(commands, RedisCluster) or moved.slot_id != commands.keyslot(name):
+                    raise
+                # Resolve the known peer on the next attempt without changing the shared slot map.
+                moved_to = moved.node_addr
             except WatchError as conflict:
-                transport_error: Final = conflict.__context__
+                transport_error: Final = conflict.__cause__ or conflict.__context__
                 if transport_error is not None and _is_redis_health_failure(transport_error):
                     raise transport_error from None
         return False

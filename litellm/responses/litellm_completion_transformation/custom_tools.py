@@ -20,7 +20,7 @@ from collections.abc import Mapping, Sequence, Set
 from types import MappingProxyType
 from typing import Final, Literal, TypeAlias
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ConfigDict, TypeAdapter, ValidationError
 
 from litellm.exceptions import BadRequestError
 from litellm.litellm_core_utils.core_helpers import as_str_mapping
@@ -83,6 +83,8 @@ def extract_custom_tool_names(tools: Sequence[object] | None) -> frozenset[str]:
 
 
 class _ToolNameFields(LiteLLMBaseModel):
+    model_config = ConfigDict(frozen=True)
+
     type: str = ""
     name: str = ""
     tools: tuple[object, ...] = ()

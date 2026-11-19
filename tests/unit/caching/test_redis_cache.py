@@ -15,7 +15,8 @@ from redis.asyncio import RedisCluster
 from redis.asyncio.client import Pipeline
 from redis.asyncio.cluster import ClusterNode
 from redis.cluster import LoadBalancingStrategy
-from redis.exceptions import AskError, MovedError, RedisClusterException
+from redis.exceptions import AskError, MovedError, RedisClusterException, WatchError
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 import litellm
 from litellm._service_logger import ServiceLogging
@@ -197,46 +198,90 @@ async def test_conditional_redis_write_cannot_change_state_when_transactions_are
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("redirect", [None, AskError, MovedError])
-async def test_conditional_redis_write_uses_the_cluster_primary_without_replaying_redirects(
-    redirect: type[AskError] | None, monkeypatch: pytest.MonkeyPatch, redis_no_ping: None
+@pytest.mark.parametrize(
+    ("redirect", "target_state", "error"),
+    [
+        (None, None, None),
+        (AskError, "active", AskError),
+        (MovedError, "active", None),
+        (MovedError, "cancelled", None),
+        (MovedError, None, RedisClusterException),
+        (WatchError, None, RedisConnectionError),
+    ],
+)
+async def test_conditional_redis_write_handles_cluster_changes_without_replaying_an_uncertain_write(
+    redirect: type[Exception] | None,
+    target_state: str | None,
+    error: type[Exception] | None,
+    monkeypatch: pytest.MonkeyPatch,
+    redis_no_ping: None,
 ) -> None:
     monkeypatch.setenv("REDIS_HOST", "https://my-test-host")
     cache: Final = RedisCache(namespace="litellm")
     server: Final = FakeServer()
+    target_server: Final = FakeServer()
     key: Final = "polling:{tenant}:1"
     namespaced_key: Final = f"litellm:{key}"
+    cluster: Final = RedisCluster(
+        host="cluster.test", port=7000, load_balancing_strategy=LoadBalancingStrategy.ROUND_ROBIN
+    )
+    slot: Final = cluster.keyslot(namespaced_key)
 
     class PrimaryConnection(FakeConnection):
         async def send_command(self, *args: object, **kwargs: object) -> None:
-            if redirect is not None and args[0] == "GETRANGE":
-                raise redirect("12182 127.0.0.1:7001")
+            if redirect in (AskError, MovedError) and args[0] == "GETRANGE":
+                raise redirect(f"{slot} primary-target.test:7001")
             await super().send_command(*args, **kwargs)
 
     primary: Final = ClusterNode("primary.test", 7000, connection_class=PrimaryConnection, server=server)
-    async with FakeRedis(server=server) as observer:
+    target: Final = ClusterNode("primary-target.test", 7001, connection_class=FakeConnection, server=target_server)
+    cluster.nodes_manager.slots_cache[slot] = [primary]
+    execute: Final = Pipeline.execute
+    async with FakeRedis(server=server) as observer, FakeRedis(server=target_server) as target_observer:
         await observer.set(namespaced_key, "active", ex=600)
-        cluster: Final = RedisCluster(
-            host="cluster.test", port=7000, load_balancing_strategy=LoadBalancingStrategy.ROUND_ROBIN
-        )
-        cluster.nodes_manager.slots_cache[cluster.keyslot(namespaced_key)] = [primary]
+        if target_state is not None:
+            cluster.nodes_manager.nodes_cache[target.name] = target
+            await target_observer.set(namespaced_key, target_state, ex=600)
+
+        async def execute_with_transport_outcome(pipe: Pipeline) -> object:
+            result: Final = await execute(pipe)
+            if redirect is WatchError:
+                await observer.set(namespaced_key, "after_commit", ex=120)
+                raise WatchError("EXEC response lost") from RedisConnectionError("connection lost")
+            return result
+
         with (
             patch.object(cache, "init_async_client", return_value=cluster),
             patch.object(cluster, "initialize", return_value=cluster),
+            patch.object(Pipeline, "execute", execute_with_transport_outcome),
         ):
-            if redirect is None:
-                assert await cache.async_set_existing_unless_prefix(
+            if error is None:
+                written: Final = await cache.async_set_existing_unless_prefix(
                     key, "completed", excluded_prefix="cancelled", ttl=30
                 )
+                assert written is (target_state != "cancelled")
             else:
-                with pytest.raises(redirect):
+                with pytest.raises(error):
                     await cache.async_set_existing_unless_prefix(
                         key, "completed", excluded_prefix="cancelled", ttl=30
                     )
 
-        assert await observer.get(namespaced_key) == (b"completed" if redirect is None else b"active")
-        ttl: Final = await observer.ttl(namespaced_key)
-        assert 0 < ttl <= 30 if redirect is None else 30 < ttl <= 600
+        if redirect is None:
+            assert await observer.get(namespaced_key) == b"completed"
+            assert 0 < await observer.ttl(namespaced_key) <= 30
+        elif redirect is WatchError:
+            assert await observer.get(namespaced_key) == b"after_commit"
+            assert 30 < await observer.ttl(namespaced_key) <= 120
+        else:
+            assert await observer.get(namespaced_key) == b"active"
+            assert 30 < await observer.ttl(namespaced_key) <= 600
+
+        if redirect is MovedError and target_state == "active":
+            assert await target_observer.get(namespaced_key) == b"completed"
+            assert 0 < await target_observer.ttl(namespaced_key) <= 30
+        elif target_state is not None:
+            assert await target_observer.get(namespaced_key) == target_state.encode()
+            assert 30 < await target_observer.ttl(namespaced_key) <= 600
 
 
 @pytest.mark.asyncio
