@@ -10,9 +10,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fakeredis import FakeServer
-from fakeredis.aioredis import FakeRedis
+from fakeredis.aioredis import FakeConnection, FakeRedis
+from redis.asyncio import RedisCluster
 from redis.asyncio.client import Pipeline
-from redis.exceptions import RedisClusterException
+from redis.asyncio.cluster import ClusterNode
+from redis.cluster import LoadBalancingStrategy
+from redis.exceptions import AskError, MovedError, RedisClusterException
 
 import litellm
 from litellm._service_logger import ServiceLogging
@@ -191,6 +194,49 @@ async def test_conditional_redis_write_cannot_change_state_when_transactions_are
 
         assert await client.get("litellm:polling:1") == b"active"
         assert 30 < await client.ttl("litellm:polling:1") <= 600
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("redirect", [None, AskError, MovedError])
+async def test_conditional_redis_write_uses_the_cluster_primary_without_replaying_redirects(
+    redirect: type[AskError] | None, monkeypatch: pytest.MonkeyPatch, redis_no_ping: None
+) -> None:
+    monkeypatch.setenv("REDIS_HOST", "https://my-test-host")
+    cache: Final = RedisCache(namespace="litellm")
+    server: Final = FakeServer()
+    key: Final = "polling:{tenant}:1"
+    namespaced_key: Final = f"litellm:{key}"
+
+    class PrimaryConnection(FakeConnection):
+        async def send_command(self, *args: object, **kwargs: object) -> None:
+            if redirect is not None and args[0] == "GETRANGE":
+                raise redirect("12182 127.0.0.1:7001")
+            await super().send_command(*args, **kwargs)
+
+    primary: Final = ClusterNode("primary.test", 7000, connection_class=PrimaryConnection, server=server)
+    async with FakeRedis(server=server) as observer:
+        await observer.set(namespaced_key, "active", ex=600)
+        cluster: Final = RedisCluster(
+            host="cluster.test", port=7000, load_balancing_strategy=LoadBalancingStrategy.ROUND_ROBIN
+        )
+        cluster.nodes_manager.slots_cache[cluster.keyslot(namespaced_key)] = [primary]
+        with (
+            patch.object(cache, "init_async_client", return_value=cluster),
+            patch.object(cluster, "initialize", return_value=cluster),
+        ):
+            if redirect is None:
+                assert await cache.async_set_existing_unless_prefix(
+                    key, "completed", excluded_prefix="cancelled", ttl=30
+                )
+            else:
+                with pytest.raises(redirect):
+                    await cache.async_set_existing_unless_prefix(
+                        key, "completed", excluded_prefix="cancelled", ttl=30
+                    )
+
+        assert await observer.get(namespaced_key) == (b"completed" if redirect is None else b"active")
+        ttl: Final = await observer.ttl(namespaced_key)
+        assert 0 < ttl <= 30 if redirect is None else 30 < ttl <= 600
 
 
 @pytest.mark.asyncio

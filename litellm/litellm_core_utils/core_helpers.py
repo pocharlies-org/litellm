@@ -662,14 +662,15 @@ def get_litellm_metadata_from_kwargs(kwargs: dict, *, include_fallback_attributi
     Helper to get litellm metadata from all litellm request kwargs
 
     Return `litellm_metadata` if it exists, otherwise return `metadata`.
-    Spend rows can read fallback attribution without copying the routing stamps into the sibling bucket.
+    Callbacks can read fallback attribution in a merged copy without changing either request bucket.
     """
     litellm_params: Final = kwargs.get("litellm_params", {})
     if litellm_params:
         metadata: Final = litellm_params.get("metadata", {})
         litellm_metadata: Final = litellm_params.get("litellm_metadata", {})
         if litellm_metadata and metadata:
-            merged: Final = add_missing_spend_metadata_to_litellm_metadata(litellm_metadata, metadata)
+            target: Final = dict(litellm_metadata) if include_fallback_attribution else litellm_metadata
+            merged: Final = add_missing_spend_metadata_to_litellm_metadata(target, metadata)
             return (
                 {
                     **{

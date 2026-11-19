@@ -629,28 +629,21 @@ def _apply_profile_policy(
             policy.native_sdk_deployment_identity(kwargs, model_info)
         )
     managed: Final = deployment_params.get("use_anthropic_oauth") is True
+    attribution: Final = {
+        "used_server_oauth_token": managed,
+        "anthropic_auth_profile": (deployment_params.get("anthropic_auth_profile") or "default") if managed else None,
+        **({"used_client_oauth_token": False} if managed else {}),
+    }
+    attribution_keys: Final = frozenset(attribution)
     for bucket_name in frozenset((metadata_variable_name, "metadata", "litellm_metadata")):
         existing: Final = kwargs.get(bucket_name)
         if bucket_name != metadata_variable_name and (
-            not isinstance(existing, Mapping)
-            or (
-                "used_server_oauth_token" not in existing
-                and "anthropic_auth_profile" not in existing
-                and (not managed or "used_client_oauth_token" not in existing)
-            )
+            not isinstance(existing, Mapping) or attribution_keys.isdisjoint(existing)
         ):
             continue
         if existing is None:
             kwargs[bucket_name] = {}  # rebind-ok: normalize the request's nullable metadata before dispatch
-        metadata_bucket(kwargs, bucket_name).update(
-            {
-                "used_server_oauth_token": managed,
-                "anthropic_auth_profile": deployment_params.get("anthropic_auth_profile") or "default"
-                if managed
-                else None,
-                **({"used_client_oauth_token": False} if managed else {}),
-            }
-        )
+        metadata_bucket(kwargs, bucket_name).update(attribution)
     if managed:
         record_disable_fallbacks(kwargs, True)
     previous_attempt: Final = prior_info.get("_chatgpt_profile_attempt")

@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Coroutine, Mapping
 from contextlib import asynccontextmanager
 from contextvars import Context
 from datetime import datetime, timedelta, timezone
+from importlib import import_module
 from typing import Final, Literal
 from unittest.mock import AsyncMock, MagicMock
 
@@ -2691,6 +2692,13 @@ async def _hook_until_judged(
         await writer.result()
 
 
+@pytest.fixture(scope="class")
+def _proxy_budget_dependencies_loaded() -> None:
+    """Load proxy budget dependencies before measuring the detached task's progress."""
+    import_module("litellm.proxy.proxy_server")
+
+
+@pytest.mark.usefixtures("_proxy_budget_dependencies_loaded")
 @pytest.mark.asyncio
 class TestSameModelSkip:
     """An opted-in reverse job skips samples its baseline's own group served and counts
@@ -2778,6 +2786,22 @@ class TestSameModelSkip:
         assert row["outcome"] in ("real", "shadow", "tie")
         assert router.acompletion.call_args_list[0].kwargs["model"] == "baseline-model"
         assert logger._test_funnel == []
+
+    async def test_targeted_fallback_in_request_metadata_does_not_skip_shadow_eval(self) -> None:
+        prisma: Final = _prisma()
+        router: Final = _router()
+        logger: Final = _logger(router=router, prisma=prisma, jobs=(_skipping_job(),))
+        request_metadata: Final = {"attempted_fallbacks": 1, "user_api_key_alias": "caller"}
+        router_metadata: Final = _served()
+        kwargs: Final = _success_kwargs(request_metadata=request_metadata, model_group="my-router")
+        kwargs["litellm_params"]["litellm_metadata"] = router_metadata
+
+        await _hook(logger, kwargs)
+
+        assert prisma.db.litellm_shadowevalattempt.create.await_count == 1
+        assert prisma.db.litellm_shadowevalattempt.create.await_args.kwargs["data"]["shadow_model"] == "baseline-model"
+        assert request_metadata == {"attempted_fallbacks": 1, "user_api_key_alias": "caller"}
+        assert router_metadata == _served()
 
     async def test_a_job_without_the_flag_still_judges_the_baseline_against_itself(self):
         prisma, writer = _attempt_recording_prisma()

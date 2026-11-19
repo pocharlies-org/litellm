@@ -19,7 +19,8 @@ import logging
 import threading
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import timedelta
@@ -254,6 +255,37 @@ def _cluster_node_pubsub_client(  # pyright: ignore[reportUnknownParameterType] 
     )
     pool: Final = ConnectionPool(host=node.host, port=node.port, **node_kwargs)  # pyright: ignore[reportCallIssue, reportArgumentType]  # cluster kwargs validated by redis-py at runtime
     return Redis.from_pool(pool)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]  # redis generics
+
+
+@asynccontextmanager
+async def _single_key_transaction(commands: _AsyncRedisCommands, key: str) -> AsyncIterator["Pipeline[bytes]"]:
+    from redis.asyncio import ConnectionPool, Redis, RedisCluster
+    from redis.exceptions import RedisClusterException
+
+    if not isinstance(commands, RedisCluster):
+        async with commands.pipeline(transaction=True) as pipe:
+            yield pipe
+        return
+
+    # Pin WATCH through EXEC to one primary. Retrying or following a redirect
+    # on another connection would lose the watch.
+    await commands.initialize()
+    node: Final = commands.get_node_from_key(key, replica=False)
+    if node is None:
+        raise RedisClusterException("No primary found for the transaction key")
+    connection_kwargs: Final = MappingProxyType(
+        {
+            name: value  # pyright: ignore[reportAny]  # redis-py exposes node connection options as Any
+            for name, value in node.connection_kwargs.items()  # pyright: ignore[reportAny]  # external options
+            if name not in {"redis_connect_func", "retry"}
+        }
+    )
+    pool: Final = ConnectionPool(connection_class=node.connection_class, **connection_kwargs)  # pyright: ignore[reportArgumentType, reportAny]  # preserve configured TLS and auth
+    try:
+        async with Redis(connection_pool=pool).pipeline(transaction=True) as pipe:
+            yield pipe
+    finally:
+        await pool.disconnect()
 
 
 @functools.lru_cache(maxsize=1)
@@ -1683,7 +1715,7 @@ class RedisCache(BaseCache):
         prefix: Final = excluded_prefix.encode()
         for _ in range(_WATCH_ATTEMPTS):
             try:
-                async with commands.pipeline(transaction=True) as pipe:
+                async with _single_key_transaction(commands, name) as pipe:
                     await pipe.watch(name)
                     current: Final = _GETRANGE_REPLY.validate_python(await pipe.getrange(name, 0, len(prefix) - 1))
                     if not current or current in (prefix, excluded_prefix):
