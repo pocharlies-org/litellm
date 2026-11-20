@@ -18,8 +18,10 @@ from litellm.models.project import LiteLLM_ProjectTable
 from litellm.models.team import LiteLLM_TeamTable
 from litellm.models.team_membership import LiteLLM_TeamMembership
 from litellm.models.user import LiteLLM_UserTable
-from litellm.proxy._types import ModelAccessDeniedProxyException, UserAPIKeyAuth
+from litellm.proxy._types import LiteLLM_ProjectTableCachedObj, ModelAccessDeniedProxyException, UserAPIKeyAuth
+from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
 from litellm.proxy.realtime_endpoints import live
+from tests.unit.proxy.rust_auth_stores import install_rust_auth_stores
 
 
 @pytest.fixture(autouse=True)
@@ -659,30 +661,27 @@ async def test_managed_delegation_requires_client_delegation_under_a_concurrency
     [(0, None, True), (1, None, True), (None, 1, True), (None, 0, False), (None, None, False)],
 )
 async def test_managed_delegation_checks_authoritative_member_and_default_budget(
-    monkeypatch, member_limit, default_limit, blocked
-):
-    auth = UserAPIKeyAuth(
+    monkeypatch: pytest.MonkeyPatch, member_limit: int | None, default_limit: int | None, blocked: bool
+) -> None:
+    auth: Final = UserAPIKeyAuth(
         api_key="owner", team_id="team", user_id="user", team_metadata={"team_member_budget_id": "budget"}
     )
     from litellm.proxy import proxy_server
 
-    membership = AsyncMock(
-        return_value=LiteLLM_TeamMembership(
-            user_id="user", team_id="team", litellm_budget_table=LiteLLM_BudgetTable(max_budget=member_limit)
-        )
+    stores: Final = install_rust_auth_stores(monkeypatch)
+    stores.team_membership.rows["user", "team"] = LiteLLM_TeamMembership(
+        user_id="user", team_id="team", litellm_budget_table=LiteLLM_BudgetTable(max_budget=member_limit)
     )
-    db = SimpleNamespace(
-        litellm_teammembership=SimpleNamespace(find_unique=membership),
+    default_lookup: Final = AsyncMock(return_value=LiteLLM_BudgetTable(max_budget=default_limit))
+    db: Final = SimpleNamespace(
         litellm_teamtable=SimpleNamespace(find_unique=AsyncMock(return_value=None)),
-        litellm_budgettable=SimpleNamespace(
-            find_unique=AsyncMock(return_value=LiteLLM_BudgetTable(max_budget=default_limit))
-        ),
+        litellm_budgettable=SimpleNamespace(find_unique=default_lookup),
     )
     monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace(db=db))
     monkeypatch.setattr(proxy_server, "user_api_key_cache", _auth_cache())
     monkeypatch.setattr(proxy_server, "llm_router", None)
     monkeypatch.setattr(live, "_authorize", AsyncMock())
-    body = {"session": {"delegation": {"type": "responses", "responses": {"model": "backend"}}}}
+    body: Final = {"session": {"delegation": {"type": "responses", "responses": {"model": "backend"}}}}
 
     if blocked:
         with pytest.raises(HTTPException) as rejected:
@@ -691,17 +690,20 @@ async def test_managed_delegation_checks_authoritative_member_and_default_budget
         assert "client delegation" in rejected.value.detail
     else:
         await live._authorize_delegation(body, auth)
-    assert membership.await_args.kwargs["where"] == {"user_id_team_id": {"user_id": "user", "team_id": "team"}}
+    assert stores.team_membership.lookups == [("user", "team", False)]
+    if member_limit is None:
+        default_lookup.assert_awaited_once_with(where={"budget_id": "budget"})
+    else:
+        default_lookup.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_managed_delegation_rejects_unverifiable_member_budget_but_allows_client(monkeypatch):
     from litellm.proxy import proxy_server
 
-    db = SimpleNamespace(
-        litellm_teammembership=SimpleNamespace(find_unique=AsyncMock(side_effect=RuntimeError("Database unavailable")))
-    )
-    monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace(db=db))
+    stores: Final = install_rust_auth_stores(monkeypatch)
+    stores.team_membership.rows["user", "team"] = RuntimeError("Database unavailable")
+    monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace())
     monkeypatch.setattr(proxy_server, "user_api_key_cache", _auth_cache())
     auth = UserAPIKeyAuth(api_key="owner", team_id="team", user_id="user")
     body = {"session": {"delegation": {"type": "responses", "responses": {"model": "backend"}}}}
@@ -709,6 +711,7 @@ async def test_managed_delegation_rejects_unverifiable_member_budget_but_allows_
         await live._authorize_delegation(body, auth)
     assert rejected.value.status_code == 503
     await live._authorize_delegation({"session": {"delegation": {"type": "client"}}}, auth)
+    assert stores.team_membership.lookups == [("user", "team", False)]
 
 
 def test_managed_constraints_fails_closed_after_metadata_node_limit():
@@ -1457,28 +1460,23 @@ def test_managed_constraints_uses_exact_metadata_keys(monkeypatch):
 async def test_managed_budget_reads_authoritative_member_budget(monkeypatch):
     from litellm.proxy import proxy_server
 
-    membership = LiteLLM_TeamMembership(
+    stores: Final = install_rust_auth_stores(monkeypatch)
+    stores.team_membership.rows["member", "team"] = LiteLLM_TeamMembership(
         user_id="member",
         team_id="team",
         litellm_budget_table=LiteLLM_BudgetTable(max_budget=1),
     )
 
-    def find_unique(*, where, include):
-        QueryBuilder(method="find_unique", arguments={"where": where}).build_query()
-        return membership
-
-    db = SimpleNamespace(
-        litellm_teammembership=SimpleNamespace(find_unique=AsyncMock(side_effect=find_unique)),
-        litellm_teamtable=SimpleNamespace(find_unique=AsyncMock(return_value=None)),
-    )
-    cache = _auth_cache()
-    monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace(db=db))
+    cache: Final = UserApiKeyCache()
+    monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace())
     monkeypatch.setattr(proxy_server, "user_api_key_cache", cache)
 
     assert await live._managed_member_budget(UserAPIKeyAuth(api_key="owner", team_id="team", user_id="member")) is True
     assert await live._managed_member_budget(UserAPIKeyAuth(api_key="owner", team_id="team", user_id="member")) is True
-    db.litellm_teammembership.find_unique.assert_awaited_once()
-    assert cache.async_set_cache.await_args.kwargs["key"] == "team_membership:member:team"
+    assert stores.team_membership.lookups == [("member", "team", False)]
+    assert await cache.async_get_cache(
+        key="team_membership:member:team", model_type=LiteLLM_TeamMembership
+    ) == stores.team_membership.rows["member", "team"]
 
 
 @pytest.mark.asyncio
@@ -1486,49 +1484,49 @@ async def test_managed_budget_caches_missing_membership_sentinel(monkeypatch):
     from litellm.proxy import proxy_server
     from litellm.proxy.common_utils.user_api_key_cache import NO_TEAM_MEMBERSHIP_SENTINEL
 
-    membership_lookup = AsyncMock(return_value=None)
-    db = SimpleNamespace(
-        litellm_teammembership=SimpleNamespace(find_unique=membership_lookup),
-        litellm_teamtable=SimpleNamespace(find_unique=AsyncMock(return_value=None)),
-    )
-    cache = _auth_cache()
-    monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace(db=db))
+    stores: Final = install_rust_auth_stores(monkeypatch)
+    cache: Final = UserApiKeyCache()
+    monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace())
     monkeypatch.setattr(proxy_server, "user_api_key_cache", cache)
     auth = UserAPIKeyAuth(api_key="owner", team_id="missing-member-team", user_id="missing-member")
 
     assert await live._live_team_membership(auth) is None
-    assert cache.async_set_cache.await_args.kwargs["value"] == NO_TEAM_MEMBERSHIP_SENTINEL
+    assert await cache.async_get_cache(key="team_membership:missing-member:missing-member-team") == (
+        NO_TEAM_MEMBERSHIP_SENTINEL
+    )
     assert await live._live_team_membership(auth) is None
-    membership_lookup.assert_awaited_once()
+    assert stores.team_membership.lookups == [("missing-member", "missing-member-team", False)]
 
 
 @pytest.mark.asyncio
 async def test_managed_budget_fails_closed_when_membership_repository_is_unreadable(monkeypatch):
     from litellm.proxy import proxy_server
 
-    failure = RuntimeError("database unavailable")
-    db = SimpleNamespace(
-        litellm_teammembership=SimpleNamespace(find_unique=AsyncMock(side_effect=failure)),
-    )
-    cache = _auth_cache()
-    monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace(db=db))
+    stores: Final = install_rust_auth_stores(monkeypatch)
+    failure: Final = RuntimeError("database unavailable")
+    stores.team_membership.rows["member", "team"] = failure
+    cache: Final = UserApiKeyCache()
+    monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace())
     monkeypatch.setattr(proxy_server, "user_api_key_cache", cache)
 
     with pytest.raises(HTTPException) as rejected:
         await live._managed_member_budget(UserAPIKeyAuth(api_key="owner", team_id="team", user_id="member"))
 
     assert rejected.value.status_code == 503
+    assert rejected.value.__cause__ is failure
 
 
 @pytest.mark.asyncio
 async def test_managed_budget_checks_project_team_and_model_group_tables(monkeypatch):
     from litellm.proxy import proxy_server
 
-    project = LiteLLM_ProjectTable(
+    stores: Final = install_rust_auth_stores(monkeypatch)
+    project: Final = LiteLLM_ProjectTable(
         project_id="project",
         budget_id="project-budget",
         litellm_budget_table=LiteLLM_BudgetTable(max_budget=1),
     )
+    stores.project.seed(project.project_id, project)
     team = LiteLLM_TeamTable(team_id="team", budget_limits=[{"budget_duration": "1d", "max_budget": 1}])
     group = SimpleNamespace(
         access_group_name="group",
@@ -1536,17 +1534,12 @@ async def test_managed_budget_checks_project_team_and_model_group_tables(monkeyp
         litellm_budget_table=SimpleNamespace(max_budget=1),
     )
 
-    def find_project(*, where, include):
-        QueryBuilder(method="find_unique", arguments={"where": where}).build_query()
-        return project
-
     def find_groups(*, where, include):
         QueryBuilder(method="find_many", arguments={"where": where}).build_query()
         return [group]
 
     db = SimpleNamespace(
         litellm_teamtable=SimpleNamespace(find_unique=AsyncMock(return_value=team)),
-        litellm_projecttable=SimpleNamespace(find_unique=AsyncMock(side_effect=find_project)),
         litellm_modelaccessgroupbudgettable=SimpleNamespace(find_many=AsyncMock(side_effect=find_groups)),
     )
     cache = _auth_cache()
@@ -1555,6 +1548,7 @@ async def test_managed_budget_checks_project_team_and_model_group_tables(monkeyp
     monkeypatch.setattr(live, "collect_matched_model_access_groups", AsyncMock(return_value=("group",)))
 
     assert await live._managed_member_budget(UserAPIKeyAuth(api_key="owner", project_id="project")) is True
+    assert stores.project.lookups == [("project", False)]
     assert await live._managed_member_budget(UserAPIKeyAuth(api_key="owner", team_id="team")) is True
     assert (
         await live._managed_member_budget(
@@ -1621,9 +1615,10 @@ async def test_managed_budget_blocks_a_delegated_group_rate_limit_without_a_budg
 async def test_managed_budget_fails_closed_when_the_team_row_is_unreadable(monkeypatch):
     from litellm.proxy import proxy_server
 
-    db = SimpleNamespace(
-        litellm_teammembership=SimpleNamespace(find_unique=AsyncMock(return_value=None)),
-        litellm_teamtable=SimpleNamespace(find_unique=AsyncMock(side_effect=RuntimeError("Database unavailable"))),
+    stores: Final = install_rust_auth_stores(monkeypatch)
+    failure: Final = RuntimeError("Database unavailable")
+    db: Final = SimpleNamespace(
+        litellm_teamtable=SimpleNamespace(find_unique=AsyncMock(side_effect=failure)),
     )
     monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace(db=db))
     monkeypatch.setattr(proxy_server, "user_api_key_cache", _auth_cache())
@@ -1633,42 +1628,43 @@ async def test_managed_budget_fails_closed_when_the_team_row_is_unreadable(monke
         await live._managed_member_budget(UserAPIKeyAuth(api_key="owner", team_id="team", user_id="member"))
 
     assert rejected.value.status_code == 503
+    assert rejected.value.__cause__ is failure
+    assert stores.team_membership.lookups == [("member", "team", False)]
 
 
 @pytest.mark.asyncio
 async def test_live_team_caches_the_permission_relation_with_the_team(monkeypatch):
     from litellm.proxy import proxy_server
-    from litellm.proxy._types import LiteLLM_ObjectPermissionTable
+    from litellm.proxy._types import LiteLLM_ObjectPermissionTable, LiteLLM_TeamTableCachedObj
 
-    team = LiteLLM_TeamTable(team_id="team", object_permission_id="perm-1")
-    db = SimpleNamespace(
-        litellm_teamtable=SimpleNamespace(find_unique=AsyncMock(return_value=team)),
-        litellm_objectpermissiontable=SimpleNamespace(
-            find_unique=AsyncMock(return_value=LiteLLM_ObjectPermissionTable(object_permission_id="perm-1"))
-        ),
-    )
-    cache = _auth_cache()
+    stores: Final = install_rust_auth_stores(monkeypatch)
+    permission: Final = LiteLLM_ObjectPermissionTable(object_permission_id="perm-1", mcp_servers=["server-1"])
+    stores.object_permission.seed("perm-1", permission)
+    team: Final = LiteLLM_TeamTable(team_id="team", object_permission_id="perm-1")
+    team_lookup: Final = AsyncMock(return_value=team)
+    db: Final = SimpleNamespace(litellm_teamtable=SimpleNamespace(find_unique=team_lookup))
+    cache: Final = UserApiKeyCache()
     monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace(db=db))
     monkeypatch.setattr(proxy_server, "user_api_key_cache", cache)
 
     loaded: Final = await live._live_team(UserAPIKeyAuth(api_key="owner", team_id="team"))
-    assert loaded is not None and loaded.object_permission is not None
-
-    cached_entries: Final = [
-        call.kwargs["value"] for call in cache.async_set_cache.await_args_list if call.kwargs["key"] == "team_id:team"
-    ]
-    assert len(cached_entries) == 1, "the team must be cached under the key the chat path reads"
-    assert cached_entries[0].object_permission is not None
+    assert loaded is not None and loaded.object_permission == permission
+    assert await cache.async_get_cache(key="team_id:team", model_type=LiteLLM_TeamTableCachedObj) == loaded
+    assert await live._live_team(UserAPIKeyAuth(api_key="owner", team_id="team")) == loaded
+    team_lookup.assert_awaited_once()
+    assert stores.object_permission.lookups == [("perm-1", False)]
 
 
 @pytest.mark.asyncio
 async def test_managed_budget_fails_closed_when_the_default_budget_is_unreadable(monkeypatch):
     from litellm.proxy import proxy_server
 
-    team = LiteLLM_TeamTable(team_id="team", metadata={"team_member_budget_id": "budget-1"})
-    db = SimpleNamespace(
+    stores: Final = install_rust_auth_stores(monkeypatch)
+    failure: Final = RuntimeError("Database unavailable")
+    team: Final = LiteLLM_TeamTable(team_id="team", metadata={"team_member_budget_id": "budget-1"})
+    db: Final = SimpleNamespace(
         litellm_teamtable=SimpleNamespace(find_unique=AsyncMock(return_value=team)),
-        litellm_budgettable=SimpleNamespace(find_unique=AsyncMock(side_effect=RuntimeError("Database unavailable"))),
+        litellm_budgettable=SimpleNamespace(find_unique=AsyncMock(side_effect=failure)),
     )
     monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace(db=db))
     monkeypatch.setattr(proxy_server, "user_api_key_cache", _auth_cache())
@@ -1678,22 +1674,25 @@ async def test_managed_budget_fails_closed_when_the_default_budget_is_unreadable
         await live._managed_member_budget(UserAPIKeyAuth(api_key="owner", team_id="team", user_id="member"))
 
     assert rejected.value.status_code == 503
+    assert rejected.value.__cause__ is failure
+    assert stores.team_membership.lookups == [("member", "team", False)]
 
 
 @pytest.mark.asyncio
 async def test_managed_budget_caches_the_team_and_its_default_budget(monkeypatch):
     from litellm.proxy import proxy_server
+    from litellm.proxy._types import LiteLLM_TeamTableCachedObj
 
-    team = LiteLLM_TeamTable(team_id="team", metadata={"team_member_budget_id": "budget-1"})
-    budget = LiteLLM_BudgetTable(max_budget=5)
-    team_lookup = AsyncMock(return_value=team)
-    budget_lookup = AsyncMock(return_value=budget)
-    db = SimpleNamespace(
-        litellm_teammembership=SimpleNamespace(find_unique=AsyncMock(return_value=None)),
+    stores: Final = install_rust_auth_stores(monkeypatch)
+    team: Final = LiteLLM_TeamTable(team_id="team", metadata={"team_member_budget_id": "budget-1"})
+    budget: Final = LiteLLM_BudgetTable(max_budget=5)
+    team_lookup: Final = AsyncMock(return_value=team)
+    budget_lookup: Final = AsyncMock(return_value=budget)
+    db: Final = SimpleNamespace(
         litellm_teamtable=SimpleNamespace(find_unique=team_lookup),
         litellm_budgettable=SimpleNamespace(find_unique=budget_lookup),
     )
-    cache = _auth_cache()
+    cache: Final = UserApiKeyCache()
     monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace(db=db))
     monkeypatch.setattr(proxy_server, "user_api_key_cache", cache)
     monkeypatch.setattr(proxy_server, "llm_router", None)
@@ -1704,8 +1703,10 @@ async def test_managed_budget_caches_the_team_and_its_default_budget(monkeypatch
 
     team_lookup.assert_awaited_once()
     budget_lookup.assert_awaited_once()
-    cached_keys: set[str] = {call.kwargs["key"] for call in cache.async_set_cache.await_args_list}
-    assert {"team_id:team", "team_member_default_budget:budget-1"} <= cached_keys
+    assert stores.team_membership.lookups == [("member", "team", False)]
+    cached_team: Final = await cache.async_get_cache(key="team_id:team", model_type=LiteLLM_TeamTableCachedObj)
+    assert cached_team is not None and cached_team.team_id == team.team_id
+    assert await cache.async_get_cache(key="team_member_default_budget:budget-1", model_type=LiteLLM_BudgetTable) == budget
 
 
 @pytest.mark.asyncio
@@ -2102,32 +2103,31 @@ async def test_live_default_budget_uses_cached_team_member_budget(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_live_project_uses_cache_or_reports_missing_row(monkeypatch):
+async def test_live_project_uses_cache_or_reports_missing_row(monkeypatch: pytest.MonkeyPatch) -> None:
     from litellm.proxy import proxy_server
 
-    project = LiteLLM_ProjectTable(project_id="project-1")
-    project_lookup = AsyncMock(return_value=project)
-    monkeypatch.setattr(
-        proxy_server,
-        "prisma_client",
-        SimpleNamespace(db=SimpleNamespace(litellm_projecttable=SimpleNamespace(find_unique=project_lookup))),
-    )
-    monkeypatch.setattr(proxy_server, "user_api_key_cache", _auth_cache({"project_id:project-1": project}))
-    auth = UserAPIKeyAuth(api_key="owner", project_id="project-1")
-    assert await live._live_project(auth) is project
-    project_lookup.assert_not_awaited()
-
-    cache = _auth_cache()
+    stores: Final = install_rust_auth_stores(monkeypatch)
+    project: Final = LiteLLM_ProjectTable(project_id="project-1", models=["voice"])
+    stores.project.seed(project.project_id, project)
+    monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace())
+    cache: Final = UserApiKeyCache()
+    cached: Final = LiteLLM_ProjectTableCachedObj(project_id="cached-project", models=["cached-voice"])
+    await cache.async_set_cache(key="project_id:cached-project", value=cached, model_type=LiteLLM_ProjectTableCachedObj)
     monkeypatch.setattr(proxy_server, "user_api_key_cache", cache)
-    assert (await live._live_project(auth)).project_id == "project-1"
-    assert cache.async_set_cache.await_args.kwargs["key"] == "project_id:project-1"
-    assert (await live._live_project(auth)).project_id == "project-1"
-    project_lookup.assert_awaited_once()
 
-    project_lookup.reset_mock(return_value=True)
-    project_lookup.return_value = None
-    monkeypatch.setattr(proxy_server, "user_api_key_cache", _auth_cache())
-    assert await live._live_project(auth) is None
+    assert await live._live_project(UserAPIKeyAuth(api_key="owner", project_id=cached.project_id)) == cached
+    assert stores.project.lookups == []
+
+    auth: Final = UserAPIKeyAuth(api_key="owner", project_id=project.project_id)
+    loaded: Final = await live._live_project(auth)
+    assert loaded is not None
+    assert loaded.project_id == project.project_id
+    assert loaded.models == ["voice"]
+    assert await live._live_project(auth) == loaded
+    assert stores.project.lookups == [("project-1", False)]
+
+    assert await live._live_project(UserAPIKeyAuth(api_key="owner", project_id="missing")) is None
+    assert stores.project.lookups == [("project-1", False), ("missing", False)]
 
 
 @pytest.mark.asyncio

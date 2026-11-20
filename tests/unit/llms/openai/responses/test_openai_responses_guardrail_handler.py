@@ -2105,7 +2105,7 @@ class TestOpenAIResponsesHandlerToolCallExtraction:
         assert len(tool_calls_to_check) == 0  # No tool calls in this output
 
     @pytest.mark.asyncio
-    async def test_apply_guardrail_to_basemodel_preserves_content_identity(self):
+    async def test_apply_guardrail_to_basemodel_preserves_content_identity(self) -> None:
         class CustomOutputItem(BaseModel):
             type: str
             id: str
@@ -2113,20 +2113,17 @@ class TestOpenAIResponsesHandlerToolCallExtraction:
             role: str
             content: list[OutputText]
 
-        class CustomResponse(BaseModel):
-            output: list[CustomOutputItem]
-
-        handler = OpenAIResponsesHandler()
-        output_item = CustomOutputItem(
+        output_item: Final = CustomOutputItem(
             type="message",
             id="msg_identity",
             status="completed",
             role="assistant",
             content=[OutputText(type="output_text", text="before", annotations=[])],
         )
-        response = CustomResponse(output=[output_item])
-
-        await handler._apply_guardrail_responses_to_output(response, ["after"], [(0, 0)])
+        await OpenAIResponsesHandler().process_output_response(
+            {"output": [output_item]},
+            TextsReplacingGuardrail(guardrail_name="replace-text", texts=("after",)),
+        )
 
         assert output_item.content[0].text == "after"
 
