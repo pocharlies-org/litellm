@@ -15,7 +15,6 @@ from pydantic import TypeAdapter
 from typing_extensions import NotRequired, ReadOnly, TypedDict
 
 import litellm
-import litellm.constants as litellm_constants
 import litellm.proxy.spend_tracking.spend_tracking_utils as spend_tracking_utils
 from litellm.constants import (
     CALLER_SESSION_ID_METADATA_KEY,
@@ -33,7 +32,7 @@ from litellm.constants import (
     UNKNOWN_MODEL_SPEND_LOG_MODEL,
 )
 from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLoggingObj
-from litellm.litellm_core_utils.litellm_logging import StandardLoggingPayloadSetup
+from litellm.litellm_core_utils.litellm_logging import StandardLoggingPayloadSetup, get_standard_logging_object_payload
 from litellm.litellm_core_utils.safe_json_dumps import safe_dumps
 from litellm.llms.base_llm.ocr.transformation import OCRResponse, OCRUsageInfo
 from litellm.proxy._types import SpendLogsMetadata, SpendLogsMetadataFields, SpendLogsPayload, UserAPIKeyAuth
@@ -85,6 +84,68 @@ from litellm.types.utils import (
     StandardLoggingPayloadErrorInformation,
     StandardLoggingVectorStoreRequest,
 )
+
+
+@pytest.mark.parametrize("call_type", ("completion", "anthropic_messages", "pass_through_endpoint"))
+@pytest.mark.parametrize("managed_oauth", (False, True))
+@pytest.mark.parametrize("overage", (False, True))
+def test_spend_log_keeps_subscription_usage_from_standard_logging(
+    call_type: str, managed_oauth: bool, overage: bool
+) -> None:
+    now: Final = datetime.datetime(2025, 1, 1, tzinfo=timezone.utc)
+    logger: Final = LiteLLMLoggingObj(
+        model="subscription-log-test",
+        messages=[],
+        stream=False,
+        call_type=call_type,
+        start_time=now,
+        litellm_call_id="subscription",
+        function_id="subscription",
+    )
+    logger.update_environment_variables(
+        optional_params={},
+        custom_llm_provider="anthropic",
+        litellm_params={
+            "metadata": {"used_client_oauth_token": True},
+            "use_anthropic_oauth": managed_oauth,
+        },
+    )
+    response: Final = litellm.ModelResponse(model="subscription-log-test")
+    status: Final = "rejected" if overage else "allowed"
+    overage_status: Final = "allowed" if overage else None
+    response._hidden_params["additional_headers"] = {
+        "llm_provider-anthropic-ratelimit-unified-status": status,
+        **({"llm_provider-anthropic-ratelimit-unified-overage-status": overage_status} if overage else {}),
+    }
+    recorded_cost: Final = 1.25
+    response._hidden_params["response_cost"] = recorded_cost
+    assert logger.response_cost_calculator(response) == (recorded_cost if managed_oauth or overage else 0.0)
+    standard: Final = get_standard_logging_object_payload(
+        kwargs=logger.model_call_details,
+        init_response_obj=response,
+        start_time=now,
+        end_time=now,
+        logging_obj=logger,
+        status="success",
+    )
+    assert standard is not None
+    payload: Final = get_logging_payload(
+        kwargs={**logger.model_call_details, "standard_logging_object": standard},
+        response_obj=response,
+        start_time=now,
+        end_time=now,
+    )
+    expected: Final = (
+        None
+        if managed_oauth
+        else {"is_overage": overage, "status": status, "overage_status": overage_status}
+    )
+    spend_metadata: Final = json.loads(payload["metadata"])
+    assert standard["metadata"]["claude_subscription_usage"] == expected
+    assert spend_metadata["claude_subscription_usage"] == expected
+    assert standard["metadata"]["used_client_oauth_token"] is (not managed_oauth)
+    assert spend_metadata["used_client_oauth_token"] is (not managed_oauth)
+    assert spend_metadata["used_server_oauth_token"] is managed_oauth
 
 
 @pytest.mark.parametrize("bucket", ("metadata", "litellm_metadata"))

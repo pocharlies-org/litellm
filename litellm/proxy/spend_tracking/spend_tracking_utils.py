@@ -55,6 +55,7 @@ from litellm.litellm_core_utils.classifier_logging import (
 )
 from litellm.litellm_core_utils.core_helpers import (
     as_str_mapping,
+    claude_subscription_usage,
     get_litellm_metadata_from_kwargs,
     managed_anthropic_oauth_attribution,
     proxy_stamped_kubernetes_pod_routing,
@@ -101,6 +102,7 @@ from litellm.types.utils import (
     PROMPT_CARRYING_GUARDRAIL_FIELDS,
     AzureSpillover,
     CallTypes,
+    ClaudeSubscriptionUsage,
     CostBreakdown,
     LiteLLMBatch,
     LlmProviders,
@@ -217,6 +219,7 @@ _STAMPED_METADATA_KEYS: Final = frozenset(
         "used_client_oauth_token",
         "used_server_oauth_token",
         "anthropic_auth_profile",
+        "claude_subscription_usage",
         "upstream_provider",
         KUBERNETES_POD_ROUTING_KEY,
         "litellm_roi_estimator",
@@ -317,6 +320,7 @@ def _get_spend_logs_metadata(
     used_client_oauth_token: bool | None = None,
     used_server_oauth_token: bool | None = None,
     anthropic_auth_profile: str | None = None,
+    subscription_usage: ClaudeSubscriptionUsage | None = None,
     kubernetes_pod_routing: StandardLoggingKubernetesPodRouting | None = None,
     is_silent_experiment: bool = False,
     route_call_type: str | None = None,
@@ -377,6 +381,7 @@ def _get_spend_logs_metadata(
             used_client_oauth_token=used_client_oauth_token,
             used_server_oauth_token=used_server_oauth_token,
             anthropic_auth_profile=anthropic_auth_profile,
+            claude_subscription_usage=subscription_usage,
             kubernetes_pod_routing=None,
         )
     verbose_proxy_logger.debug("getting payload for SpendLogs, available keys in metadata: %s", [*metadata])
@@ -400,6 +405,7 @@ def _get_spend_logs_metadata(
         used_client_oauth_token=used_client_oauth_token,
         used_server_oauth_token=used_server_oauth_token,
         anthropic_auth_profile=anthropic_auth_profile,
+        claude_subscription_usage=subscription_usage,
         kubernetes_pod_routing=kubernetes_pod_routing,
         litellm_roi_estimator=metadata.get("litellm_roi_estimator") is True,
         **(SilentExperimentFlag(is_silent_experiment=True) if is_silent_experiment else SilentExperimentFlag()),
@@ -750,6 +756,7 @@ def get_logging_payload(
         kwargs = {}
 
     row_kwargs: Final = _CUSTOMER_METADATA_ADAPTER.validate_python(kwargs)
+    subscription_usage: Final = claude_subscription_usage(as_str_mapping(row_kwargs) or {}, response_obj)
     rejected_as_unknown_model: Final = isinstance(response_obj, ProxyModelNotFoundError)
     failure_exception: Final = response_obj if isinstance(response_obj, BaseException) else None
     response_served_from_cache: Final = served_from_cache(response_obj)
@@ -1014,10 +1021,19 @@ def get_logging_payload(
             router_correlation_id=litellm_call_id,
         ),
         used_client_oauth_token=resolve_used_client_oauth_token(
-            proxy_stamped_used_client_oauth_token(litellm_params.get("metadata"), litellm_params), custom_llm_provider
+            False
+            if used_server_oauth_token
+            else proxy_stamped_used_client_oauth_token(litellm_params.get("metadata"), litellm_params),
+            custom_llm_provider,
         ),
         used_server_oauth_token=used_server_oauth_token,
         anthropic_auth_profile=anthropic_auth_profile,
+        subscription_usage=(
+            standard_logging_payload["metadata"]["claude_subscription_usage"]
+            if standard_logging_payload is not None
+            and "claude_subscription_usage" in standard_logging_payload["metadata"]
+            else subscription_usage
+        ),
         kubernetes_pod_routing=kubernetes_pod_routing,
         route_call_type=route_call_type,
         azure_spillover=azure_spillover(
