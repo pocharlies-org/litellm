@@ -2009,9 +2009,9 @@ class OpenAIResponsesHandler(BaseTranslation):
             if not deliver_ended_stream_rewrites:
                 return responses_so_far
 
+        released_reasoning: Final = deliver_ended_stream_rewrites and _released_reasoning_items(responses_so_far)
         if (
-            deliver_ended_stream_rewrites
-            and _released_reasoning_items(responses_so_far)
+            released_reasoning
             and not _has_unplaceable_stream_text(responses_so_far)
             and not _envelope_has_reasoning_text(final_chunk)
         ):

@@ -4260,16 +4260,14 @@ class ProxyLogging:
         is_team_percentage_email: Final = (
             type == "max_budget_alert" and user_info.event_group == Litellm_EntityType.TEAM
         )
-        if (
-            not is_team_percentage_email
-            and self.alerting is not None
-            and ("slack" in self.alerting or "ms_teams" in self.alerting or "webhook" in self.alerting)
-        ):
-            if self.slack_alerting_instance is not None:
-                await self.slack_alerting_instance.budget_alerts(
-                    type=type,
-                    user_info=user_info,
-                )
+        send_webhook: Final = self.alerting is not None and any(
+            channel in self.alerting for channel in ("slack", "ms_teams", "webhook")
+        )
+        if not is_team_percentage_email and send_webhook and self.slack_alerting_instance is not None:
+            await self.slack_alerting_instance.budget_alerts(
+                type=type,
+                user_info=user_info,
+            )
 
         # Call email_logging_instance if:
         # 1. "email" is in alerting config, OR

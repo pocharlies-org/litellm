@@ -649,9 +649,10 @@ def claude_subscription_usage(
 ) -> "ClaudeSubscriptionUsage | None":
     params: Final = as_str_mapping(call_details.get("litellm_params"))
     metadata: Final = params.get("metadata") if params is not None else None
+    managed_oauth: Final = params is not None and params.get("use_anthropic_oauth") is True
     if (
         call_details.get("custom_llm_provider") != "anthropic"
-        or (params is not None and params.get("use_anthropic_oauth") is True)
+        or managed_oauth
         or proxy_stamped_used_client_oauth_token(metadata, params) is not True
     ):
         return None
