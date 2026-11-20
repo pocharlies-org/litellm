@@ -183,3 +183,7 @@ async def test_translation_calls_use_translation_session_and_path():
     assert call["url"] == "https://api.openai.com/v1/realtime/translations/calls"
     assert call["headers"]["Content-Type"] == "application/sdp"
     assert call["content"] == "v=0\r\n"
+    assert logging_obj.pre_call.call_args.kwargs["additional_args"]["session"] == {
+        "type": "translation",
+        "model": "gpt-realtime-translate",
+    }

@@ -634,7 +634,7 @@ def _aws_signing_overrides(
     return MappingProxyType(
         {
             key: litellm_params[key]
-            for key in AWS_CREDENTIAL_KWARGS_KEYS
+            for key in (*AWS_CREDENTIAL_KWARGS_KEYS, "metadata", "litellm_metadata")
             if optional_params.get(key) is None and litellm_params.get(key) is not None
         }
     )
@@ -3973,7 +3973,7 @@ class BaseLLMHTTPHandler:
         )
 
         try:
-            response: Final = sync_httpx_client.get(url=url, headers=headers, params=params)
+            response: Final = sync_httpx_client.get(url=url, headers=headers, params=params, timeout=timeout)
             response.raise_for_status()
         except Exception as e:
             raise self._handle_error(e=e, provider_config=responses_api_provider_config)
@@ -4045,7 +4045,7 @@ class BaseLLMHTTPHandler:
         )
 
         try:
-            response: Final = await async_httpx_client.get(url=url, headers=headers, params=params)
+            response: Final = await async_httpx_client.get(url=url, headers=headers, params=params, timeout=timeout)
             response.raise_for_status()
         except Exception as e:
             raise self._handle_error(e=e, provider_config=responses_api_provider_config)
@@ -6972,15 +6972,7 @@ class BaseLLMHTTPHandler:
                         session_configuration_request=None,
                     )
                     if synthetic_session is not None:
-                        synthetic_session_str: Final = json.dumps(synthetic_session)
-                        # Record before sending so the synthetic session.created is
-                        # captured in the session log alongside provider-driven
-                        # events; without this it would be silently absent from
-                        # success_handler / async_success_handler payloads.
-                        realtime_streaming.store_message(synthetic_session_str)
-                        await websocket.send_text(synthetic_session_str)
-                        realtime_streaming.session_created_sent_to_client = True
-                        verbose_logger.debug("Sent synthetic session.created to client to unblock connection")
+                        await realtime_streaming.send_synthetic_session_created(synthetic_session)
 
                 await realtime_streaming.bidirectional_forward()
 
@@ -7217,12 +7209,19 @@ class BaseLLMHTTPHandler:
           - session: JSON string with {"type": "realtime", "model": "...", ...}
         """
         from litellm.llms.chatgpt.common_utils import without_oauth_identity_headers
-        from litellm.llms.chatgpt.realtime import ChatGPTRealtimeHTTPConfig
+        from litellm.llms.chatgpt.realtime import ChatGPTRealtimeHTTPConfig, realtime_endpoint
 
+        use_json: Final = getattr(provider_config, "realtime_calls_json", False)
+        frameless_live: Final = (
+            use_json
+            and not translation
+            and isinstance(provider_config, ChatGPTRealtimeHTTPConfig)
+            and realtime_endpoint(model or "") == "live"
+        )
         session_data: Final[dict[str, object]] = {  # mutable-ok: model and session type are resolved locally
             **(session_config or {})
         }
-        if "type" not in session_data:
+        if "type" not in session_data and not frameless_live:
             session_data["type"] = "translation" if translation else "realtime"
         if "model" not in session_data and model:
             session_data["model"] = model
@@ -7239,7 +7238,9 @@ class BaseLLMHTTPHandler:
                     api_base=api_base, model=model or "", api_version=api_version
                 )
             )
-            headers: dict[str, object] = provider_config.get_realtime_calls_headers(ephemeral_key=openai_ephemeral_key)
+            headers: dict[str, object] = {
+                **provider_config.get_realtime_calls_headers(ephemeral_key=openai_ephemeral_key)
+            }
         else:
             path: Final = "translations/calls" if translation else "calls"
             url = join_api_base(api_base, f"v1/realtime/{path}")
@@ -7280,7 +7281,7 @@ class BaseLLMHTTPHandler:
                     content=sdp_text,
                     timeout=timeout,
                 )
-            if getattr(provider_config, "realtime_calls_json", False):
+            if use_json:
                 return await async_httpx_client.post(
                     url=url,
                     headers=headers,

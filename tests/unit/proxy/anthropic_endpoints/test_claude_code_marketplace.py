@@ -16,7 +16,8 @@ from unittest.mock import AsyncMock, MagicMock, call
 import httpx
 import pytest
 from fastapi import HTTPException
-from prisma import Base64, models as prisma_models
+from prisma import Base64
+from prisma import models as prisma_models
 from prisma.errors import UniqueViolationError
 from pydantic import ValidationError
 

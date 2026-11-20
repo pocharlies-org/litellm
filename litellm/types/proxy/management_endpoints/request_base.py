@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 from pydantic import ConfigDict, field_validator
 
 from litellm.models.team import BudgetLimitEntry
@@ -17,6 +19,7 @@ class LiteLLM_ObjectPermissionBase(LiteLLMPydanticObjectBase):
     search_tools: list[str] | None = None
     mcp_tool_search_enabled: bool | None = None
     skills: list[str] | None = None
+    apps: Sequence[str] | None = None
 
 
 class GenerateRequestBase(LiteLLMPydanticObjectBase):
