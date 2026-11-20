@@ -4603,7 +4603,11 @@ async def test_view_spend_logs_bounds_row_count(client, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_view_spend_logs_session_pagination_keeps_owner_filters_and_dates(client, monkeypatch):
+async def test_view_spend_logs_session_pagination_keeps_owner_filters_and_dates(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, rust_auth_stores: RustAuthStores
+) -> None:
+    owner_key_hash: Final = hash_token_if_needed("sk-owner-key")
+    rust_auth_stores.key.rows[owner_key_hash] = {"token": owner_key_hash, "user_id": "owner-a"}
     rows = [
         {
             "id": f"row-{index}",
@@ -4710,8 +4714,9 @@ async def test_view_spend_logs_session_pagination_keeps_owner_filters_and_dates(
             },
             headers={"Authorization": "Bearer sk-test"},
         )
-        assert response.status_code == 200
+        assert response.status_code == 200, response.text
         assert [row["id"] for row in response.json()] == ["row-2"]
+        assert rust_auth_stores.key.lookups == [(owner_key_hash, False)]
         assert mock_prisma_client.db.captured_kwargs == {
             "where": {
                 "startTime": {

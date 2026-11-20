@@ -230,7 +230,7 @@ describe("CustomerBudgetGroups", () => {
     await user.click(primary.getByRole("button", { name: "Add limit" }));
     expect(limitsFor("Standard").getByRole("spinbutton", { name: "Spend limit (USD)" })).toHaveValue(0);
     await user.click(screen.getByRole("combobox", { name: "Group 1 at the cap" }));
-    await user.click(await screen.findByRole("option", { name: "Pause, they can request more" }));
+    await user.click(await screen.findByRole("option", { name: "Pause, allow increase requests" }));
     await user.click(screen.getByRole("button", { name: "Add budget group" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Group name 3" }), { target: { value: "New" } });
     fireEvent.change(limitsFor("New").getByRole("spinbutton", { name: "Spend limit (USD)" }), {
