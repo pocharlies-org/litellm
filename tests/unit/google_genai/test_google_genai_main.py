@@ -724,10 +724,17 @@ class ContentFailureRecorder(CustomLogger):
         super().__init__()
         self.calls: tuple[str, ...] = ()
         self.asynchronous_calls: tuple[str, ...] = ()
+        self.billing: tuple[tuple[object, object, object], ...] = ()
         self.logged: Final = Event()
 
     def log_failure_event(self, kwargs: dict[str, object], response_obj: object, start_time: object, end_time: object) -> None:
         self.calls = (*self.calls, str(kwargs["call_type"]))
+        payload: Final = kwargs.get("standard_logging_object")
+        if isinstance(payload, dict):
+            self.billing = (
+                *self.billing,
+                (payload.get("response_cost"), payload.get("prompt_tokens"), payload.get("completion_tokens")),
+            )
         self.logged.set()
 
     async def async_log_failure_event(
@@ -1108,11 +1115,15 @@ async def test_builtin_content_adapter_logs_only_failure_for_a_reply_it_cannot_t
     failure: Final = ContentFailureRecorder()
     request: Final = dict(
         model="hosted_vllm/grok", contents=[{"parts": [{"text": "hello"}]}], api_base=_CHAT_UPSTREAM, api_key="k",
+        input_cost_per_token=0.125, output_cost_per_token=0.25,
         success_callback=[success.async_log_success_event if is_async else success.log_success_event],
         failure_callback=[failure.log_failure_event],
     )
+    billed_reply: Final = {**_CHAT_BODY, "choices": [], "usage": {
+        "prompt_tokens": 3, "completion_tokens": 7, "total_tokens": 10,
+    }}
     with respx.mock() as upstream:
-        route: Final = upstream.post(f"{_CHAT_UPSTREAM}/chat/completions").respond(200, json={**_CHAT_BODY, "choices": []})
+        route: Final = upstream.post(f"{_CHAT_UPSTREAM}/chat/completions").respond(200, json=billed_reply)
         with pytest.raises(litellm.APIConnectionError, match="no choices found"):
             _ = await litellm.agenerate_content(**request) if is_async else litellm.generate_content(**request)
         await drain_logging_tasks()
@@ -1120,6 +1131,7 @@ async def test_builtin_content_adapter_logs_only_failure_for_a_reply_it_cannot_t
         deferred_logging_executor.drain_newest_first()
     assert route.call_count == 1
     assert failure.calls == (("agenerate_content",) if is_async else ("generate_content",))
+    assert failure.billing == ((2.125, 3, 7),)
     assert success.call_ids == ()
 
 

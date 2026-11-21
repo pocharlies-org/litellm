@@ -49,7 +49,13 @@ def _finish_adapter_response(
             model=logging_obj.model,
             llm_provider="",
         )
-    result: Final = GOOGLE_GENAI_ADAPTER.translate_completion_to_generate_content(response)
+    try:
+        result: Final = GOOGLE_GENAI_ADAPTER.translate_completion_to_generate_content(response)
+    except ValueError:
+        billed_round: Final = logging_obj.served_round(response)
+        if billed_round is not None:
+            logging_obj.record_served_rounds_for_failure((billed_round,))
+        raise
     logging_obj.record_bridged_model_response(response)
     return result
 
