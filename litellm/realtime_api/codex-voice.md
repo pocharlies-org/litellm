@@ -109,8 +109,11 @@ Signed handles and the private gateway continue to work independently.
 Configure these values on each host before deploying:
 
 - `LITELLM_CODEX_VOICE_KEY_SHA256`: SHA-256 of the exact personal virtual
-  key used by Codex, without the Bearer prefix. The key must belong to
-  `staticduo` and have access to `chatgpt-staticduo/gpt-live-1.1-codex`.
+  key used by Codex, without the Bearer prefix. The key must have access to
+  `chatgpt-staticduo/gpt-live-1.1-codex`.
+- `LITELLM_CODEX_VOICE_OWNER_ID`: the exact LiteLLM user ID that owns the key.
+  Defaults to `staticduo` when unset. Set it on hosts where the same operator
+  has a different internal user ID. An empty value disables admission.
 - `LITELLM_CODEX_VOICE_PROFILE`: `fedora-staticduo` selects
   `staticduo.json`; `nas-default` selects `auth.json` in
   `CHATGPT_TOKEN_DIR`.

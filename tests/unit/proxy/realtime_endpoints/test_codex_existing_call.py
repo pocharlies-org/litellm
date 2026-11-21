@@ -18,8 +18,10 @@ from litellm.llms.chatgpt.common_utils import OPENAI_AUTH_CLAIM_KEY
 from litellm.proxy import proxy_server
 from litellm.proxy._types import LitellmUserRoles, UserAPIKeyAuth
 from litellm.proxy.auth import user_api_key_auth
+from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
 from litellm.proxy.realtime_endpoints import codex_existing_call
 from litellm.realtime_api import existing_call_transport
+from tests.unit.proxy._prisma import prisma_with_empty_config
 
 _KEY: Final = "sk-synthetic-codex-voice"
 _KEY_DIGEST: Final = sha256(_KEY.encode()).hexdigest()
@@ -27,6 +29,7 @@ _PATH: Final = "/v1/live/rtc_test_x-Y2"
 _MODEL: Final = "chatgpt-staticduo/gpt-live-1.1-codex"
 _ACCOUNT: Final = "test-account"
 _USER: Final = "test-user"
+_FEDORA_OWNER_ID: Final = "f006a36d-25f7-4bc5-a980-c32787b1a251"
 _EXPIRES_AT: Final = 1_800_000_000
 _PROVIDER_EVENT: Final = '{"type":"session.created"}'
 
@@ -64,6 +67,7 @@ def provider_connect(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Mock:
     monkeypatch.setenv("LITELLM_CODEX_VOICE_KEY_SHA256", _KEY_DIGEST)
     monkeypatch.setenv("LITELLM_CODEX_VOICE_IDENTITY_SHA256", _identity_digest(_ACCOUNT, _USER))
     monkeypatch.setenv("LITELLM_CODEX_VOICE_PROFILE", "fedora-staticduo")
+    monkeypatch.delenv("LITELLM_CODEX_VOICE_OWNER_ID", raising=False)
     monkeypatch.setattr(proxy_server, "general_settings", {})
     monkeypatch.setattr(proxy_server, "llm_router", None)
     monkeypatch.setattr(proxy_server, "llm_model_list", None)
@@ -113,6 +117,18 @@ def _assert_denied(path: str, key: str, close_code: int) -> None:
     assert rejected.value.code == close_code
 
 
+def _seed_virtual_key(monkeypatch: pytest.MonkeyPatch, owner: str) -> None:
+    cache: Final = UserApiKeyCache()
+    key: Final = UserAPIKeyAuth(
+        token=_KEY_DIGEST, api_key=_KEY_DIGEST, user_id=owner, user_role=LitellmUserRoles.PROXY_ADMIN, models=[_MODEL]
+    )
+    cache.set_cache(_KEY_DIGEST, key, model_type=UserAPIKeyAuth)
+    monkeypatch.setattr(proxy_server, "user_api_key_cache", cache)
+    monkeypatch.setattr(proxy_server, "prisma_client", prisma_with_empty_config())
+    monkeypatch.setattr(proxy_server, "master_key", "sk-synthetic-master")
+    monkeypatch.setattr(proxy_server, "user_custom_auth", None)
+
+
 @pytest.mark.parametrize(
     ("profile", "filename", "other_filename"),
     (("fedora-staticduo", "staticduo.json", "auth.json"), ("nas-default", "auth.json", "staticduo.json")),
@@ -145,6 +161,51 @@ def test_existing_call_uses_the_pinned_profile_and_unmodified_call_id(
         ("ChatGPT-Account-Id", _ACCOUNT),
         ("OpenAI-Alpha", "quicksilver=v2"),
     )
+
+
+@pytest.mark.parametrize(
+    ("configured_owner", "key_owner"),
+    (
+        pytest.param(None, "staticduo", id="default-owner"),
+        pytest.param(_FEDORA_OWNER_ID, _FEDORA_OWNER_ID, id="configured-internal-owner"),
+    ),
+)
+def test_existing_call_accepts_the_expected_virtual_key_owner(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    provider_connect: Mock,
+    configured_owner: str | None,
+    key_owner: str,
+) -> None:
+    if configured_owner is not None:
+        monkeypatch.setenv("LITELLM_CODEX_VOICE_OWNER_ID", configured_owner)
+    _seed_virtual_key(monkeypatch, key_owner)
+    _ = _write_profile(tmp_path / "staticduo.json", _ACCOUNT, _USER)
+
+    client: Final = TestClient(proxy_server.app)
+    with client.websocket_connect(_PATH, headers={"Authorization": f"Bearer {_KEY}"}) as websocket:
+        assert websocket.receive_text() == _PROVIDER_EVENT
+
+    provider_connect.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "configured_owner",
+    (
+        pytest.param(_FEDORA_OWNER_ID, id="default-owner-does-not-match-explicit-id"),
+        pytest.param(" staticduo ", id="owner-id-is-not-normalized"),
+        pytest.param("", id="empty-value-does-not-fall-back-to-default"),
+    ),
+)
+def test_existing_call_rejects_the_default_owner_when_an_owner_setting_does_not_match(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, provider_connect: Mock, configured_owner: str
+) -> None:
+    monkeypatch.setenv("LITELLM_CODEX_VOICE_OWNER_ID", configured_owner)
+    _seed_virtual_key(monkeypatch, "staticduo")
+    _ = _write_profile(tmp_path / "staticduo.json", _ACCOUNT, _USER)
+
+    _assert_denied(_PATH, _KEY, 1008)
+    provider_connect.assert_not_called()
 
 
 @pytest.mark.parametrize(
