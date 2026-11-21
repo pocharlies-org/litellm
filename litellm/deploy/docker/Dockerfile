@@ -204,11 +204,9 @@ ENV LITELLM_RELEASE_TAG=${LITELLM_RELEASE_TAG}
 
 USER root
 
-# The base image only configures Chainguard's authenticated apk repo, which
-# requires an enterprise subscription. Add the public Wolfi repo so `apk add`
-# also works for anyone installing extra packages into a running container.
+# Use only the public Wolfi apk repo in the runtime image.
 # https://github.com/BerriAI/litellm/issues/33518
-RUN echo "https://packages.wolfi.dev/os" >> /etc/apk/repositories
+RUN printf '%s\n' 'https://packages.wolfi.dev/os' > /etc/apk/repositories
 
 RUN for i in 1 2 3; do \
       apk add --no-cache bash openssl libssl3 tzdata nodejs python-3.13=3.13.15-r4 libsndfile libatomic libevent nginx && break; \
