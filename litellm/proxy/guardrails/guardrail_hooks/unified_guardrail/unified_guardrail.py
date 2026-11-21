@@ -1370,10 +1370,9 @@ class UnifiedLLMGuardrails(CustomLogger):
                         stream_has_ended = hasattr(
                             endpoint_translation, "_check_streaming_has_ended"
                         ) and endpoint_translation._check_streaming_has_ended(responses_so_far)
-                        if (
-                            pending_end_of_stream_items
-                            or stream_has_ended
-                            or (holds_tool_calls and endpoint_translation.starts_client_tool_call(item))
+                        holds_stream_tail: Final = bool(pending_end_of_stream_items) or stream_has_ended
+                        if holds_stream_tail or (
+                            holds_tool_calls and endpoint_translation.starts_client_tool_call(item)
                         ):
                             pending_end_of_stream_items.append(item)
                         else:
@@ -1390,11 +1389,10 @@ class UnifiedLLMGuardrails(CustomLogger):
                     pending_end_of_stream_items.append(item)
                     continue
 
-                if holds_tool_calls and (
-                    pending_end_of_stream_items
-                    or mappings[CallTypes(call_type)]().starts_client_tool_call(item)
-                    or _ends_stream(mappings[CallTypes(call_type)](), item)
-                ):
+                holds_tool_call_item: Final = holds_tool_calls and (
+                    bool(pending_end_of_stream_items) or mappings[CallTypes(call_type)]().starts_client_tool_call(item)
+                )
+                if holds_tool_call_item or (holds_tool_calls and _ends_stream(mappings[CallTypes(call_type)](), item)):
                     pending_end_of_stream_items.append(item)
                     continue
 
@@ -1562,9 +1560,11 @@ class UnifiedLLMGuardrails(CustomLogger):
                 )
                 end_scan_key: Final = endpoint_translation.get_streaming_scan_key(ended_responses)
                 verdict_settled = True
+                last_scan_covers_stream: Final = not holds_a_tool_call and _is_redundant_scan(
+                    end_scan_key, last_scan_key
+                )
                 if (
-                    not holds_a_tool_call
-                    and _is_redundant_scan(end_scan_key, last_scan_key)
+                    last_scan_covers_stream
                     and not _owes_ended_scan(endpoint_translation, guardrail_to_apply, responses_so_far, last_scan_key)
                     and not background_scan_failed
                 ):

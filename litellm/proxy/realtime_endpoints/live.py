@@ -1642,7 +1642,7 @@ async def _azure_live_session(
 ) -> None:
     import litellm
 
-    arealtime: Final = _REALTIME_CALL.validate_python(getattr(litellm, "_arealtime"))
+    arealtime: Final = _REALTIME_CALL.validate_python(vars(litellm)["_arealtime"])
     metadata: Final = _MAPPING.validate_python(prepared.processed.get("litellm_metadata") or _EMPTY)
     model_info: Final = _MAPPING.validate_python(selected["model_info"])
     await arealtime(
