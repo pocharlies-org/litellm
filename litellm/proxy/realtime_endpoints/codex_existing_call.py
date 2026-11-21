@@ -14,7 +14,7 @@ from starlette.types import Message
 from starlette.websockets import WebSocket
 
 from litellm._logging import verbose_proxy_logger
-from litellm.proxy._types import LitellmUserRoles, UserAPIKeyAuth, hash_token
+from litellm.proxy._types import UserAPIKeyAuth, hash_token
 from litellm.proxy.auth.auth_checks import can_key_call_resolved_model
 from litellm.proxy.auth.user_api_key_auth import get_websocket_api_key, user_api_key_auth_websocket_for_model
 from litellm.proxy.hooks.parallel_request_limiter import (
@@ -61,7 +61,8 @@ def _authorized(auth: UserAPIKeyAuth, digest: str) -> bool:
     return (
         auth.via_virtual_key
         and auth.user_id == _OWNER
-        and auth.user_role != LitellmUserRoles.PROXY_ADMIN
+        and not auth.is_session_token
+        and auth.jwt_claims is None  # pyright: ignore[reportUnknownMemberType]  # only presence of legacy claims matters
         and auth.impersonated_by is None
         and auth.api_key is not None
         and compare_digest(auth.api_key, digest)
