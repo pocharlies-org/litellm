@@ -14252,8 +14252,6 @@ async def _reject_realtime_session(
         await _release_realtime_max_parallel_slot(user_api_key_dict)
 
 
-_CODEX_LIVE_AUTH_DEPENDENCY: Final = Depends(user_api_key_auth_websocket)
-
 reserve_lazy_slot(app, "live")
 reserve_lazy_slot(app, "realtime")
 
@@ -14264,12 +14262,16 @@ reserve_lazy_slot(app, "realtime")
 async def codex_live_sideband_endpoint(
     websocket: WebSocket,
     call_id: str,
-    user_api_key_dict: UserAPIKeyAuth = _CODEX_LIVE_AUTH_DEPENDENCY,
 ) -> None:
-    """Bridge signed Codex live calls into the realtime sideband handler."""
     from litellm.proxy.realtime_endpoints.call_sessions import codex_realtime_sideband
+    from litellm.proxy.realtime_endpoints.codex_existing_call import external_live_sideband
+    from litellm.realtime_api.existing_call_transport import is_provider_call_id
 
-    await codex_realtime_sideband(websocket, call_id, user_api_key_dict)
+    if websocket.scope.get("path") == f"/v1/live/{call_id}" and is_provider_call_id(call_id):
+        await external_live_sideband(websocket, call_id)
+        return
+    auth: Final = await user_api_key_auth_websocket(websocket)
+    await codex_realtime_sideband(websocket, call_id, auth)
 
 
 @app.websocket("/v1/live")

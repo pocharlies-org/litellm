@@ -15,12 +15,13 @@ from unittest.mock import Mock
 import httpx
 import pytest
 import voice_gateway
-from existing_call_transport import ExistingCallAuthorization
 from pydantic import JsonValue, TypeAdapter
 from starlette.testclient import TestClient
 from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketDisconnect
 from voice_gateway import MODEL, VoiceGateway, create_app
+
+from litellm.realtime_api.existing_call_transport import ExistingCallAuthorization
 
 
 def write_profile(

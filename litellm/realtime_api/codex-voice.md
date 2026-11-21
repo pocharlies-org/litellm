@@ -96,3 +96,30 @@ WebRTC signaling and media stay between the client and OpenAI. The gateway
 pins the OAuth identity and requires the dedicated key. Neither check
 identifies the creator of the upstream call. The lab does not book LiteLLM
 usage or reserve a proxy-created call slot for an externally managed call.
+
+## Existing calls on the shared proxy
+
+The standard Desktop sideband URL, `/v1/live/{call_id}`, can also relay the
+original OpenAI ID when the proxy is provisioned for the dedicated personal
+virtual key. The proxy verifies the selected key through its normal
+authentication and model policy, selects the voice account on the server, and
+waits for OpenAI to accept the attachment before accepting the client socket.
+Signed handles and the private gateway continue to work independently.
+
+Configure these values on each host before deploying:
+
+- `LITELLM_CODEX_VOICE_KEY_SHA256`: SHA-256 of the exact personal virtual
+  key used by Codex, without the Bearer prefix. The key must belong to
+  `staticduo` and have access to `chatgpt-staticduo/gpt-live-1.1-codex`.
+- `LITELLM_CODEX_VOICE_PROFILE`: `fedora-staticduo` selects
+  `staticduo.json`; `nas-default` selects `auth.json` in
+  `CHATGPT_TOKEN_DIR`.
+- `LITELLM_CODEX_VOICE_IDENTITY_SHA256`: the expected account and user
+  fingerprint described in the private gateway README. Verify it from the
+  designated OAuth identity; use the same fingerprint on both hosts.
+
+The credential snapshot must be current. The relay reads it without refreshing
+or changing it, and fails closed on an identity or expiry mismatch. The
+externally created call stays on that OpenAI account; the proxy enforces
+admission and concurrency limits but does not create a LiteLLM per-call spend
+record for this attachment. Keep the alias and credential dedicated to voice.
