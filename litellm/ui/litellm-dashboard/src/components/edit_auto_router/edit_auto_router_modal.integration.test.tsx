@@ -2,13 +2,10 @@ vi.mock("@/app/(dashboard)/hooks/models/useModelCostMap", () => ({
   useModelCostMap: () => ({ data: { "typesafe/jev-latest": { litellm_provider: "typesafe", mode: "evaluation" } } }),
 }));
 
-import {
-  openAutoRouterAdvanced,
-  selectAutoRouterOption,
-  withSettledRouterAvailability,
-} from "../../../tests/autoRouterSetup";
+import { openAutoRouterAdvanced, selectAutoRouterOption } from "../../../tests/autoRouterSetup";
+import { defaultScheduler, notifyManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { act, fireEvent, renderWithProviders, screen, waitFor, within, testQueryClient } from "@/../tests/test-utils";
 
@@ -89,6 +86,56 @@ const renderModal = (props: Partial<React.ComponentProps<typeof EditAutoRouterMo
     />,
   );
 
+const availabilityDebounceMs = 300;
+const availabilityTimers = new Map<ReturnType<typeof setTimeout>, () => void>();
+const scheduleTimeout = globalThis.setTimeout;
+const cancelTimeout = globalThis.clearTimeout;
+
+beforeEach(() => {
+  notifyManager.setScheduler(queueMicrotask);
+  vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, delay, ...args) => {
+    if (delay !== availabilityDebounceMs || typeof callback !== "function") {
+      return scheduleTimeout(callback, delay, ...args);
+    }
+    // Keep a real handle for React's cancellation, but deliver the debounce only when the test advances it.
+    const handle = scheduleTimeout(() => undefined, 2 ** 31 - 1);
+    availabilityTimers.set(handle, () => callback(...args));
+    return handle;
+  });
+  vi.spyOn(globalThis, "clearTimeout").mockImplementation((handle) => {
+    if (handle !== undefined) availabilityTimers.delete(handle);
+    cancelTimeout(handle);
+  });
+});
+
+afterEach(() => {
+  for (const handle of availabilityTimers.keys()) cancelTimeout(handle);
+  availabilityTimers.clear();
+  vi.mocked(globalThis.clearTimeout).mockRestore();
+  vi.mocked(globalThis.setTimeout).mockRestore();
+  notifyManager.setScheduler(defaultScheduler);
+});
+
+const settleAvailability = async () => {
+  await act(async () => {
+    for (const [handle, notify] of availabilityTimers) {
+      cancelTimeout(handle);
+      availabilityTimers.delete(handle);
+      notify();
+    }
+  });
+};
+
+const withSettledRouterAvailability = async (changeForm: () => void) => {
+  changeForm();
+  await settleAvailability();
+};
+
+const waitForSaveEnabled = async () => {
+  await settleAvailability();
+  expect(screen.getByText("Save Changes", { selector: "button" })).toBeEnabled();
+};
+
 const savedConfig = () => {
   const [, payload] = modelPatchUpdateCall.mock.calls.at(-1) ?? [];
   return payload?.litellm_params?.complexity_router_config;
@@ -124,7 +171,7 @@ describe("EditAutoRouterModal keyword matching", () => {
     fireEvent.change(screen.getByLabelText("Expected output tokens"), { target: { value: "" } });
     fireEvent.change(screen.getByLabelText("Prediction timeout (ms)"), { target: { value: "" } });
     await user.click(toggle);
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalledOnce());
     expect(savedConfig().cache_aware_routing).toBe(false);
@@ -157,7 +204,7 @@ describe("EditAutoRouterModal keyword matching", () => {
     expect(screen.queryByText("Model Access Groups")).not.toBeInTheDocument();
     openAutoRouterAdvanced("Affinity");
     await user.click(await screen.findByRole("switch", { name: "Pin one model deployment per tier" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
     expect(modelPatchUpdateCall).toHaveBeenLastCalledWith(
@@ -205,9 +252,7 @@ describe("EditAutoRouterModal keyword matching", () => {
     const threshold = screen.getByRole("textbox", { name: "Success threshold" });
     expect(threshold).toHaveValue("0.91");
     fireEvent.change(threshold, { target: { value: raw } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled(), {
-      timeout: 5000,
-    });
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: "Save Changes" }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalledOnce());
     if (raw === "") expect(savedConfig()).not.toHaveProperty("heuristic_v2_success_threshold");
@@ -270,7 +315,7 @@ describe("EditAutoRouterModal keyword matching", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Success threshold" }), { target: { value: "1.1" } });
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
     fireEvent.change(screen.getByRole("textbox", { name: "Success threshold" }), { target: { value: "0.88" } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled());
+    await waitForSaveEnabled();
     await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalledOnce());
     const expected = {
@@ -306,7 +351,7 @@ describe("EditAutoRouterModal keyword matching", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Success threshold" }), { target: { value: "0.88" } });
     await selectAutoRouterOption("Heuristic", "Rule-based");
     expect(screen.queryByRole("textbox", { name: "Success threshold" })).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: "Save Changes" }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalledOnce());
     expect(savedConfig()).toMatchObject({ classifier_type: "heuristic", heuristic_v2_success_threshold: 0.88 });
@@ -322,7 +367,7 @@ describe("EditAutoRouterModal keyword matching", () => {
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Clear Heuristic v2 threshold" }));
     expect(screen.queryByRole("region", { name: "Inactive Heuristic v2 threshold" })).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: "Save Changes" }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalledOnce());
     expect(savedConfig()).not.toHaveProperty("heuristic_v2_success_threshold");
@@ -336,7 +381,7 @@ describe("EditAutoRouterModal keyword matching", () => {
     renderModal();
 
     await screen.findByRole("combobox", { name: "How often to classify" });
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -360,7 +405,7 @@ describe("EditAutoRouterModal keyword matching", () => {
 
     renderModal();
     await screen.findByRole("combobox", { name: "How often to classify" });
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(validateAutoRouterConfig).toHaveBeenCalled());
@@ -395,7 +440,7 @@ describe("EditAutoRouterModal keyword matching", () => {
     );
 
     await screen.findByRole("combobox", { name: "How often to classify" });
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(toast.fromError).toHaveBeenCalled());
@@ -473,7 +518,7 @@ describe("EditAutoRouterModal keyword matching", () => {
     );
     await user.click(await screen.findByText('Create "chargeback"'));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     expect(screen.queryByText("At least one keyword is required")).not.toBeInTheDocument();
   });
 });
@@ -527,7 +572,7 @@ describe("EditAutoRouterModal advanced field round trips", () => {
     await user.click(screen.getByRole("radio", { name: /^Use model ceiling/ }));
     expect(screen.getByRole("radio", { name: /^Use model ceiling/ })).toBeChecked();
     await user.click(screen.getByRole("radio", { name: /^Respect caller budget/ }));
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalledOnce());
 
@@ -551,7 +596,7 @@ describe("EditAutoRouterModal advanced field round trips", () => {
   it("preserves all stored advanced fields through an untouched save", async () => {
     const user = userEvent.setup();
     renderAdvancedModal();
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalledOnce());
     expect(savedConfig()).toMatchObject({
@@ -604,7 +649,7 @@ describe("EditAutoRouterModal classifier context window", () => {
     expect(screen.getByDisplayValue("5")).toBeInTheDocument();
     expect(screen.queryByText("Context Per-Turn Character Limit")).not.toBeInTheDocument();
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -636,7 +681,7 @@ describe("EditAutoRouterModal classifier context window", () => {
     const input = await screen.findByLabelText("Context Window Size");
     fireEvent.change(input, { target: { value: "8" } });
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -682,7 +727,7 @@ describe("EditAutoRouterModal assistant turns", () => {
     await screen.findByText("Include Assistant Turns");
     expect(screen.getByRole("switch", { name: "Include Assistant Turns" })).toBeChecked();
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -697,7 +742,7 @@ describe("EditAutoRouterModal assistant turns", () => {
     await screen.findByText("Include Assistant Turns");
     await user.click(screen.getByRole("switch", { name: "Include Assistant Turns" }));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -732,7 +777,7 @@ describe("EditAutoRouterModal classification frequency", () => {
     openAutoRouterAdvanced("Classification Method");
     expect(await screen.findByRole("combobox", { name: "How often to classify" })).toHaveTextContent("Every request");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -748,7 +793,7 @@ describe("EditAutoRouterModal classification frequency", () => {
       "Once per session",
     );
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -762,7 +807,7 @@ describe("EditAutoRouterModal classification frequency", () => {
     openAutoRouterAdvanced("Classification Method");
     await selectAutoRouterOption("How often to classify", "Once per session");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -776,7 +821,7 @@ describe("EditAutoRouterModal classification frequency", () => {
     openAutoRouterAdvanced("Classification Method");
     await selectAutoRouterOption("How often to classify", "Every request");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -790,7 +835,7 @@ describe("EditAutoRouterModal classification frequency", () => {
     openAutoRouterAdvanced("Classification Method");
     await selectAutoRouterOption("How often to classify", "Every new user message");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -807,7 +852,7 @@ describe("EditAutoRouterModal classification frequency", () => {
       "Every new user message",
     );
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -821,7 +866,7 @@ describe("EditAutoRouterModal classification frequency", () => {
     openAutoRouterAdvanced("Classification Method");
     await selectAutoRouterOption("How often to classify", "Every new user message");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -835,7 +880,7 @@ describe("EditAutoRouterModal classification frequency", () => {
     openAutoRouterAdvanced("Classification Method");
     await selectAutoRouterOption("How often to classify", "Every request");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -867,7 +912,7 @@ describe("EditAutoRouterModal deployment affinity", () => {
     openAutoRouterAdvanced("Affinity");
     expect(await screen.findByRole("switch", { name: "Pin one model deployment per tier" })).toBeChecked();
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -881,7 +926,7 @@ describe("EditAutoRouterModal deployment affinity", () => {
     openAutoRouterAdvanced("Affinity");
     expect(await screen.findByRole("switch", { name: "Pin one model deployment per tier" })).not.toBeChecked();
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -895,7 +940,7 @@ describe("EditAutoRouterModal deployment affinity", () => {
     openAutoRouterAdvanced("Affinity");
     await user.click(await screen.findByRole("switch", { name: "Pin one model deployment per tier" }));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -909,7 +954,7 @@ describe("EditAutoRouterModal deployment affinity", () => {
     openAutoRouterAdvanced("Affinity");
     expect(await screen.findByLabelText("How long a pin survives idle (seconds)")).toHaveValue("300");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -925,7 +970,7 @@ describe("EditAutoRouterModal deployment affinity", () => {
     fireEvent.change(ttl, { target: { value: "300" } });
     fireEvent.blur(ttl);
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -941,7 +986,7 @@ describe("EditAutoRouterModal deployment affinity", () => {
     fireEvent.change(ttl, { target: { value: "" } });
     fireEvent.blur(ttl);
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -957,7 +1002,7 @@ describe("EditAutoRouterModal deployment affinity", () => {
     openAutoRouterAdvanced("Modality Routing");
     expect(await screen.findByRole("switch", { name: "Override session pin for image requests" })).toBeChecked();
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -971,7 +1016,7 @@ describe("EditAutoRouterModal deployment affinity", () => {
     openAutoRouterAdvanced("Modality Routing");
     await user.click(await screen.findByRole("switch", { name: "Override session pin for image requests" }));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -988,7 +1033,7 @@ describe("EditAutoRouterModal deployment affinity", () => {
       "true",
     );
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -1037,7 +1082,7 @@ describe("EditAutoRouterModal custom classifier prompt and fallback", () => {
     expect(await screen.findByRole("button", { name: "Edit custom prompt" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /Route to the default model/ })).toBeChecked();
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -1048,11 +1093,12 @@ describe("EditAutoRouterModal custom classifier prompt and fallback", () => {
 
   it("persists a switch back to the heuristic fallback", async () => {
     const user = userEvent.setup();
-    renderCustomModal();
+    await withSettledRouterAvailability(renderCustomModal);
 
     openAutoRouterAdvanced("Classification Method");
-    await user.click(await screen.findByRole("radio", { name: /Score with the heuristic/ }));
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    const heuristicFallback = screen.getByRole("radio", { name: /Score with the heuristic/ });
+    await withSettledRouterAvailability(() => fireEvent.click(heuristicFallback));
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -1065,7 +1111,7 @@ describe("EditAutoRouterModal custom classifier prompt and fallback", () => {
 
     openAutoRouterAdvanced("Classification Method");
     await user.click(await screen.findByRole("button", { name: "Reset to default" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -1126,7 +1172,7 @@ describe("EditAutoRouterModal default model", () => {
     const user = userEvent.setup();
     renderWithStoredPin("out-of-band-default");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(await screen.findByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -1150,7 +1196,7 @@ describe("EditAutoRouterModal default model", () => {
     const select = await screen.findByRole("combobox", { name: "Default model" });
     expect(select).toHaveValue(STORED_CONFIG.tiers.MEDIUM[0]);
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
     expect(savedConfig()).toMatchObject({ default_model: STORED_CONFIG.tiers.MEDIUM[0] });
@@ -1167,7 +1213,7 @@ describe("EditAutoRouterModal default model", () => {
     const select = await screen.findByRole("combobox", { name: "Default model" });
     expect(select).toHaveValue("");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
     expect(savedConfig()).not.toHaveProperty("default_model");
@@ -1185,7 +1231,7 @@ describe("EditAutoRouterModal default model", () => {
     const select = await screen.findByRole("combobox", { name: "Default model" });
     expect(select).toHaveValue("claude-sonnet-4");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
     expect(savedConfig()).toMatchObject({ default_model: "claude-sonnet-4" });
@@ -1218,7 +1264,7 @@ describe("EditAutoRouterModal default model", () => {
     const select = await screen.findByRole("combobox", { name: "Default model" });
     expect(select).toHaveValue("blob-pin");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
     expect(savedConfig()).toMatchObject({ default_model: "blob-pin" });
@@ -1228,12 +1274,9 @@ describe("EditAutoRouterModal default model", () => {
   // though the backend raises on it. The block keeps that failure at save time instead of init.
   it("blocks a save when neither the tiers nor a pin give the backend a default", async () => {
     const user = userEvent.setup();
-    renderWithProviders(
-      <EditAutoRouterModal
-        isVisible
-        onCancel={vi.fn()}
-        onSuccess={vi.fn()}
-        modelData={{
+    await withSettledRouterAvailability(() =>
+      renderModal({
+        modelData: {
           ...MODEL_DATA,
           litellm_params: {
             ...MODEL_DATA.litellm_params,
@@ -1242,13 +1285,11 @@ describe("EditAutoRouterModal default model", () => {
               tiers: { SIMPLE: [], MEDIUM: [], COMPLEX: ["complex-model"], REASONING: [] },
             },
           },
-        }}
-        accessToken="token"
-        userRole="Admin"
-      />,
+        },
+      }),
     );
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(await screen.findByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(toast.fromError).toHaveBeenCalledWith(expect.stringContaining("Simple or Medium tier")));
@@ -1262,7 +1303,7 @@ describe("EditAutoRouterModal default model", () => {
     const select = await screen.findByRole("combobox", { name: "Default model" });
     expect(select).toHaveValue("");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
     expect(savedDefaultModel()).toBe(STORED_CONFIG.tiers.MEDIUM[0]);
@@ -1306,9 +1347,9 @@ describe("EditAutoRouterModal plan-mode minimum tier", () => {
 
   it("preserves a stored tier through an untouched open-and-save", async () => {
     const user = userEvent.setup();
-    renderWithStoredTier("MEDIUM");
+    await withSettledRouterAvailability(() => renderWithStoredTier("MEDIUM"));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(await screen.findByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -1317,11 +1358,12 @@ describe("EditAutoRouterModal plan-mode minimum tier", () => {
 
   it("turning the override off removes the stored tier from the saved config", async () => {
     const user = userEvent.setup();
-    renderWithStoredTier("MEDIUM");
+    await withSettledRouterAvailability(() => renderWithStoredTier("MEDIUM"));
     await openPlanModePanel(user);
-    await user.click(await screen.findByRole("switch", { name: "Route plan-mode requests to a minimum tier" }));
+    const override = screen.getByRole("switch", { name: "Route plan-mode requests to a minimum tier" });
+    await withSettledRouterAvailability(() => fireEvent.click(override));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -1376,7 +1418,7 @@ describe("EditAutoRouterModal with a stored custom tier set", () => {
     renderCustomModal();
 
     await screen.findByText("SECURITY_REVIEW Tier");
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
 
@@ -1394,7 +1436,7 @@ describe("EditAutoRouterModal with a stored custom tier set", () => {
     renderCustomModal();
 
     await screen.findByText("SECURITY_REVIEW Tier");
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
 
@@ -1438,7 +1480,7 @@ describe("EditAutoRouterModal prompt compression", () => {
 
     openAutoRouterAdvanced("Compression");
     await user.click(screen.getAllByRole("button", { name: "Clear" })[0]);
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() =>
@@ -1473,7 +1515,7 @@ describe("EditAutoRouterModal prompt compression", () => {
     await user.click(screen.getAllByRole("button", { name: "Clear" })[0]);
     await user.click(screen.getByRole("combobox", { name: "Routing decision compression" }));
     await user.click(screen.getByRole("option", { name: "None (no compression)" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -1484,7 +1526,7 @@ describe("EditAutoRouterModal prompt compression", () => {
     const user = userEvent.setup();
     renderWithStoredCompression();
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(await screen.findByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -1500,7 +1542,7 @@ describe("EditAutoRouterModal prompt compression", () => {
     const user = userEvent.setup();
     await withSettledRouterAvailability(() => renderWithStoredCompression(stored));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(await screen.findByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -1534,7 +1576,7 @@ describe("EditAutoRouterModal prompt compression", () => {
       auto_router_model_compression: "none",
     });
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(await screen.findByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -1581,7 +1623,7 @@ describe("EditAutoRouterModal classifier vision", () => {
     expect(screen.getByRole("switch", { name: "Use images for classification" })).toBeChecked();
     expect(screen.getByLabelText("Maximum images per request")).toHaveValue("2");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -1594,7 +1636,7 @@ describe("EditAutoRouterModal classifier vision", () => {
 
     openAutoRouterAdvanced("Classification Method");
     await user.click(screen.getByRole("switch", { name: "Use images for classification" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled());
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
@@ -1608,8 +1650,8 @@ describe("EditAutoRouterModal availability checks", () => {
     modelPatchUpdateCall.mockClear();
     vi.mocked(apiClient.post).mockResolvedValue({ allowances: [], error: null });
     const user = userEvent.setup();
-    renderModal();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled());
+    await withSettledRouterAvailability(renderModal);
+    await waitForSaveEnabled();
     let complete: ((result: unknown) => void) | undefined;
     vi.mocked(apiClient.post).mockImplementationOnce(
       () =>
@@ -1621,14 +1663,16 @@ describe("EditAutoRouterModal availability checks", () => {
     fireEvent.change(screen.getByLabelText("Definition for tier 1"), { target: { value: "Custom definition" } });
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Save Changes" }));
-    await waitFor(() => expect(complete).toBeDefined());
+    await settleAvailability();
+    expect(complete).toBeDefined();
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
     expect(modelPatchUpdateCall).not.toHaveBeenCalled();
     await act(async () => complete?.({ allowances: [], error: "Custom tiers have no available allowance" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Custom tiers have no available allowance");
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Restore defaults" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled());
+    const restoreDefaults = screen.getByRole("button", { name: "Restore defaults" });
+    await withSettledRouterAvailability(() => fireEvent.click(restoreDefaults));
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: "Save Changes" }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalledOnce());
   });
@@ -1665,7 +1709,7 @@ describe("EditAutoRouterModal deployed decision classifier", () => {
       openAutoRouterAdvanced("Classification Method");
       expect(screen.queryByLabelText("Classifier Model")).not.toBeInTheDocument();
       fireEvent.change(screen.getByLabelText("Classifier Timeout (ms)"), { target: { value: "4500" } });
-      await waitFor(() => expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled());
+      await waitForSaveEnabled();
       await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
       await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalled());
       expect(savedConfig().opensource_classifier_config).toEqual(

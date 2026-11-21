@@ -60,7 +60,7 @@ vi.mock("@/hooks/useWorker", () => ({
 import { useUIConfig } from "@/app/(dashboard)/hooks/uiConfig/useUIConfig";
 import { getCookieFromDocument } from "@/utils/cookieUtils";
 import { isJwtExpired } from "@/utils/jwtUtils";
-import { exchangeLoginCode } from "@/components/networking";
+import { exchangeLoginCode, getProxyBaseUrl } from "@/components/networking";
 
 const createQueryClient = () =>
   new QueryClient({
@@ -373,6 +373,23 @@ describe("LoginPage", () => {
       expect(mockReplace).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["https://api.example/litellm/login/resume", "https://api.example/litellm/login/resume"],
+      ["https://other.example/litellm/login/resume", "/ui"],
+      ["https://api.example/login/resume", "/ui"],
+      ["https://api.example/litellm/login/resume?redirect_to=https://other.example", "/ui"],
+    ])("restricts backend login continuation for %s", async (redirectUrl, expectedUrl) => {
+      vi.mocked(getProxyBaseUrl).mockReturnValueOnce("https://api.example/litellm");
+      mockMutate.mockImplementation((_input, options) => options.onSuccess({ redirect_url: redirectUrl }));
+      renderLogin();
+      await screen.findByRole("heading", { name: "Login" });
+      fireEvent.change(screen.getByLabelText("Username"), { target: { value: "admin" } });
+      fireEvent.change(screen.getByLabelText("Password"), { target: { value: "test-password" } });
+      fireEvent.click(screen.getByRole("button", { name: "Login", exact: true }));
+
+      await waitFor(() => expect(mockAssignDocument).toHaveBeenCalledWith(expectedUrl));
+    });
+
     it.each(["https://untrusted.example/ui/", "javascript://localhost/%0Aalert(1)"])(
       "rejects an unsafe server-provided login redirect %j",
       async (redirectUrl) => {
@@ -397,6 +414,17 @@ describe("LoginPage", () => {
         expect(mockReplaceDocument).toHaveBeenCalledWith(new URL("/ui/teams/", window.location.origin).href),
       );
       expect(mockReplace).not.toHaveBeenCalled();
+    });
+
+    it("shows the login form when the backend requests continuation despite an existing dashboard token", async () => {
+      window.location.search = "?resume=1";
+      vi.mocked(getCookieFromDocument).mockReturnValue("valid-session");
+      vi.mocked(isJwtExpired).mockReturnValue(false);
+      renderLogin();
+
+      expect(await screen.findByRole("button", { name: "Login", exact: true })).toBeInTheDocument();
+      expect(mockReplaceDocument).not.toHaveBeenCalled();
+      expect(mockAssignDocument).not.toHaveBeenCalled();
     });
 
     it.each(["/\\attacker.example/ui/", "javascript://localhost/%0Aalert(1)"])(

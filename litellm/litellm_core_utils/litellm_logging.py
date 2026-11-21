@@ -1068,6 +1068,7 @@ class Logging(LiteLLMLoggingBaseClass):
     custom_cost_per_token: CostPerToken | None = None
     custom_cost_per_second: float | None = None
     custom_model_info: ModelInfo | None = None
+    use_registered_deployment_pricing: bool = True
     replaced_global_callback_keys: frozenset[str] = frozenset()
     stream_options = None
     litellm_request_debug: bool = False
@@ -1544,7 +1545,7 @@ class Logging(LiteLLMLoggingBaseClass):
         cost-map entry, return the original id so the configured pricing is
         still found.
         """
-        if not hasattr(self, "litellm_params"):
+        if not self.use_registered_deployment_pricing or not hasattr(self, "litellm_params"):
             return None
         return _priced_router_model_id(
             self.litellm_params  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]  # Logging.litellm_params is untyped
@@ -3075,6 +3076,7 @@ class Logging(LiteLLMLoggingBaseClass):
         return use_custom_pricing_for_model(
             litellm_params=getattr(self, "litellm_params", None),
             deployment_model=self.get_deployment_model_for_cost() or self.model,
+            use_registered_deployment_pricing=self.use_registered_deployment_pricing,
         )
 
     def _prompt_for_cost_calculation(self) -> str:
@@ -3108,6 +3110,8 @@ class Logging(LiteLLMLoggingBaseClass):
             return None
         if isinstance(result, ModelResponse) or not isinstance(result, (BaseModel, dict)):
             return None
+        if isinstance(result, dict) and self.bridged_model_response is not None:
+            return self.bridged_model_response
         try:
             import httpx
 
@@ -3783,6 +3787,8 @@ class Logging(LiteLLMLoggingBaseClass):
         if call_type in (CallTypes.generate_content.value, CallTypes.agenerate_content.value):
             if isinstance(result, ModelResponse):
                 return result
+            if self.bridged_model_response is not None:
+                return self.bridged_model_response
             return self._handle_non_streaming_google_genai_generate_content_response_logging(result=result)
         if call_type in (CallTypes.asend_message.value, CallTypes.send_message.value):
             return self._handle_a2a_response_logging(result=result)
@@ -6480,10 +6486,7 @@ class Logging(LiteLLMLoggingBaseClass):
         self.served_agentic_follow_up = True
 
     def record_bridged_model_response(self, response: ModelResponse) -> None:
-        """The chat completion a /v1/messages response was translated from.
-
-        The Anthropic shape served to the caller has no field for reasoning tokens, so the spend
-        row is built from this response rather than re-parsed from the served body."""
+        """Keep the provider response so pricing and logs retain fields the translated body omits."""
         self.bridged_model_response = response
 
     def record_bridged_chat_request(
@@ -8069,7 +8072,10 @@ def _registered_deployment_has_pricing(model_info: Mapping[str, object]) -> bool
 
 
 def use_custom_pricing_for_model(
-    litellm_params: Mapping[str, object] | None, deployment_model: str | None = None
+    litellm_params: Mapping[str, object] | None,
+    deployment_model: str | None = None,
+    *,
+    use_registered_deployment_pricing: bool = True,
 ) -> bool:
     """
     Check if the model uses custom pricing
@@ -8107,7 +8113,7 @@ def use_custom_pricing_for_model(
                 and _same_model_identity(model_id, requested_model)
             ):
                 continue
-            if _registered_deployment_has_pricing(model_info):
+            if use_registered_deployment_pricing and _registered_deployment_has_pricing(model_info):
                 return True
 
     return False

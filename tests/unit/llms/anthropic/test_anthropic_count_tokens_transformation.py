@@ -32,6 +32,7 @@ from litellm.llms.azure_ai.anthropic.count_tokens.transformation import (
     AzureAIAnthropicCountTokensConfig,
 )
 from litellm.llms.azure_ai.anthropic.messages_transformation import AzureAnthropicMessagesConfig
+from litellm.llms.azure_ai.anthropic.transformation import AzureAnthropicConfig
 from litellm.types.router import GenericLiteLLMParams
 from litellm.types.utils import CountContextManagement, TokenCountMessagesFormat, TokenCountResponse
 from litellm.constants import ANTHROPIC_TOKEN_COUNTING_BETA_VERSION
@@ -1036,7 +1037,7 @@ async def test_counter_sends_the_tools_chat_inference_makes_from_tool_search_and
     tools: list[dict[str, JsonValue]],
 ) -> None:
     messages: Final[list[dict[str, JsonValue]]] = [{"role": "user", "content": "Who owns the north region account?"}]
-    config: Final = AnthropicConfig()
+    config: Final = AzureAnthropicConfig() if counter_type is AzureAIAnthropicTokenCounter else AnthropicConfig()
     inference: Final = config.transform_request(
         model="claude-opus-5-5",
         messages=deepcopy(messages),
@@ -1048,6 +1049,7 @@ async def test_counter_sends_the_tools_chat_inference_makes_from_tool_search_and
     result, bodies = await _counted_body(counter_type, count_endpoint, messages, tools, "openai")
 
     assert result is not None
+    assert (result.error, result.total_tokens) == (False, 31)
     assert [body.get("tools") for body in bodies] == [inference["tools"]]
 
 

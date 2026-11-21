@@ -23,7 +23,7 @@ import { useZodForm } from "@/lib/forms/useZodForm";
 import { clearTokenCookies, getCookieFromDocument } from "@/utils/cookieUtils";
 import { isJwtExpired } from "@/utils/jwtUtils";
 import { consumeReturnUrl, getLoginUrl, getReturnUrl, isValidReturnUrl } from "@/utils/returnUrlUtils";
-import { navigateToUiPage } from "@/utils/uiNavigation";
+import { navigateAfterPasswordLogin, navigateToUiPage } from "@/utils/uiNavigation";
 import { CircleAlert, Info, TriangleAlert, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
@@ -152,7 +152,7 @@ function LoginPageContent() {
     }
 
     const rawToken = getCookieFromDocument("token");
-    if (rawToken && !isJwtExpired(rawToken)) {
+    if (params.get("resume") !== "1" && rawToken && !isJwtExpired(rawToken)) {
       // User already logged in - redirect to return URL or default
       navigateToUiPage(consumeReturnUrl(getRuntimeBackendBaseUrl()) ?? "/ui", true);
       return;
@@ -189,8 +189,7 @@ function LoginPageContent() {
             // Stay on the CP's UI — proxyBaseUrl already points at the worker
             navigateToUiPage("/ui/?login=success");
           } else {
-            // Normal (non-control-plane) login — follow the server's redirect
-            navigateToUiPage(consumeReturnUrl(getRuntimeBackendBaseUrl()) ?? data.redirect_url);
+            navigateAfterPasswordLogin(data.redirect_url, consumeReturnUrl(getRuntimeBackendBaseUrl()));
           }
         },
         onError: () => {

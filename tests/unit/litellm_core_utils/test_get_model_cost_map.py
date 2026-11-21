@@ -415,6 +415,25 @@ def test_install_hands_the_fallback_rules_to_the_generalization_lookup():
 
 
 @pytest.mark.usefixtures("own_model_cost")
+def test_reading_the_installed_catalog_preserves_fallback_routing() -> None:
+    rules: Final = [
+        {"name": "snapshot-route", "pattern": "^lit-snapshot-route-", "model_info": {"litellm_provider": "openai"}}
+    ]
+    previous: Final = get_fallback_generalization_rules()
+    try:
+        assert isinstance(
+            install_model_cost_map(_document_with(**{FALLBACK_GENERALIZATIONS_KEY: {"rules": rules}})),
+            ModelCostMapReloaded,
+        )
+        assert match_routing_generalization("lit-snapshot-route-1") == "openai"
+
+        assert "gpt-4o" in GetModelCostMap.loaded_model_cost_map()
+        assert match_routing_generalization("lit-snapshot-route-1") == "openai"
+    finally:
+        set_fallback_generalizations(previous)
+
+
+@pytest.mark.usefixtures("own_model_cost")
 @pytest.mark.parametrize("value", ["mirrored 2026-11-30", None, [1, 2], 5], ids=["string", "null", "list", "number"])
 def test_a_document_with_a_top_level_value_that_is_not_a_row_changes_nothing(value: object):
     installed: Final = litellm.model_cost

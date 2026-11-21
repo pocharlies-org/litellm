@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 
+import litellm
 from litellm.google_genai.streaming_iterator import (
     AsyncGoogleGenAIGenerateContentStreamingIterator,
     GoogleGenAIGenerateContentStreamingIterator,
@@ -16,6 +17,23 @@ from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLogging
 from litellm.responses.streaming_iterator import drain_logging_tasks
 from litellm.types.passthrough_endpoints.pass_through_endpoints import EndpointType
 from tests.unit.litellm_core_utils.weakly_parked_logger import weakly_parked_logger
+
+
+_STREAM_MODEL: Final = "gemini-stream-logging-test"
+
+
+@pytest.fixture
+def priced_stream_model() -> None:
+    litellm.register_model(
+        model_cost={
+            f"gemini/{_STREAM_MODEL}": {
+                "litellm_provider": "gemini",
+                "mode": "chat",
+                "input_cost_per_token": 0.001,
+                "output_cost_per_token": 0.002,
+            }
+        },
+    )
 
 
 class _SuccessRecorder(CustomLogger):
@@ -33,7 +51,7 @@ def _logging_obj(
     start_time: datetime = datetime(2026, 10, 9, 12, 0, 0), recorder: CustomLogger | None = None
 ) -> LiteLLMLoggingObj:
     logging_obj: Final = LiteLLMLoggingObj(
-        model="gemini-3.1-flash",
+        model=_STREAM_MODEL,
         messages=[{"role": "user", "content": "hi"}],
         stream=True,
         call_type="agenerate_content_stream",
@@ -43,7 +61,7 @@ def _logging_obj(
         dynamic_async_success_callbacks=[recorder] if recorder else None,
     )
     logging_obj.update_environment_variables(
-        model="gemini-3.1-flash",
+        model=_STREAM_MODEL,
         user="",
         optional_params={},
         litellm_params={"custom_llm_provider": "gemini"},
@@ -221,12 +239,13 @@ def _gemini_event(text: str, finish_reason: str | None = None) -> str:
     payload: Final = {
         "candidates": [{**candidate, "finishReason": finish_reason} if finish_reason else candidate],
         "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 2, "totalTokenCount": 5},
-        "modelVersion": "gemini-3.1-flash",
+        "modelVersion": _STREAM_MODEL,
     }
     return f"data: {json.dumps(payload)}\n\n"
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("priced_stream_model")
 async def test_async_stream_logs_its_first_chunk_time_measured_from_the_call_start():
     call_start: Final = datetime(2026, 10, 9, 12, 0, 0)
     recorder: Final = _SuccessRecorder()
@@ -234,7 +253,7 @@ async def test_async_stream_logs_its_first_chunk_time_measured_from_the_call_sta
     response: Final = httpx.Response(200, content=(_gemini_event("Hel") + _gemini_event("lo", "STOP")).encode())
     iterator: Final = AsyncGoogleGenAIGenerateContentStreamingIterator(
         response=response,
-        model="gemini-3.1-flash",
+        model=_STREAM_MODEL,
         logging_obj=logging_obj,
         generate_content_provider_config=MagicMock(),
         litellm_metadata={},
@@ -252,12 +271,13 @@ async def test_async_stream_logs_its_first_chunk_time_measured_from_the_call_sta
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("priced_stream_model")
 async def test_async_stream_success_log_survives_garbage_collection_while_its_callback_is_pending():
     async with weakly_parked_logger() as logger:
         response: Final = httpx.Response(200, content=(_gemini_event("Hel") + _gemini_event("lo", "STOP")).encode())
         iterator: Final = AsyncGoogleGenAIGenerateContentStreamingIterator(
             response=response,
-            model="gemini-3.1-flash",
+            model=_STREAM_MODEL,
             logging_obj=_logging_obj(recorder=logger),
             generate_content_provider_config=MagicMock(),
             litellm_metadata={},

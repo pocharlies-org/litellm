@@ -81,7 +81,7 @@ async def test_concurrent_realtime_releases_update_redis_without_lost_decrement(
 
 @pytest.mark.asyncio
 async def test_realtime_lease_redis_renewal_is_atomic_and_does_not_resurrect(isolated_test_redis):
-    from litellm.proxy.hooks.parallel_request_limiter_v3 import PARALLEL_RENEW_SCRIPT
+    from litellm.proxy.hooks.parallel_request_limiter_v3 import _PARALLEL_RENEW_SCRIPT
 
     client = isolated_test_redis.init_async_client()
     first_key = isolated_test_redis.check_and_fix_namespace("first")
@@ -89,7 +89,7 @@ async def test_realtime_lease_redis_renewal_is_atomic_and_does_not_resurrect(iso
     now = (await client.time())[0]
     await client.zadd(first_key, {"owner": now - 10, "other": now})
     await client.zadd(second_key, {"owner": now - PARALLEL_REQUEST_SLOT_TTL_SECONDS})
-    renew = client.register_script(PARALLEL_RENEW_SCRIPT)
+    renew = client.register_script(_PARALLEL_RENEW_SCRIPT)
     assert await renew(keys=[first_key, second_key], args=["owner", PARALLEL_REQUEST_SLOT_TTL_SECONDS]) == [0]
     assert await client.zscore(first_key, "owner") == now - 10
     await client.zadd(second_key, {"owner": now - 10})

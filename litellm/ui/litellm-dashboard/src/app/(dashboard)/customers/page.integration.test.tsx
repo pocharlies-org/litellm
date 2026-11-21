@@ -175,9 +175,10 @@ describe("customer organization overview", () => {
       searchParams: "?search=customer&sort_by=customer&sort_order=desc&page=2&from=2024-02-01&to=2024-02-29",
       onUrlUpdate,
     });
-    const row = await screen.findByRole("row", { name: /Customer 00/ });
+    await screen.findByText("Customer 00", { exact: true });
+    const row = screen.getByRole("row", { name: /Customer 00/ });
     await user.click(within(row).getByRole("button", { name: "Edit", exact: true }));
-    const limit = await screen.findByRole("spinbutton", { name: "Spend limit (USD)" });
+    const limit = await screen.findByRole("spinbutton", { name: "Max Budget (USD)" });
     expect(limit).toHaveValue(10);
     fireEvent.change(limit, { target: { value: "25" } });
     await user.click(screen.getByRole("button", { name: "Save changes" }));

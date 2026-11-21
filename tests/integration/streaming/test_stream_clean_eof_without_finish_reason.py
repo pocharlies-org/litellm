@@ -13,8 +13,9 @@ import anthropic
 import httpx
 import openai
 import pytest
+import yaml
 from integration._support.anthropic_sse import CONTENT_BLOCK_START, CONTENT_TAIL, message_start, text_delta
-from integration._support.client import Gateway, Scenario, eventually, string_value
+from integration._support.client import JSON_OBJECT, Gateway, Scenario, eventually, string_value
 from integration._support.database import read_rows, scratch_database
 from integration._support.database_relay import database_relay, plaintext_database_url
 from integration._support.openai_wire import answering_model_discovery, posted_targets
@@ -225,7 +226,7 @@ def _event_types(text: str) -> tuple[str, ...]:
     return tuple(event for event, _ in sse_events(text))
 
 
-@pytest.mark.parametrize("family", ["openai", "anthropic", "agentcore"])
+@pytest.mark.parametrize("family", ["openai", "anthropic", "gemini", "agentcore"])
 def test_chat_stream_that_ends_cleanly_without_a_finish_reason_reaches_the_client_as_an_error(
     gateway: Gateway, family: Family
 ) -> None:
@@ -283,12 +284,13 @@ def test_chat_stream_from_a_mock_response_deployment_still_completes(gateway: Ga
         assert spend_row(call_id)["status"] == "success"
 
 
+@pytest.mark.parametrize("family", ["hosted_vllm", "gemini"])
 @pytest.mark.parametrize(("ending", "terminal"), [("ending-complete", True), ("ending-clean-eof", False)])
 def test_messages_over_a_chat_bridged_deployment_reports_end_turn_only_for_a_finished_stream(
-    gateway: Gateway, ending: Ending, terminal: bool
+    gateway: Gateway, family: Family, ending: Ending, terminal: bool
 ) -> None:
-    with wire_server(_upstream("hosted_vllm")) as wire, gateway.scenario() as scenario:
-        model: Final = scenario.model(model=_DEPLOYMENTS["hosted_vllm"], api_base=wire.url, api_key=_PROVIDER_KEY)
+    with wire_server(_upstream(family)) as wire, gateway.scenario() as scenario:
+        model: Final = scenario.model(model=_DEPLOYMENTS[family], api_base=wire.url, api_key=_PROVIDER_KEY)
         text, call_id = _post(
             gateway,
             "/v1/messages",
@@ -307,12 +309,13 @@ def test_messages_over_a_chat_bridged_deployment_reports_end_turn_only_for_a_fin
         assert spend_row(call_id)["status"] == ("success" if terminal else "failure")
 
 
+@pytest.mark.parametrize("family", ["anthropic", "gemini"])
 @pytest.mark.parametrize(("ending", "terminal"), [("ending-complete", True), ("ending-clean-eof", False)])
-def test_responses_over_a_chat_bridged_anthropic_deployment_completes_only_a_finished_stream(
-    gateway: Gateway, ending: Ending, terminal: bool
+def test_responses_over_a_chat_bridged_deployment_completes_only_a_finished_stream(
+    gateway: Gateway, family: Family, ending: Ending, terminal: bool
 ) -> None:
-    with wire_server(_upstream("anthropic")) as wire, gateway.scenario() as scenario:
-        model: Final = scenario.model(model=_DEPLOYMENTS["anthropic"], api_base=wire.url, api_key=_PROVIDER_KEY)
+    with wire_server(_upstream(family)) as wire, gateway.scenario() as scenario:
+        model: Final = scenario.model(model=_DEPLOYMENTS[family], api_base=wire.url, api_key=_PROVIDER_KEY)
         text, call_id = _post(gateway, "/v1/responses", {"model": model, "input": _prompt(ending)})
         types: Final = tuple(string_value(frame.get("type") or "") for frame in data_frames(text))
         assert types[:1] == ("response.created",), text
@@ -472,23 +475,49 @@ def _spend_statuses(database_url: str | None) -> Counter[tuple[str, str]]:
     return Counter((string_value(row["litellm_call_id"]), string_value(row["status"])) for row in rows)
 
 
+def _outage_config(directory: Path, models: Mapping[Route, str], wires: ExitStack) -> Path:
+    stock: Final = JSON_OBJECT.validate_python(yaml.safe_load(Path("tests/integration/proxy_config.yaml").read_text()))
+    path: Final = directory / "spend-outage.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                **stock,
+                "model_list": [
+                    {
+                        "model_name": models[route],
+                        "litellm_params": {
+                            "model": _DEPLOYMENTS[family],
+                            "api_base": wires.enter_context(wire_server(_upstream(family))).url,
+                            "api_key": _PROVIDER_KEY,
+                        },
+                    }
+                    for route, family in _BRIDGED_FAMILY.items()
+                ],
+            }
+        )
+    )
+    return path
+
+
 def test_spend_log_outage_mid_burst_keeps_each_stream_ending_and_lands_every_row_once(
     gateway: Gateway, tmp_path: Path
 ) -> None:
     endings: Final[tuple[Ending, ...]] = ("ending-complete", "ending-clean-eof")
     cases: Final = tuple(itertools.product(_BRIDGED_FAMILY, endings))
+    models: Final = {route: f"spend-outage-{family}" for route, family in _BRIDGED_FAMILY.items()}
     with (
         scratch_database() as database_url,
         database_relay(database_url, _SPEND_LOG_INSERT) as (relay, relayed_url),
-        owned_proxy(gateway, tmp_path, {"DATABASE_URL": plaintext_database_url(relayed_url)}, workers=2) as candidate,
         ExitStack() as wires,
-        candidate.scenario() as scenario,
+        owned_proxy(
+            gateway,
+            tmp_path,
+            {"DATABASE_URL": plaintext_database_url(relayed_url)},
+            config=_outage_config(tmp_path, models, wires),
+            workers=2,
+        ) as candidate,
         ThreadPoolExecutor(max_workers=len(cases)) as pool,
     ):
-        models: Final = {
-            route: _deploy(scenario, family, wires.enter_context(wire_server(_upstream(family))))
-            for route, family in _BRIDGED_FAMILY.items()
-        }
 
         def burst() -> tuple[tuple[bool, str], ...]:
             return tuple(pool.map(lambda case: _stream_outcome(candidate, models[case[0]], case[0], case[1]), cases))

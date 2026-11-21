@@ -5,11 +5,13 @@ Test to verify the Google GenAI generate_content adapter functionality
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from concurrent.futures import Future
 from datetime import datetime
+from functools import partial
 from threading import Event
 from types import MappingProxyType
-from typing import Final, Literal
+from typing import Final, Literal, ParamSpec, TypeVar
 
 import httpx
 import pytest
@@ -18,14 +20,17 @@ from google.genai import types
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 import litellm
+from litellm.caching.caching import Cache, LiteLLMCacheType
 from litellm.google_genai.main import agenerate_content_stream, generate_content_stream
 from litellm.integrations.custom_logger import CustomLogger
+from litellm.litellm_core_utils import litellm_logging
 from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.litellm_core_utils.logging_worker import GLOBAL_LOGGING_WORKER
 from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 from litellm.llms.custom_llm import CustomLLM, CustomLLMError
 from litellm.llms.gemini.google_genai.transformation import GoogleGenAIConfig
 from litellm.llms.vertex_ai.google_genai.transformation import VertexAIGoogleGenAIConfig
+from litellm.responses.streaming_iterator import drain_logging_tasks
 from litellm.types.google_genai.main import GenerateContentResponse
 from litellm.types.llms.vertex_ai import VERTEX_CREDENTIALS_TYPES
 from litellm.types.router import GenericLiteLLMParams
@@ -593,7 +598,10 @@ class NativeContentLLM(CustomLLM):
 
 class CompletionContentLLM(CustomLLM):
     def completion(self, **kwargs: object) -> litellm.ModelResponse:
-        return litellm.ModelResponse(choices=[{"message": {"role": "assistant", "content": "adapter result"}}])
+        return litellm.ModelResponse(
+            id="chatcmpl-custom-adapter",
+            choices=[{"message": {"role": "assistant", "content": "adapter result"}}],
+        )
 
     async def acompletion(self, **kwargs: object) -> litellm.ModelResponse:
         return self.completion(**kwargs)
@@ -716,10 +724,17 @@ class ContentFailureRecorder(CustomLogger):
         super().__init__()
         self.calls: tuple[str, ...] = ()
         self.asynchronous_calls: tuple[str, ...] = ()
+        self.billing: tuple[tuple[object, object, object], ...] = ()
         self.logged: Final = Event()
 
     def log_failure_event(self, kwargs: dict[str, object], response_obj: object, start_time: object, end_time: object) -> None:
         self.calls = (*self.calls, str(kwargs["call_type"]))
+        payload: Final = kwargs.get("standard_logging_object")
+        if isinstance(payload, dict):
+            self.billing = (
+                *self.billing,
+                (payload.get("response_cost"), payload.get("prompt_tokens"), payload.get("completion_tokens")),
+            )
         self.logged.set()
 
     async def async_log_failure_event(
@@ -896,12 +911,18 @@ class ContentSuccessRecorder(CustomLogger):
         self.sync_calls: tuple[str, ...] = ()
         self.async_calls: tuple[str, ...] = ()
         self.call_ids: tuple[str, ...] = ()
+        self.response_ids: tuple[object, ...] = ()
+        self.cache_hits: tuple[object, ...] = ()
+        self.cache_costs: tuple[object, ...] = ()
         self.sync_logged = Event()
         self.async_logged = asyncio.Event()
 
     def log_success_event(self, kwargs: dict[str, object], response_obj: object, start_time: object, end_time: object) -> None:
         self.sync_calls = (*self.sync_calls, str(kwargs["call_type"]))
         self.call_ids = (*self.call_ids, str(kwargs["litellm_call_id"]))
+        self.response_ids = (*self.response_ids, getattr(response_obj, "id", None))
+        self.cache_hits = (*self.cache_hits, kwargs.get("cache_hit"))
+        self.cache_costs = (*self.cache_costs, kwargs.get("response_cost"))
         self.sync_logged.set()
 
     async def async_log_success_event(
@@ -909,13 +930,50 @@ class ContentSuccessRecorder(CustomLogger):
     ) -> None:
         self.async_calls = (*self.async_calls, str(kwargs["call_type"]))
         self.call_ids = (*self.call_ids, str(kwargs["litellm_call_id"]))
+        self.response_ids = (*self.response_ids, getattr(response_obj, "id", None))
+        self.cache_hits = (*self.cache_hits, kwargs.get("cache_hit"))
+        self.cache_costs = (*self.cache_costs, kwargs.get("response_cost"))
         self.async_logged.set()
+
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+class _DeferredLoggingExecutor:
+    def __init__(self) -> None:
+        self.jobs: tuple[Callable[[], None], ...] = ()
+
+    def submit(self, fn: Callable[_P, _R], /, *args: _P.args, **kwargs: _P.kwargs) -> Future[_R]:
+        future: Final = Future[_R]()
+        job: Final = partial(fn, *args, **kwargs)
+
+        def run() -> None:
+            future.set_result(job())
+
+        self.jobs = (*self.jobs, run)
+        return future
+
+    def drain_newest_first(self) -> None:
+        jobs: Final = self.jobs
+        self.jobs = ()
+        for job in reversed(jobs):
+            job()
+
+
+@pytest.fixture
+def deferred_logging_executor(monkeypatch: pytest.MonkeyPatch) -> _DeferredLoggingExecutor:
+    executor: Final = _DeferredLoggingExecutor()
+    monkeypatch.setattr(litellm.utils, "executor", executor)
+    monkeypatch.setattr(litellm_logging, "executor", executor)
+    return executor
 
 
 @pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.asyncio
 async def test_custom_content_adapter_accounts_for_one_success(
-    native_content_handler: NativeContentLLM, monkeypatch: pytest.MonkeyPatch, is_async: bool
+    native_content_handler: NativeContentLLM, monkeypatch: pytest.MonkeyPatch, is_async: bool,
+    deferred_logging_executor: _DeferredLoggingExecutor,
 ) -> None:
     monkeypatch.setattr(
         litellm, "custom_provider_map", [{"provider": "native_image_test", "custom_handler": CompletionContentLLM()}]
@@ -940,10 +998,141 @@ async def test_custom_content_adapter_accounts_for_one_success(
         await outer_logging.async_success_handler(result=result)
         assert recorder.async_calls == ("agenerate_content",)
     else:
-        assert await asyncio.to_thread(recorder.sync_logged.wait, 5)
+        deferred_logging_executor.drain_newest_first()
+        assert recorder.sync_logged.is_set()
         outer_logging.success_handler(result=result)
         assert recorder.sync_calls == ("generate_content",)
+    assert recorder.response_ids == ("chatcmpl-custom-adapter",)
     assert result["candidates"][0]["content"]["parts"] == [{"text": "adapter result"}]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.asyncio
+async def test_builtin_content_adapter_delivers_the_request_success_callback(
+    _httpx_transport: None, is_async: bool, deferred_logging_executor: _DeferredLoggingExecutor
+) -> None:
+    recorder: Final = ContentSuccessRecorder()
+    request: Final = dict(
+        model="hosted_vllm/grok", contents=[{"parts": [{"text": "hello"}]}],
+        api_base=_CHAT_UPSTREAM, api_key="k", litellm_call_id="builtin-adapter-accounting",
+        success_callback=[recorder.async_log_success_event if is_async else recorder.log_success_event],
+    )
+    with respx.mock() as upstream:
+        route: Final = upstream.post(f"{_CHAT_UPSTREAM}/chat/completions").mock(side_effect=_chat_reply)
+        result: Final = await litellm.agenerate_content(**request) if is_async else litellm.generate_content(**request)
+        if is_async:
+            await asyncio.wait_for(recorder.async_logged.wait(), timeout=5)
+            await GLOBAL_LOGGING_WORKER.flush()
+        else:
+            deferred_logging_executor.drain_newest_first()
+    assert route.call_count == 1
+    assert result["candidates"][0]["content"]["parts"] == [{"text": "hi"}]
+    assert recorder.call_ids == ("builtin-adapter-accounting",)
+    assert recorder.async_calls == (("agenerate_content",) if is_async else ())
+    assert recorder.sync_calls == (() if is_async else ("generate_content",))
+    assert recorder.response_ids == (_CHAT_BODY["id"],)
+
+
+@pytest.fixture
+def adapter_cache(monkeypatch: pytest.MonkeyPatch) -> Cache:
+    cache: Final = Cache(type=LiteLLMCacheType.LOCAL)
+    monkeypatch.setattr(litellm, "input_callback", [])
+    monkeypatch.setattr(litellm, "success_callback", [])
+    monkeypatch.setattr(litellm, "_async_success_callback", [])
+    monkeypatch.setattr(litellm, "cache", cache)
+    return cache
+
+
+@pytest.mark.usefixtures("_httpx_transport", "adapter_cache")
+def test_builtin_content_adapter_accounts_for_a_sync_cache_hit_once(
+    deferred_logging_executor: _DeferredLoggingExecutor,
+) -> None:
+    recorder: Final = ContentSuccessRecorder()
+    request: Final = dict(
+        model="hosted_vllm/grok", contents=[{"parts": [{"text": "hello"}]}],
+        api_base=_CHAT_UPSTREAM, api_key="k", success_callback=[recorder.log_success_event],
+    )
+    with respx.mock() as upstream:
+        route: Final = upstream.post(f"{_CHAT_UPSTREAM}/chat/completions").mock(side_effect=_chat_reply)
+        cold: Final = litellm.generate_content(**request, litellm_call_id="builtin-cache-fill")
+        deferred_logging_executor.drain_newest_first()
+        cached: Final = litellm.generate_content(**request, litellm_call_id="builtin-cache-replay")
+        deferred_logging_executor.drain_newest_first()
+    assert route.call_count == 1
+    assert cached == cold
+    assert recorder.call_ids == ("builtin-cache-fill", "builtin-cache-replay")
+    assert recorder.sync_calls == ("generate_content", "generate_content")
+    assert recorder.cache_hits == (None, True)
+    assert recorder.cache_costs[1] == 0.0
+
+
+@pytest.mark.usefixtures("_httpx_transport")
+@pytest.mark.parametrize("defer_logging", [False, True])
+@pytest.mark.asyncio
+async def test_builtin_content_adapter_accounts_for_an_async_cache_hit_once(
+    adapter_cache: Cache, defer_logging: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    recorder: Final = ContentSuccessRecorder()
+    logging_obj: Final = Logging(
+        model="hosted_vllm/grok", messages=[], stream=False, call_type="agenerate_content",
+        start_time=datetime(2026, 1, 1), litellm_call_id="builtin-cache-replay", function_id="builtin-cache-replay",
+        dynamic_async_success_callbacks=[recorder.async_log_success_event],
+    )
+    logging_obj.defer_async_logging = defer_logging
+    request: Final = dict(
+        model="hosted_vllm/grok", contents=[{"parts": [{"text": "hello"}]}], api_base=_CHAT_UPSTREAM, api_key="k",
+    )
+    adapter_cache.add_cache(
+        litellm.ModelResponse(**_CHAT_BODY),
+        model=request["model"], messages=[{"role": "user", "content": "hello"}],
+    )
+    with respx.mock(assert_all_called=False) as upstream:
+        route: Final = upstream.post(f"{_CHAT_UPSTREAM}/chat/completions").mock(side_effect=_chat_reply)
+        cached: Final = await litellm.agenerate_content(**request, litellm_logging_obj=logging_obj)
+        if defer_logging:
+            assert recorder.call_ids == ()
+            enqueue: Final = logging_obj.enqueue_deferred_logging
+            assert enqueue is not None
+            enqueue()
+        await asyncio.wait_for(recorder.async_logged.wait(), timeout=5)
+        await GLOBAL_LOGGING_WORKER.flush()
+    assert route.call_count == 0
+    assert cached["candidates"][0]["content"]["parts"] == [{"text": "hi"}]
+    assert recorder.call_ids == ("builtin-cache-replay",)
+    assert recorder.async_calls == ("agenerate_content",)
+    assert recorder.cache_hits == (True,)
+    assert recorder.cache_costs == (0.0,)
+    assert "Google GenAI Generate Content: httpx_response is None" not in caplog.text
+
+
+@pytest.mark.usefixtures("_httpx_transport")
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.asyncio
+async def test_builtin_content_adapter_logs_only_failure_for_a_reply_it_cannot_translate(
+    is_async: bool, deferred_logging_executor: _DeferredLoggingExecutor
+) -> None:
+    success: Final = ContentSuccessRecorder()
+    failure: Final = ContentFailureRecorder()
+    request: Final = dict(
+        model="hosted_vllm/grok", contents=[{"parts": [{"text": "hello"}]}], api_base=_CHAT_UPSTREAM, api_key="k",
+        input_cost_per_token=0.125, output_cost_per_token=0.25,
+        success_callback=[success.async_log_success_event if is_async else success.log_success_event],
+        failure_callback=[failure.log_failure_event],
+    )
+    billed_reply: Final = {**_CHAT_BODY, "choices": [], "usage": {
+        "prompt_tokens": 3, "completion_tokens": 7, "total_tokens": 10,
+    }}
+    with respx.mock() as upstream:
+        route: Final = upstream.post(f"{_CHAT_UPSTREAM}/chat/completions").respond(200, json=billed_reply)
+        with pytest.raises(litellm.APIConnectionError, match="no choices found"):
+            _ = await litellm.agenerate_content(**request) if is_async else litellm.generate_content(**request)
+        await drain_logging_tasks()
+        await GLOBAL_LOGGING_WORKER.flush()
+        deferred_logging_executor.drain_newest_first()
+    assert route.call_count == 1
+    assert failure.calls == (("agenerate_content",) if is_async else ("generate_content",))
+    assert failure.billing == ((2.125, 3, 7),)
+    assert success.call_ids == ()
 
 
 @pytest.mark.parametrize("is_async", [False, True])

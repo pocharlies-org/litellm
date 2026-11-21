@@ -2,7 +2,11 @@ import copy
 import hashlib
 import json
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Final
+
+import pytest
 
 from staticduo_litellm.pricing.catalog import apply_catalog_overlay, load_catalog_overlay
 
@@ -96,6 +100,21 @@ def test_build_generator_has_deterministic_provenance_and_preserves_source(tmp_p
     assert manifest["generated_sha256"] == hashlib.sha256(first).hexdigest()
 
 
+@pytest.fixture
+def preserve_catalog_fallback_rules() -> Iterator[None]:
+    from litellm.litellm_core_utils.fallback_generalizations import (
+        get_fallback_generalization_rules,
+        set_fallback_generalizations,
+    )
+
+    original_rules: Final = list(get_fallback_generalization_rules())
+    try:
+        yield
+    finally:
+        set_fallback_generalizations(original_rules)
+
+
+@pytest.mark.usefixtures("preserve_catalog_fallback_rules")
 def test_core_refresh_applies_overlay_before_alias_expansion_without_mutation():
     from litellm.litellm_core_utils.get_model_cost_map import _finalize_model_cost_map
 

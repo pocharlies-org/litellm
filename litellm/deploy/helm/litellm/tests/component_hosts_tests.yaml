@@ -316,16 +316,16 @@ tests:
           path: spec.template.spec.containers[0].env[1].value
           value: "true"
       - equal:
-          path: spec.template.spec.containers[0].env[12].name
+          path: spec.template.spec.containers[0].env[13].name
           value: LITELLM_CORS_ORIGINS
       - equal:
-          path: spec.template.spec.containers[0].env[12].value
+          path: spec.template.spec.containers[0].env[13].value
           value: https://backend-override.example.com
       - equal:
-          path: spec.template.spec.containers[0].env[13].name
+          path: spec.template.spec.containers[0].env[14].name
           value: LITELLM_CORS_ALLOW_CREDENTIALS
       - equal:
-          path: spec.template.spec.containers[0].env[13].value
+          path: spec.template.spec.containers[0].env[14].value
           value: "false"
 
   - it: exposes the public UI origin to the gateway without enabling credentials
@@ -344,7 +344,7 @@ tests:
             name: LITELLM_CORS_ALLOW_CREDENTIALS
             value: "true"
 
-  - it: trims the public UI origin before setting backend CORS
+  - it: gives the backend the normalized public UI origin for CORS and redirects
     set:
       ui.publicUrl: " https://ui.example.com/ "
     template: backend/deployment.yaml
@@ -353,6 +353,11 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: LITELLM_CORS_ORIGINS
+            value: https://ui.example.com
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LITELLM_UI_PUBLIC_URL
             value: https://ui.example.com
 
   - it: trims the public UI origin before setting gateway CORS

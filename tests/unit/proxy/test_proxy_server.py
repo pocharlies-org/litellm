@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import traceback
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Mapping
 from contextlib import asynccontextmanager
@@ -265,6 +266,118 @@ async def test_shutdown_commits_spend_a_logging_task_queued_while_the_first_comm
     await litellm.proxy.proxy_server._flush_spend_around_logging_drain_on_shutdown(flush_spend=commit_spend)
 
     assert committed == ["failure row spend"]
+
+
+@pytest.mark.asyncio
+async def test_shutdown_flushes_rust_callbacks_after_the_logging_drain_next_to_the_last_spend_flush() -> None:
+    from litellm.responses.streaming_iterator import spawn_logging_task
+
+    rust_queue: Final[list[str]] = []
+    journal: Final[list[str]] = []
+
+    async def flush_spend() -> None:
+        journal.append("spend")
+
+    async def flush_rust() -> None:
+        journal.append(f"rust {','.join(rust_queue)}")
+        rust_queue.clear()
+
+    async def rust_row() -> None:
+        await asyncio.sleep(0.01)
+        rust_queue.append("row")
+
+    spawn_logging_task(asyncio.get_running_loop(), rust_row(), task_name="rust row")
+
+    await litellm.proxy.proxy_server._flush_spend_around_logging_drain_on_shutdown(  # pyright: ignore[reportPrivateUsage]  # the shutdown sequence under test
+        flush_spend=flush_spend, flush_rust=flush_rust
+    )
+
+    assert journal[0] == "spend"
+    assert sorted(journal[1:]) == ["rust row", "spend"]
+
+
+@pytest.mark.asyncio
+async def test_a_hung_rust_flush_is_cut_at_the_shutdown_deadline_and_the_last_spend_flush_still_runs(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from litellm.litellm_core_utils.logging_worker import LoggingWorker
+    from litellm.proxy.shutdown.graceful_shutdown_manager import GracefulShutdownManager
+
+    monkeypatch.setenv("GRACEFUL_SHUTDOWN_TIMEOUT", "30")
+    worker: Final = LoggingWorker()
+    spend_flushes: Final[list[str]] = []
+    rust_cancelled: Final = asyncio.Event()
+    GracefulShutdownManager.start_shutdown(clock=lambda: 100.0)
+
+    async def flush_spend() -> None:
+        spend_flushes.append("spend")
+
+    async def hung_flush_rust() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            rust_cancelled.set()
+
+    async def drain_tasks(timeout: float) -> None:
+        return None
+
+    try:
+        with caplog.at_level(logging.WARNING, logger="LiteLLM Proxy"):
+            await asyncio.wait_for(
+                litellm.proxy.proxy_server._flush_spend_around_logging_drain_on_shutdown(  # pyright: ignore[reportPrivateUsage]  # the shutdown sequence under test
+                    flush_spend,
+                    flush_rust=hung_flush_rust,
+                    worker=worker,
+                    clock=lambda: 129.9,
+                    drain_tasks=drain_tasks,
+                ),
+                timeout=10,
+            )
+        assert spend_flushes == ["spend", "spend"]
+        assert rust_cancelled.is_set()
+        assert "Rust callback shutdown flush did not finish" in caplog.text
+    finally:
+        GracefulShutdownManager.reset()
+        await worker.stop()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_flushes_each_rust_callback_in_the_callback_lists_and_the_dynamic_loggers_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from litellm.integrations.custom_logger_v2.rust import RustLogger
+
+    class _Handle:
+        def __init__(self) -> None:
+            self.flushes = 0
+
+        def manifest(self) -> str:
+            return "{}"
+
+        def request_state(self) -> object:
+            return None
+
+        async def handle(self, *_: object) -> object:
+            return None
+
+        async def flush(self) -> None:
+            self.flushes += 1
+
+    handle: Final = _Handle()
+    dynamic: Final = _Handle()
+    input_only: Final = _Handle()
+    rust_callback: Final = RustLogger(handle)
+    monkeypatch.setattr(litellm, "callbacks", [rust_callback, "langfuse"])
+    monkeypatch.setattr(litellm, "input_callback", [RustLogger(input_only), rust_callback])
+    monkeypatch.setattr(litellm, "_async_success_callback", [rust_callback])
+    monkeypatch.setattr(litellm, "_async_failure_callback", [rust_callback])
+    monkeypatch.setattr(
+        "litellm.litellm_core_utils.litellm_logging._in_memory_loggers", [RustLogger(dynamic), rust_callback]
+    )
+
+    await litellm.proxy.proxy_server.flush_rust_callbacks_on_shutdown()
+
+    assert (handle.flushes, dynamic.flushes, input_only.flushes) == (1, 1, 1)
 
 
 token = MASTER_KEY
@@ -4641,17 +4754,17 @@ def test_background_response_settings_refresh_and_respect_config(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("naive_local", (False, True))
+@pytest.mark.parametrize("local_tz", ("UTC", "Europe/Brussels"))
 @pytest.mark.parametrize(
     "started_at,window_start",
     (
         ("2026-10-31T23:59:59+00:00", "2026-10-01T00:00:00+00:00"),
         ("2026-11-01T00:00:01+00:00", "2026-11-01T00:00:00+00:00"),
-        ("2026-10-31T23:59:59", "2026-10-01T00:00:00+00:00"),
-        ("2026-11-01T00:00:01", "2026-11-01T00:00:00+00:00"),
     ),
 )
 async def test_customer_and_app_accounting_use_the_requests_original_budget_window(
-    started_at: str, window_start: str
+    started_at: str, window_start: str, local_tz: str, naive_local: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from datetime import datetime
 
@@ -4663,22 +4776,32 @@ async def test_customer_and_app_accounting_use_the_requests_original_budget_wind
     )
 
     reset_at: Final = datetime.fromisoformat("2026-11-01T00:00:00+00:00")
-    counters: Final = await proxy_server.customer_accounting_counters(
-        CustomerHierarchyIds(customer_org_id="customer", app_id="app"),
-        (
-            CustomerScopeAuth(
-                key="customer_org",
-                entity_id="customer",
-                budget_limits=(AppDurationLimit(budget_duration="1mo", max_budget=100, reset_at=reset_at),),
-            ),
-            CustomerScopeAuth(
-                key="app_customer_org",
-                entity_id="app:customer",
-                budget_limits=(AppDurationLimit(budget_duration="1mo", max_budget=10, reset_at=reset_at),),
-            ),
+    scopes: Final = (
+        CustomerScopeAuth(
+            key="customer_org",
+            entity_id="customer",
+            budget_limits=(AppDurationLimit(budget_duration="1mo", max_budget=100, reset_at=reset_at),),
         ),
-        started_at=datetime.fromisoformat(started_at),
+        CustomerScopeAuth(
+            key="app_customer_org",
+            entity_id="app:customer",
+            budget_limits=(AppDurationLimit(budget_duration="1mo", max_budget=10, reset_at=reset_at),),
+        ),
     )
+    with monkeypatch.context() as timezone_env:
+        timezone_env.setenv("TZ", local_tz)
+        time.tzset()
+        try:
+            instant: Final = datetime.fromisoformat(started_at)
+            logged_start: Final = instant.astimezone().replace(tzinfo=None) if naive_local else instant
+            counters: Final = await proxy_server.customer_accounting_counters(
+                CustomerHierarchyIds(customer_org_id="customer", app_id="app"),
+                scopes,
+                started_at=logged_start,
+            )
+        finally:
+            timezone_env.undo()
+            time.tzset()
     assert len(counters) == 2
     assert {counter.entity_type for counter in counters} == {
         "customer_org",
