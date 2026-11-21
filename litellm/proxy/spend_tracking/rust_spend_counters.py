@@ -15,7 +15,9 @@ from typing import TYPE_CHECKING, Annotated, Final, Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from litellm._internal_context import service_target
 from litellm.proxy.auth.customer_spend import customer_spend_counter
+from litellm.proxy.common_utils.user_api_key_cache import AUTH_OBJECTS_TARGET
 from litellm.proxy.db.spend_counter_reseed import SpendCounterReseed
 from litellm.redis.stores._route import post_call_request
 from litellm.redis.stores.spend_counters import END_USER_COUNTER_PREFIX
@@ -129,7 +131,10 @@ class _CounterHost:
                 return _budget_windows(
                     await _stored_budget_limits(Litellm_EntityType(source.entity_type), source.entity_id)
                 )
-            cached: Final = _ANY_VALUE.validate_python(await user_api_key_cache.async_get_cache(key=source.cache_key))
+            with service_target(AUTH_OBJECTS_TARGET):
+                cached: Final = _ANY_VALUE.validate_python(
+                    await user_api_key_cache.async_get_cache(key=source.cache_key)
+                )
             return None if cached is None else _budget_windows(_cached_budget_limits(cached))
 
         return tuple(await asyncio.gather(*map(of, windows.entities)))

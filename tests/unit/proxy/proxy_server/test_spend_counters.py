@@ -24,14 +24,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Final, Literal, cast
+from typing import Final, Literal
 from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
 import litellm
 import litellm.proxy.proxy_server as ps
-from litellm.proxy.spend_tracking import legacy_spend_counters
 from litellm._internal_context import current_service_target
 from litellm.caching.in_memory_cache import InMemoryCache
 from litellm.constants import GLOBAL_PROXY_SPEND_CACHE_KEY
@@ -44,17 +43,17 @@ from litellm.proxy.common_utils.auth_cache_invalidation_pubsub import evict_loca
 from litellm.proxy.common_utils.cache_pydantic_utils import CacheCodec
 from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache, end_user_cache_key, tag_cache_key
 from litellm.proxy.management_endpoints.team_endpoints import refresh_cached_team
-from litellm.redis.stores.spend_counters import user_window_counter
+from litellm.proxy.spend_tracking import legacy_spend_counters
 from litellm.proxy.spend_tracking.committed_spend import committed_spend_key
-from litellm.types.proxy.carried_budget_state import EntitySpendCounterKeys
-
-from .conftest import normalize
+from litellm.redis.stores.connection import connect
+from litellm.redis.stores.spend_counters import SpendCounterStore, user_window_counter
 from litellm.rust_bridge._native import NativeRedisStoreError
+from litellm.types.proxy.carried_budget_state import EntitySpendCounterKeys
+from tests.unit.proxy.spend_tracking.native_budgets_replica import native_reservation
 from tests.unit.redis.stores.auth_cache_double import FakeAuthCache, shared_cache
 from tests.unit.redis.stores.spend_counters_double import FakeSpendCounters
-from tests.unit.proxy.spend_tracking.native_budgets_replica import native_reservation
-from litellm.redis.stores.connection import connect
-from litellm.redis.stores.spend_counters import SpendCounterStore
+
+from .conftest import normalize
 
 
 def _spend_counters(monkeypatch: pytest.MonkeyPatch, **fake: object) -> FakeSpendCounters:
@@ -511,6 +510,41 @@ async def test_user_spend_increments_both_windows(monkeypatch: pytest.MonkeyPatc
     assert {window["window_duration"] for window in windows} == {"1h", "30d"}
 
 
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("native_budgets_on")
+async def test_native_spend_charges_the_cached_budget_window_under_the_auth_cache_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target: Final = MagicMock()
+
+    class BudgetCache(UserApiKeyCache):
+        async def async_get_cache(self, key: str, **kwargs: object) -> object:  # type: ignore[override]
+            target(key, current_service_target())
+            return await super().async_get_cache(key=key, **kwargs)
+
+    cache: Final = BudgetCache()
+    await cache.async_set_cache(
+        key="u",
+        value=LiteLLM_UserTable.model_validate(
+            {"user_id": "u", "budget_limits": [{"budget_duration": "1h", "max_budget": 5.0}]}
+        ),
+    )
+    spend: Final = SpendCounterStore(connect(None).spend_counters())
+    window_key: Final = user_window_counter("u", "1h")
+    spend.set_local(window_key, 0.0)
+    monkeypatch.setattr(ps, "spend_counter_store", spend)
+    monkeypatch.setattr(ps, "user_api_key_cache", cache)
+    monkeypatch.setattr(ps, "prisma_client", None)
+
+    await ps.increment_spend_counters(
+        token=None, team_id=None, user_id="u", response_cost=0.5, windows_from_ledger=True
+    )
+
+    assert call("u", "auth_objects") in target.call_args_list
+    assert spend.get_local(window_key) == pytest.approx(0.5)
+    assert current_service_target() is None
+
+
 class _ConcurrencyProbe:
     """Stand-in for the per-counter warm-check read that pins concurrency.
 
@@ -908,7 +942,9 @@ async def test_increment_spend_counters_pipeline_failure_invalidates_all_counter
 
 @pytest.mark.asyncio
 async def test_reconcile_budget_reservation_for_counter_update_returns_empty_set_when_none():
-    result = await legacy_spend_counters._reconcile_budget_reservation_for_counter_update(budget_reservation=None, response_cost=1.0)
+    result = await legacy_spend_counters._reconcile_budget_reservation_for_counter_update(
+        budget_reservation=None, response_cost=1.0
+    )
     assert result.reserved_counter_keys == frozenset()
     assert result.pending == ()
 
@@ -1739,9 +1775,7 @@ async def test_update_cache_moves_this_workers_global_proxy_spend_to_the_shared_
 async def test_update_cache_keeps_the_newest_global_proxy_spend_when_redis_replies_out_of_order() -> None:
     held_increment_applied: Final = asyncio.Event()
     held_reply_released: Final = asyncio.Event()
-    cache, _ = shared_cache(
-        _SharedSpend(10.0, held=0.25, applied=held_increment_applied, released=held_reply_released)
-    )
+    cache, _ = shared_cache(_SharedSpend(10.0, held=0.25, applied=held_increment_applied, released=held_reply_released))
     cache.set_cache(key=GLOBAL_PROXY_SPEND_CACHE_KEY, value=10.0, local_only=True)
 
     async def _request(response_cost: float) -> None:
