@@ -102,13 +102,10 @@ async def _relay_authorized(
             processed, _ = await process_codex_request(request, data, auth, _MODEL, "_arealtime")
             metadata: Final = _METADATA.validate_python(processed.get("litellm_metadata") or {})
             request_metadata: Final = _METADATA.validate_python(processed.get("metadata") or {})
-            if (
-                processed.get("model") != _MODEL
-                or processed.get("guardrails")
-                or metadata.get("guardrails")
-                or request_metadata.get("guardrails")
-                or _realtime_guardrail_configured(metadata)
-            ):
+            requested_guardrails: Final = any(
+                source.get("guardrails") for source in (processed, metadata, request_metadata)
+            )
+            if processed.get("model") != _MODEL or requested_guardrails or _realtime_guardrail_configured(metadata):
                 await websocket.close(code=1008, reason="Voice attachment not allowed by model policy")
                 return
             token, account_id = identity
@@ -122,13 +119,12 @@ async def external_live_sideband(websocket: WebSocket, call_id: str) -> None:
     digest: Final = os.getenv("LITELLM_CODEX_VOICE_KEY_SHA256", "")
     pin: Final = os.getenv("LITELLM_CODEX_VOICE_IDENTITY_SHA256", "")
     profile: Final = os.getenv("LITELLM_CODEX_VOICE_PROFILE")
-    if (
-        profile not in ("nas-default", "fedora-staticduo")
-        or not _SHA256.fullmatch(pin)
-        or websocket.scope.get("raw_path", f"/v1/live/{call_id}".encode()) != f"/v1/live/{call_id}".encode()
-        or websocket.scope.get("query_string")
-        or not _matched_key(websocket, digest)
-    ):
+    expected_path: Final = f"/v1/live/{call_id}".encode()
+    canonical_path: Final = websocket.scope.get("raw_path", expected_path) == expected_path and not websocket.scope.get(
+        "query_string"
+    )
+    configured_profile: Final = profile in ("nas-default", "fedora-staticduo") and _SHA256.fullmatch(pin) is not None
+    if not canonical_path or not configured_profile or not _matched_key(websocket, digest):
         await websocket.close(code=1008, reason="Voice attachment not authorized")
         return
     auth_dir: Final = Path(os.getenv("CHATGPT_TOKEN_DIR", "~/.config/litellm/chatgpt")).expanduser()
