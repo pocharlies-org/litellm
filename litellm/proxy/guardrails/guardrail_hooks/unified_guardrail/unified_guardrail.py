@@ -146,6 +146,16 @@ def _ends_stream(endpoint_translation: object, item: object) -> bool:
     return has_ended is not None and has_ended((item,))
 
 
+def _starts_held_tool_call(endpoint_translation: "BaseTranslation", item: object, hold_tool_calls: bool) -> bool:
+    return hold_tool_calls and endpoint_translation.starts_client_tool_call(item)
+
+
+def _hold_until_stream_verdict(
+    translation: type["BaseTranslation"], item: object, pending_items: Sequence[object]
+) -> bool:
+    return bool(pending_items) or translation().starts_client_tool_call(item) or _ends_stream(translation(), item)
+
+
 def _passthrough_delta(delta: object) -> Delta:
     server_call_fields: Final = anthropic_server_call_fields(delta)
     role: Final = getattr(delta, "role", None)
@@ -1370,9 +1380,10 @@ class UnifiedLLMGuardrails(CustomLogger):
                         stream_has_ended = hasattr(
                             endpoint_translation, "_check_streaming_has_ended"
                         ) and endpoint_translation._check_streaming_has_ended(responses_so_far)
-                        holds_stream_tail: Final = bool(pending_end_of_stream_items) or stream_has_ended
-                        if holds_stream_tail or (
-                            holds_tool_calls and endpoint_translation.starts_client_tool_call(item)
+                        if (
+                            pending_end_of_stream_items
+                            or stream_has_ended
+                            or _starts_held_tool_call(endpoint_translation, item, holds_tool_calls)
                         ):
                             pending_end_of_stream_items.append(item)
                         else:
@@ -1389,10 +1400,9 @@ class UnifiedLLMGuardrails(CustomLogger):
                     pending_end_of_stream_items.append(item)
                     continue
 
-                holds_tool_call_item: Final = holds_tool_calls and (
-                    bool(pending_end_of_stream_items) or mappings[CallTypes(call_type)]().starts_client_tool_call(item)
-                )
-                if holds_tool_call_item or (holds_tool_calls and _ends_stream(mappings[CallTypes(call_type)](), item)):
+                if holds_tool_calls and _hold_until_stream_verdict(
+                    mappings[CallTypes(call_type)], item, pending_end_of_stream_items
+                ):
                     pending_end_of_stream_items.append(item)
                     continue
 

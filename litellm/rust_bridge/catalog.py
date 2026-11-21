@@ -173,7 +173,6 @@ MESSAGES_PYTHON_FEATURES: Final = COMMON_PYTHON_FEATURES - {
     Feature.PROXY_MCP_TOOLS,
 } | {
     Feature.ANTHROPIC_NATIVE_CLIENT,
-    Feature.SIGNED_EMPTY_THINKING_HISTORY,
 }
 
 RESPONSES_PYTHON_FEATURES: Final = COMMON_PYTHON_FEATURES | {
@@ -211,6 +210,13 @@ RULES: Final[Rules] = (
         targets=frozenset({Target.CHAT_COMPLETIONS, Target.RESPONSES, Target.MESSAGES_PASSTHROUGH}),
     ),
     RouteRule(Route.MESSAGES, Rollout.PYTHON_ONLY, features=MESSAGES_PYTHON_FEATURES),
+    RouteRule(
+        Route.MESSAGES,
+        Rollout.PYTHON_ONLY,
+        providers=frozenset({"anthropic"}),
+        targets=frozenset({Target.MESSAGES}),
+        features=frozenset({Feature.SIGNED_EMPTY_THINKING_HISTORY}),
+    ),
     # Outside anthropic, these providers serve native Messages only for Claude, so the target, not the provider,
     # decides: their other models translate on Python, also when `_rust_only_refusal` has no target.
     RouteRule(
