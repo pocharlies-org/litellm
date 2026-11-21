@@ -2,13 +2,10 @@ vi.mock("@/app/(dashboard)/hooks/models/useModelCostMap", () => ({
   useModelCostMap: () => ({ data: { "typesafe/jev-latest": { litellm_provider: "typesafe", mode: "evaluation" } } }),
 }));
 
-import {
-  openAutoRouterAdvanced,
-  selectAutoRouterOption,
-  withSettledRouterAvailability,
-} from "../../../tests/autoRouterSetup";
+import { openAutoRouterAdvanced, selectAutoRouterOption } from "../../../tests/autoRouterSetup";
+import { defaultScheduler, notifyManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { act, fireEvent, renderWithProviders, screen, waitFor, within, testQueryClient } from "@/../tests/test-utils";
 
@@ -89,8 +86,55 @@ const renderModal = (props: Partial<React.ComponentProps<typeof EditAutoRouterMo
     />,
   );
 
-const waitForSaveEnabled = () =>
-  waitFor(() => expect(screen.getByText("Save Changes", { selector: "button" })).toBeEnabled());
+const availabilityDebounceMs = 300;
+const availabilityTimers = new Map<ReturnType<typeof setTimeout>, () => void>();
+const scheduleTimeout = globalThis.setTimeout;
+const cancelTimeout = globalThis.clearTimeout;
+
+beforeEach(() => {
+  notifyManager.setScheduler(queueMicrotask);
+  vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, delay, ...args) => {
+    if (delay !== availabilityDebounceMs || typeof callback !== "function") {
+      return scheduleTimeout(callback, delay, ...args);
+    }
+    // Keep a real handle for React's cancellation, but deliver the debounce only when the test advances it.
+    const handle = scheduleTimeout(() => undefined, 2 ** 31 - 1);
+    availabilityTimers.set(handle, () => callback(...args));
+    return handle;
+  });
+  vi.spyOn(globalThis, "clearTimeout").mockImplementation((handle) => {
+    if (handle !== undefined) availabilityTimers.delete(handle);
+    cancelTimeout(handle);
+  });
+});
+
+afterEach(() => {
+  for (const handle of availabilityTimers.keys()) cancelTimeout(handle);
+  availabilityTimers.clear();
+  vi.mocked(globalThis.clearTimeout).mockRestore();
+  vi.mocked(globalThis.setTimeout).mockRestore();
+  notifyManager.setScheduler(defaultScheduler);
+});
+
+const settleAvailability = async () => {
+  await act(async () => {
+    for (const [handle, notify] of availabilityTimers) {
+      cancelTimeout(handle);
+      availabilityTimers.delete(handle);
+      notify();
+    }
+  });
+};
+
+const withSettledRouterAvailability = async (changeForm: () => void) => {
+  changeForm();
+  await settleAvailability();
+};
+
+const waitForSaveEnabled = async () => {
+  await settleAvailability();
+  expect(screen.getByText("Save Changes", { selector: "button" })).toBeEnabled();
+};
 
 const savedConfig = () => {
   const [, payload] = modelPatchUpdateCall.mock.calls.at(-1) ?? [];
@@ -208,9 +252,7 @@ describe("EditAutoRouterModal keyword matching", () => {
     const threshold = screen.getByRole("textbox", { name: "Success threshold" });
     expect(threshold).toHaveValue("0.91");
     fireEvent.change(threshold, { target: { value: raw } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled(), {
-      timeout: 5000,
-    });
+    await waitForSaveEnabled();
     await user.click(screen.getByRole("button", { name: "Save Changes" }));
     await waitFor(() => expect(modelPatchUpdateCall).toHaveBeenCalledOnce());
     if (raw === "") expect(savedConfig()).not.toHaveProperty("heuristic_v2_success_threshold");
@@ -1621,7 +1663,8 @@ describe("EditAutoRouterModal availability checks", () => {
     fireEvent.change(screen.getByLabelText("Definition for tier 1"), { target: { value: "Custom definition" } });
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Save Changes" }));
-    await waitFor(() => expect(complete).toBeDefined());
+    await settleAvailability();
+    expect(complete).toBeDefined();
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
     expect(modelPatchUpdateCall).not.toHaveBeenCalled();
     await act(async () => complete?.({ allowances: [], error: "Custom tiers have no available allowance" }));
