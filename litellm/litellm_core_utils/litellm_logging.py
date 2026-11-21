@@ -3108,6 +3108,8 @@ class Logging(LiteLLMLoggingBaseClass):
             return None
         if isinstance(result, ModelResponse) or not isinstance(result, (BaseModel, dict)):
             return None
+        if isinstance(result, dict) and self.bridged_model_response is not None:
+            return self.bridged_model_response
         try:
             import httpx
 
@@ -3783,6 +3785,8 @@ class Logging(LiteLLMLoggingBaseClass):
         if call_type in (CallTypes.generate_content.value, CallTypes.agenerate_content.value):
             if isinstance(result, ModelResponse):
                 return result
+            if self.bridged_model_response is not None:
+                return self.bridged_model_response
             return self._handle_non_streaming_google_genai_generate_content_response_logging(result=result)
         if call_type in (CallTypes.asend_message.value, CallTypes.send_message.value):
             return self._handle_a2a_response_logging(result=result)
@@ -6480,10 +6484,7 @@ class Logging(LiteLLMLoggingBaseClass):
         self.served_agentic_follow_up = True
 
     def record_bridged_model_response(self, response: ModelResponse) -> None:
-        """The chat completion a /v1/messages response was translated from.
-
-        The Anthropic shape served to the caller has no field for reasoning tokens, so the spend
-        row is built from this response rather than re-parsed from the served body."""
+        """Keep the provider response so pricing and logs retain fields the translated body omits."""
         self.bridged_model_response = response
 
     def record_bridged_chat_request(

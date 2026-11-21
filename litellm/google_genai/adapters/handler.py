@@ -5,6 +5,8 @@ from openai.types.chat import ChatCompletionStreamOptionsParam
 from typing_extensions import TypedDict
 
 import litellm
+from litellm._internal_context import internal_sub_call
+from litellm.exceptions import APIConnectionError
 from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLoggingObj
 from litellm.types.google_genai.adapters import GenerateContentCompletionKwargs
 from litellm.types.router import GenericLiteLLMParams
@@ -38,6 +40,20 @@ def _adapter_stream_options(requested: object) -> ChatCompletionStreamOptionsPar
             return {"include_usage": True}
 
 
+def _finish_adapter_response(
+    response: object, logging_obj: LiteLLMLoggingObj
+) -> dict[str, object]:  # mutable-ok: the public GenerateContent fallback returns a JSON dict
+    if not isinstance(response, ModelResponse):
+        raise APIConnectionError(
+            message="GenerateContent adapter expected a chat completion response",
+            model=logging_obj.model,
+            llm_provider="",
+        )
+    result: Final = GOOGLE_GENAI_ADAPTER.translate_completion_to_generate_content(response)
+    logging_obj.record_bridged_model_response(response)
+    return result
+
+
 class GenerateContentToCompletionHandler:
     """Handler for transforming generate_content calls to completion format when provider config is None"""
 
@@ -49,7 +65,7 @@ class GenerateContentToCompletionHandler:
         stream: bool = False,
         litellm_params: GenericLiteLLMParams | None = None,
         extra_kwargs: Mapping[str, object] | None = None,
-        custom_logging_obj: LiteLLMLoggingObj | None = None,
+        adapter_logging_obj: LiteLLMLoggingObj | None = None,
     ) -> GenerateContentCompletionKwargs:
         """Prepare kwargs for litellm.completion/acompletion"""
 
@@ -77,9 +93,9 @@ class GenerateContentToCompletionHandler:
             if "litellm_metadata" in extra_kwargs:
                 completion_kwargs["litellm_metadata"] = extra_kwargs["litellm_metadata"]
 
-        if isinstance(custom_logging_obj, LiteLLMLoggingObj):
-            completion_kwargs["litellm_logging_obj"] = custom_logging_obj
-            completion_kwargs["litellm_call_id"] = custom_logging_obj.litellm_call_id
+        if isinstance(adapter_logging_obj, LiteLLMLoggingObj):
+            completion_kwargs["litellm_logging_obj"] = adapter_logging_obj
+            completion_kwargs["litellm_call_id"] = adapter_logging_obj.litellm_call_id
             completion_kwargs.update(
                 {key: value for key, value in (extra_kwargs or {}).items() if key in CUSTOM_PRICING_PARAMS}
             )
@@ -99,7 +115,7 @@ class GenerateContentToCompletionHandler:
         litellm_params: GenericLiteLLMParams,
         config: dict[str, object] | None = None,
         stream: bool = False,
-        custom_logging_obj: LiteLLMLoggingObj | None = None,
+        adapter_logging_obj: LiteLLMLoggingObj | None = None,
         **kwargs: object,
     ) -> dict[str, object] | AsyncIterator[bytes]:
         """Handle generate_content call asynchronously using completion adapter"""
@@ -111,8 +127,13 @@ class GenerateContentToCompletionHandler:
             stream=stream,
             litellm_params=litellm_params,
             extra_kwargs=kwargs,
-            custom_logging_obj=custom_logging_obj,
+            adapter_logging_obj=adapter_logging_obj,
         )
+
+        if not stream and adapter_logging_obj is not None:
+            with internal_sub_call(adapter_logging_obj.litellm_call_id):
+                adapted: Final = await litellm.acompletion(**completion_kwargs)
+            return _finish_adapter_response(adapted, adapter_logging_obj)
 
         try:
             completion_response: Final = await litellm.acompletion(**completion_kwargs)
@@ -152,7 +173,7 @@ class GenerateContentToCompletionHandler:
         config: dict[str, object] | None = None,
         stream: bool = False,
         _is_async: bool = False,
-        custom_logging_obj: LiteLLMLoggingObj | None = None,
+        adapter_logging_obj: LiteLLMLoggingObj | None = None,
         **kwargs: object,
     ) -> dict[str, object] | AsyncIterator[bytes] | Coroutine[None, None, dict[str, object] | AsyncIterator[bytes]]:
         """Handle generate_content call using completion adapter"""
@@ -164,7 +185,7 @@ class GenerateContentToCompletionHandler:
                 config=config,
                 stream=stream,
                 litellm_params=litellm_params,
-                custom_logging_obj=custom_logging_obj,
+                adapter_logging_obj=adapter_logging_obj,
                 **kwargs,
             )
 
@@ -175,8 +196,13 @@ class GenerateContentToCompletionHandler:
             stream=stream,
             litellm_params=litellm_params,
             extra_kwargs=kwargs,
-            custom_logging_obj=custom_logging_obj,
+            adapter_logging_obj=adapter_logging_obj,
         )
+
+        if not stream and adapter_logging_obj is not None:
+            with internal_sub_call(adapter_logging_obj.litellm_call_id):
+                adapted: Final = litellm.completion(**completion_kwargs)
+            return _finish_adapter_response(adapted, adapter_logging_obj)
 
         try:
             completion_response: Final = litellm.completion(**completion_kwargs)

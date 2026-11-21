@@ -528,10 +528,13 @@ async def _adapter_stream_payloads(
     ]
 
 
-@pytest.mark.parametrize("entrypoint", ["agenerate_content", "agenerate_content_stream"])
+@pytest.mark.parametrize(
+    ("entrypoint", "expected_call_type"),
+    [("agenerate_content", "agenerate_content"), ("agenerate_content_stream", "acompletion")],
+)
 @pytest.mark.asyncio
 async def test_generate_content_adapter_failure_is_logged_once(
-    _httpx_transport: None, monkeypatch: pytest.MonkeyPatch, entrypoint: str
+    _httpx_transport: None, monkeypatch: pytest.MonkeyPatch, entrypoint: str, expected_call_type: str,
 ):
     failures = _FailureCallTypes()
     monkeypatch.setattr(litellm, "callbacks", [failures])
@@ -549,7 +552,7 @@ async def test_generate_content_adapter_failure_is_logged_once(
             )
     await asyncio.sleep(0.5)
 
-    assert failures.call_types == ["acompletion"]
+    assert failures.call_types == [expected_call_type]
 
 
 def test_sync_generate_content_adapter_failure_is_logged_once(_httpx_transport: None, monkeypatch: pytest.MonkeyPatch):
@@ -569,7 +572,7 @@ def test_sync_generate_content_adapter_failure_is_logged_once(_httpx_transport: 
             )
     time.sleep(0.5)
 
-    assert failures.call_types == ["completion"]
+    assert failures.call_types == ["generate_content"]
 
 
 def _stream_chunk(content: str | None, finish_reason: str | None, usage: Usage | None = None) -> ModelResponseStream:
