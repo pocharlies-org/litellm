@@ -27,6 +27,7 @@ _PATH: Final = "/v1/live/rtc_test_x-Y2"
 _MODEL: Final = "chatgpt-staticduo/gpt-live-1.1-codex"
 _ACCOUNT: Final = "test-account"
 _USER: Final = "test-user"
+_FEDORA_OWNER_ID: Final = "f006a36d-25f7-4bc5-a980-c32787b1a251"
 _EXPIRES_AT: Final = 1_800_000_000
 _PROVIDER_EVENT: Final = '{"type":"session.created"}'
 
@@ -64,6 +65,7 @@ def provider_connect(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Mock:
     monkeypatch.setenv("LITELLM_CODEX_VOICE_KEY_SHA256", _KEY_DIGEST)
     monkeypatch.setenv("LITELLM_CODEX_VOICE_IDENTITY_SHA256", _identity_digest(_ACCOUNT, _USER))
     monkeypatch.setenv("LITELLM_CODEX_VOICE_PROFILE", "fedora-staticduo")
+    monkeypatch.delenv("LITELLM_CODEX_VOICE_OWNER_ID", raising=False)
     monkeypatch.setattr(proxy_server, "general_settings", {})
     monkeypatch.setattr(proxy_server, "llm_router", None)
     monkeypatch.setattr(proxy_server, "llm_model_list", None)
@@ -145,6 +147,40 @@ def test_existing_call_uses_the_pinned_profile_and_unmodified_call_id(
         ("ChatGPT-Account-Id", _ACCOUNT),
         ("OpenAI-Alpha", "quicksilver=v2"),
     )
+
+
+def test_existing_call_accepts_the_configured_internal_owner_id(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, provider_connect: Mock
+) -> None:
+    monkeypatch.setenv("LITELLM_CODEX_VOICE_OWNER_ID", _FEDORA_OWNER_ID)
+    auth: Final = _set_auth(monkeypatch, owner=_FEDORA_OWNER_ID, role=LitellmUserRoles.PROXY_ADMIN)
+    _ = _write_profile(tmp_path / "staticduo.json", _ACCOUNT, _USER)
+
+    client: Final = TestClient(proxy_server.app)
+    with client.websocket_connect(_PATH, headers={"Authorization": f"Bearer {_KEY}"}) as websocket:
+        assert websocket.receive_text() == _PROVIDER_EVENT
+
+    auth.assert_awaited_once()
+    provider_connect.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "configured_owner",
+    (
+        pytest.param(_FEDORA_OWNER_ID, id="default-owner-does-not-match-explicit-id"),
+        pytest.param(" staticduo ", id="owner-id-is-not-normalized"),
+        pytest.param("", id="empty-value-does-not-fall-back-to-default"),
+    ),
+)
+def test_existing_call_rejects_the_default_owner_when_an_owner_setting_does_not_match(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, provider_connect: Mock, configured_owner: str
+) -> None:
+    monkeypatch.setenv("LITELLM_CODEX_VOICE_OWNER_ID", configured_owner)
+    _ = _set_auth(monkeypatch)
+    _ = _write_profile(tmp_path / "staticduo.json", _ACCOUNT, _USER)
+
+    _assert_denied(_PATH, _KEY, 1008)
+    provider_connect.assert_not_called()
 
 
 @pytest.mark.parametrize(

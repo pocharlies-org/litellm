@@ -57,10 +57,10 @@ def _matched_key(websocket: WebSocket, digest: str) -> bool:
         return False
 
 
-def _authorized(auth: UserAPIKeyAuth, digest: str) -> bool:
+def _authorized(auth: UserAPIKeyAuth, digest: str, owner: str) -> bool:
     return (
         auth.via_virtual_key
-        and auth.user_id == _OWNER
+        and auth.user_id == owner
         and not auth.is_session_token
         and auth.jwt_claims is None  # pyright: ignore[reportUnknownMemberType]  # only presence of legacy claims matters
         and auth.impersonated_by is None
@@ -120,12 +120,14 @@ async def external_live_sideband(websocket: WebSocket, call_id: str) -> None:
     digest: Final = os.getenv("LITELLM_CODEX_VOICE_KEY_SHA256", "")
     pin: Final = os.getenv("LITELLM_CODEX_VOICE_IDENTITY_SHA256", "")
     profile: Final = os.getenv("LITELLM_CODEX_VOICE_PROFILE")
+    owner: Final = os.getenv("LITELLM_CODEX_VOICE_OWNER_ID", _OWNER)
     expected_path: Final = f"/v1/live/{call_id}".encode()
     canonical_path: Final = websocket.scope.get("raw_path", expected_path) == expected_path and not websocket.scope.get(
         "query_string"
     )
-    configured_profile: Final = profile in ("nas-default", "fedora-staticduo") and _SHA256.fullmatch(pin) is not None
-    if not canonical_path or not configured_profile or not _matched_key(websocket, digest):
+    configured_identity: Final = bool(owner.strip()) and _SHA256.fullmatch(pin) is not None
+    configured_profile: Final = profile in ("nas-default", "fedora-staticduo")
+    if not all((canonical_path, configured_profile, configured_identity)) or not _matched_key(websocket, digest):
         await websocket.close(code=1008, reason="Voice attachment not authorized")
         return
     auth_dir: Final = Path(os.getenv("CHATGPT_TOKEN_DIR", "~/.config/litellm/chatgpt")).expanduser()
@@ -138,7 +140,7 @@ async def external_live_sideband(websocket: WebSocket, call_id: str) -> None:
         await websocket.close(code=1008, reason="Voice attachment not authorized")
         return
     try:
-        if not _authorized(auth, digest):
+        if not _authorized(auth, digest, owner):
             await websocket.close(code=1008, reason="Voice attachment not authorized")
             return
         await _relay_authorized(websocket, call_id, auth, profile_path, pin)
