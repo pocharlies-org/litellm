@@ -62,7 +62,7 @@ def _authorized(auth: UserAPIKeyAuth, digest: str) -> bool:
         auth.via_virtual_key
         and auth.user_id == _OWNER
         and not auth.is_session_token
-        and auth.jwt_claims is None
+        and auth.jwt_claims is None  # pyright: ignore[reportUnknownMemberType]  # only presence of legacy claims matters
         and auth.impersonated_by is None
         and auth.api_key is not None
         and compare_digest(auth.api_key, digest)
