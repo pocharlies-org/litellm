@@ -1407,7 +1407,11 @@ def _has_required_baggage_tag_mapping() -> bool:
 
 
 async def user_api_key_auth_websocket_for_model(
-    websocket: WebSocket, model: str | None, *, close_on_auth_error: bool = True
+    websocket: WebSocket,
+    model: str | None,
+    *,
+    close_on_auth_error: bool = True,
+    pinned_live_model: str | None = None,
 ) -> UserAPIKeyAuth:
     ws_scope: Final = websocket.scope or {}
     scope_headers: Final = list(ws_scope.get("headers") or [])
@@ -1445,8 +1449,10 @@ async def user_api_key_auth_websocket_for_model(
     try:
         raw_call_token: Final = websocket.path_params.get("call_id") or websocket.query_params.get("call_id")
         call_token: Final = raw_call_token if isinstance(raw_call_token, str) else None
-        effective_model: Final = _websocket_model(call_token, api_key, model)
-        if call_token is not None:
+        effective_model: Final = (
+            pinned_live_model if pinned_live_model is not None else _websocket_model(call_token, api_key, model)
+        )
+        if call_token is not None or pinned_live_model is not None:
             synthetic_scope[_PINNED_REALTIME_MODEL] = effective_model
 
         async def return_body() -> bytes:

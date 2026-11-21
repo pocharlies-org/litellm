@@ -1,17 +1,24 @@
 import asyncio
+import json
 import logging
 import re
-from collections.abc import AsyncGenerator
+import time
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass, field
+from hashlib import sha256
+from hmac import compare_digest
+from pathlib import Path
 from typing import Final
 
+from pydantic import JsonValue, TypeAdapter, ValidationError
 from starlette.responses import PlainTextResponse
 from starlette.types import Message
 from starlette.websockets import WebSocket, WebSocketDisconnect
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosedOK, InvalidStatus, WebSocketException
 
+_JSON_OBJECT: Final = TypeAdapter(Mapping[str, JsonValue])
 _CALL_ID: Final = re.compile(r"rtc_[A-Za-z0-9_-]{1,192}")
 _ACCOUNT_ID: Final = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _ACCESS_TOKEN: Final = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
@@ -36,6 +43,34 @@ class _DirectConnect(connect):
 
 def is_provider_call_id(call_id: str) -> bool:
     return _CALL_ID.fullmatch(call_id) is not None and not call_id.startswith("rtc_litellm_")
+
+
+def read_voice_identity(profile_file: Path, expected: str) -> tuple[str, str] | None:
+    from litellm.llms.chatgpt.common_utils import OPENAI_AUTH_CLAIM_KEY, decode_jwt_claims
+    from litellm.llms.chatgpt.oauth_engine import TOKEN_EXPIRY_SKEW_SECONDS
+
+    try:
+        record: Final = _JSON_OBJECT.validate_json(profile_file.read_bytes())
+    except (OSError, ValidationError):
+        return None
+    token: Final = record.get("access_token")
+    if not isinstance(token, str) or len(token) > 8192 or not _ACCESS_TOKEN.fullmatch(token):
+        return None
+    token_claims: Final = decode_jwt_claims(token)
+    expiry: Final = token_claims.get("exp")
+    if type(expiry) is not int or expiry <= time.time() + TOKEN_EXPIRY_SKEW_SECONDS:
+        return None
+    claims: Final = token_claims.get(OPENAI_AUTH_CLAIM_KEY)
+    if not isinstance(claims, dict):
+        return None
+    account_id: Final = claims.get("chatgpt_account_id")
+    user_id: Final = claims.get("chatgpt_user_id")
+    if not isinstance(account_id, str) or not isinstance(user_id, str):
+        return None
+    if not account_id or not user_id or record.get("account_id") != account_id:
+        return None
+    identity: Final = json.dumps((account_id, user_id), separators=(",", ":")).encode()
+    return (token, account_id) if compare_digest(sha256(identity).hexdigest(), expected) else None
 
 
 def _open_provider(authorization: ExistingCallAuthorization) -> _DirectConnect:

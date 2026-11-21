@@ -5,7 +5,6 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Final
 
-import existing_call_transport as transport
 import pytest
 from starlette.types import Message, Scope
 from starlette.websockets import WebSocket
@@ -14,6 +13,8 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosedError, InvalidStatus
 from websockets.frames import Close
 from websockets.http11 import Response
+
+from litellm.realtime_api import existing_call_transport as transport
 
 _AUTHORIZATION: Final = transport.ExistingCallAuthorization("rtc_approved", "token.synthetic.signature", "account-abc")
 
