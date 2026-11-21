@@ -13,6 +13,7 @@ from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from litellm.constants import LITELLM_PROXY_MASTER_KEY_ALIAS
 from litellm.llms.chatgpt.common_utils import OPENAI_AUTH_CLAIM_KEY
 from litellm.proxy import proxy_server
 from litellm.proxy._types import LitellmUserRoles, UserAPIKeyAuth
@@ -80,15 +81,22 @@ def _set_auth(
     validated_digest: str = _KEY_DIGEST,
     role: LitellmUserRoles | None = None,
     revoked: bool = False,
+    session_token: bool = False,
+    jwt_authenticated: bool = False,
 ) -> AsyncMock:
     async def authenticate(request: Request, api_key: str) -> UserAPIKeyAuth:
         assert api_key == f"Bearer {_KEY}"
         assert await request.json() == {"model": _MODEL}
         if revoked:
             raise HTTPException(401, "Test key revoked")
-        return UserAPIKeyAuth(api_key=validated_digest, user_id=owner, user_role=role, models=[_MODEL]).model_copy(
-            update={"via_virtual_key": virtual_key}
-        )
+        return UserAPIKeyAuth(
+            api_key=validated_digest,
+            user_id=owner,
+            user_role=role,
+            models=[_MODEL],
+            is_session_token=session_token,
+            jwt_claims={"sub": owner} if jwt_authenticated else None,
+        ).model_copy(update={"via_virtual_key": virtual_key})
 
     auth: Final = AsyncMock(side_effect=authenticate)
     monkeypatch.setattr(user_api_key_auth, "user_api_key_auth", auth)
@@ -109,6 +117,7 @@ def _assert_denied(path: str, key: str, close_code: int) -> None:
     ("profile", "filename", "other_filename"),
     (("fedora-staticduo", "staticduo.json", "auth.json"), ("nas-default", "auth.json", "staticduo.json")),
 )
+@pytest.mark.parametrize("role", (None, LitellmUserRoles.PROXY_ADMIN), ids=("default-role", "proxy-admin-owner"))
 def test_existing_call_uses_the_pinned_profile_and_unmodified_call_id(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -116,8 +125,9 @@ def test_existing_call_uses_the_pinned_profile_and_unmodified_call_id(
     profile: str,
     filename: str,
     other_filename: str,
+    role: LitellmUserRoles | None,
 ) -> None:
-    auth: Final = _set_auth(monkeypatch)
+    auth: Final = _set_auth(monkeypatch, role=role)
     monkeypatch.setenv("LITELLM_CODEX_VOICE_PROFILE", profile)
     token: Final = _write_profile(tmp_path / filename, _ACCOUNT, _USER)
     _ = _write_profile(tmp_path / other_filename, _ACCOUNT, "other-user")
@@ -138,14 +148,37 @@ def test_existing_call_uses_the_pinned_profile_and_unmodified_call_id(
 
 
 @pytest.mark.parametrize(
-    ("key", "owner", "virtual_key", "validated_digest", "role", "revoked"),
+    ("key", "owner", "virtual_key", "validated_digest", "role", "revoked", "session_token", "jwt_authenticated"),
     (
-        pytest.param("sk-other", "staticduo", True, _KEY_DIGEST, None, False, id="unlisted-key"),
-        pytest.param(_KEY, "other-owner", True, _KEY_DIGEST, None, False, id="wrong-owner"),
-        pytest.param(_KEY, "staticduo", False, _KEY_DIGEST, None, False, id="non-virtual-key"),
-        pytest.param(_KEY, "staticduo", True, "0" * 64, None, False, id="wrong-validated-digest"),
-        pytest.param(_KEY, "staticduo", True, _KEY_DIGEST, LitellmUserRoles.PROXY_ADMIN, False, id="admin-key"),
-        pytest.param(_KEY, "staticduo", True, _KEY_DIGEST, None, True, id="revoked-key"),
+        pytest.param("sk-other", "staticduo", True, _KEY_DIGEST, None, False, False, False, id="unlisted-key"),
+        pytest.param(
+            "synthetic.session.signature",
+            "staticduo",
+            False,
+            _KEY_DIGEST,
+            None,
+            False,
+            True,
+            False,
+            id="session-bearer",
+        ),
+        pytest.param(_KEY, "other-owner", True, _KEY_DIGEST, None, False, False, False, id="wrong-owner"),
+        pytest.param(_KEY, "staticduo", False, _KEY_DIGEST, None, False, False, False, id="non-virtual-key"),
+        pytest.param(_KEY, "staticduo", True, "0" * 64, None, False, False, False, id="wrong-validated-digest"),
+        pytest.param(
+            _KEY,
+            "staticduo",
+            True,
+            LITELLM_PROXY_MASTER_KEY_ALIAS,
+            LitellmUserRoles.PROXY_ADMIN,
+            False,
+            False,
+            False,
+            id="master-key-auth",
+        ),
+        pytest.param(_KEY, "staticduo", True, _KEY_DIGEST, None, False, True, False, id="session-token-auth"),
+        pytest.param(_KEY, "staticduo", True, _KEY_DIGEST, None, False, False, True, id="jwt-auth"),
+        pytest.param(_KEY, "staticduo", True, _KEY_DIGEST, None, True, False, False, id="revoked-key"),
     ),
 )
 def test_existing_call_rejects_credentials_without_exact_virtual_key_ownership(
@@ -158,9 +191,18 @@ def test_existing_call_rejects_credentials_without_exact_virtual_key_ownership(
     validated_digest: str,
     role: LitellmUserRoles | None,
     revoked: bool,
+    session_token: bool,
+    jwt_authenticated: bool,
 ) -> None:
     auth: Final = _set_auth(
-        monkeypatch, owner=owner, virtual_key=virtual_key, validated_digest=validated_digest, role=role, revoked=revoked
+        monkeypatch,
+        owner=owner,
+        virtual_key=virtual_key,
+        validated_digest=validated_digest,
+        role=role,
+        revoked=revoked,
+        session_token=session_token,
+        jwt_authenticated=jwt_authenticated,
     )
     _ = _write_profile(tmp_path / "staticduo.json", _ACCOUNT, _USER)
 
