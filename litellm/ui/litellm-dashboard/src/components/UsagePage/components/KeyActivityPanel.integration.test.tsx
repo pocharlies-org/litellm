@@ -397,10 +397,13 @@ describe("KeyActivityPanel", () => {
     });
     expect(fetchKeyPage).toHaveBeenCalledTimes(2);
 
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("button", { name: /key-51/ })).toBeInTheDocument();
+    const retryButton = screen.getByRole("button", { name: "Retry" });
+    await act(async () => {
+      fireEvent.click(retryButton);
+    });
     expect(fetchKeyPage).toHaveBeenCalledTimes(3);
     expect(fetchKeyPage).toHaveBeenNthCalledWith(3, 50, 50);
+    expect(screen.getByRole("button", { name: /key-51/ })).toBeInTheDocument();
   });
 
   it("hides the next-page Retry while searching and refetches the failed page once the search is cleared", async () => {
