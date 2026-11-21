@@ -86,7 +86,7 @@ def _loaded_snapshot(revision: str) -> _LoadedSnapshot:
     overlaid: Final = NativeModelCostMap.finalize(
         _apply_catalog_overlay(json.dumps(model_cost_inputs.loaded()).encode())
     )
-    raw: Final = model_cost_inputs.loaded() if isinstance(overlaid, NativeRejected) else _rows_with_rules_set(overlaid)
+    raw: Final = model_cost_inputs.loaded() if isinstance(overlaid, NativeRejected) else overlaid.rows
     return _LoadedSnapshot(
         rows=MappingProxyType({key: MappingProxyType(entry) for key, entry in raw.items()}),
         fields=frozenset(chain.from_iterable(entry.keys() for entry in raw.values())),

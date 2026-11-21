@@ -14,11 +14,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx2
 import pytest
 from prisma import models
+from time_machine import TimeMachineFixture
 
 from litellm.mcp_client.client import MCPClient, MCPSigV4Auth
 from litellm.types.mcp import MCPAuth, MCPTransport
 
-_FUTURE_EXPIRATION: Final = datetime.now(timezone.utc) + timedelta(hours=1)
+_STS_NOW: Final = datetime(2026, 11, 21, 4, tzinfo=timezone.utc)
+_FUTURE_EXPIRATION: Final = _STS_NOW + timedelta(hours=1)
 
 
 def _updated_row() -> models.LiteLLM_MCPServerTable:
@@ -170,6 +172,7 @@ class TestMCPSigV4Auth:
         assert "x-amz-security-token" in signed_request.headers
 
 
+@pytest.mark.time_machine(_STS_NOW, tick=False)
 class TestMCPSigV4AssumeRole:
     """Tests for STS AssumeRole credential resolution in MCPSigV4Auth."""
 
@@ -200,16 +203,16 @@ class TestMCPSigV4AssumeRole:
         assert auth.credentials.secret_key == "ASSUMED_SECRET"
         assert auth.credentials.token == "ASSUMED_TOKEN"
 
-    def test_assume_role_signer_refreshes_expired_credentials(self):
+    def test_assume_role_signer_refreshes_expired_credentials(self, time_machine: TimeMachineFixture) -> None:
         """A retained signer re-assumes the role once the STS credentials expire."""
         mock_sts = MagicMock()
         mock_sts.assume_role.side_effect = [
             {
                 "Credentials": {
-                    "AccessKeyId": "ASSUMED_KEY_EXPIRED",
+                    "AccessKeyId": "ASSUMED_KEY_ORIGINAL",
                     "SecretAccessKey": "ASSUMED_SECRET",
                     "SessionToken": "ASSUMED_TOKEN",
-                    "Expiration": datetime.now(timezone.utc) - timedelta(minutes=1),
+                    "Expiration": _FUTURE_EXPIRATION,
                 }
             },
             {
@@ -217,7 +220,7 @@ class TestMCPSigV4AssumeRole:
                     "AccessKeyId": "ASSUMED_KEY_FRESH",
                     "SecretAccessKey": "ASSUMED_SECRET",
                     "SessionToken": "ASSUMED_TOKEN",
-                    "Expiration": _FUTURE_EXPIRATION,
+                    "Expiration": _FUTURE_EXPIRATION + timedelta(hours=1),
                 }
             },
         ]
@@ -227,6 +230,7 @@ class TestMCPSigV4AssumeRole:
                 aws_role_name="arn:aws:iam::123456789012:role/TestRole",
                 aws_region_name="us-east-1",
             )
+        time_machine.move_to(_FUTURE_EXPIRATION + timedelta(minutes=1))
         request = httpx2.Request("POST", "https://example.com/mcp", content=b"{}")
         signed = next(auth.auth_flow(request))
 
@@ -517,6 +521,7 @@ class TestMCPServerManagerSigV4:
         assert server.aws_session_name == "litellm-prod"
 
     @pytest.mark.asyncio
+    @pytest.mark.time_machine(_STS_NOW, tick=False)
     async def test_create_mcp_client_with_role_assumption(self):
         """_create_mcp_client passes aws_role_name to MCPSigV4Auth."""
         from litellm.proxy.mcp_server.mcp_server_manager import (

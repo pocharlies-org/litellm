@@ -1118,6 +1118,7 @@ jobs:
           DIST: ${{ matrix.dist }}
           COVERAGE_CORE: sysmon
           UNIT_MODE: ${{ needs.plan.outputs.mode }}
+          UNIT_SHARD: ${{ matrix.shard }}
         run: |
           selection="${TEST_PATH}"
           if [ -z "${selection// /}" ]; then
@@ -1144,7 +1145,11 @@ jobs:
             exit 0
           fi
           for path in "${pytest_args[@]}"; do
-            [ "${path%%::*}" = tests/unit/test_realtime_call_redis.py ] || continue
+            case "${path%%::*}" in
+              tests/unit/test_realtime_call_redis.py|tests/unit/proxy/mcp_server/test_loopback_oauth_redis_integration.py) ;;
+              tests/unit/proxy/mcp_server|tests/unit/proxy/mcp_server/) [ "$UNIT_SHARD" = mcp-server ] || continue ;;
+              *) continue ;;
+            esac
             trap 'docker rm -f litellm-realtime-redis' EXIT
             docker run -d --name litellm-realtime-redis \
               -p 127.0.0.1::6379 \

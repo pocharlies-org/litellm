@@ -6,6 +6,7 @@ import hashlib
 import json
 import time
 from pathlib import Path
+from typing import Final
 
 import httpx
 import pytest
@@ -18,6 +19,8 @@ from staticduo_litellm.compatibility.provider_upstream import (
 from litellm.llms.anthropic.authenticator import AnthropicAuthenticator, AnthropicAuthError, AnthropicOAuthConfig
 from litellm.llms.chatgpt.authenticator import Authenticator
 from litellm.llms.chatgpt.common_utils import GetAccessTokenError
+
+_SNAPSHOT_NOW: Final = 1_800_000_000
 
 
 def no_http_client():
@@ -100,7 +103,7 @@ def test_client_parameter_cannot_disable_read_only(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("expiry", [time.time() + 3600, 1], ids=["future", "expired"])
+@pytest.mark.parametrize("expiry", [_SNAPSHOT_NOW + 3600, _SNAPSHOT_NOW - 3600], ids=["future", "expired"])
 def test_anthropic_managed_snapshot_without_writer(tmp_path, expiry):
     path = tmp_path / "auth.json"
     path.write_text(
@@ -116,8 +119,8 @@ def test_anthropic_managed_snapshot_without_writer(tmp_path, expiry):
     before = path.read_bytes()
     client = httpx.Client(transport=httpx.MockTransport(lambda request: pytest.fail("Read-only OAuth network")))
     config = AnthropicOAuthConfig(use_anthropic_oauth=True, anthropic_token_dir=str(tmp_path))
-    auth = AnthropicAuthenticator(config, http_client=client)
-    if expiry == 1:
+    auth = AnthropicAuthenticator(config, http_client=client, clock=lambda: _SNAPSHOT_NOW)
+    if expiry < _SNAPSHOT_NOW:
         with pytest.raises(AnthropicAuthError, match="expired"):
             auth.get_access_token()
     else:

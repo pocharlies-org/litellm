@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import traceback
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Mapping
 from contextlib import asynccontextmanager
@@ -4753,17 +4754,17 @@ def test_background_response_settings_refresh_and_respect_config(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("naive_local", (False, True))
+@pytest.mark.parametrize("local_tz", ("UTC", "Europe/Brussels"))
 @pytest.mark.parametrize(
     "started_at,window_start",
     (
         ("2026-10-31T23:59:59+00:00", "2026-10-01T00:00:00+00:00"),
         ("2026-11-01T00:00:01+00:00", "2026-11-01T00:00:00+00:00"),
-        ("2026-10-31T23:59:59", "2026-10-01T00:00:00+00:00"),
-        ("2026-11-01T00:00:01", "2026-11-01T00:00:00+00:00"),
     ),
 )
 async def test_customer_and_app_accounting_use_the_requests_original_budget_window(
-    started_at: str, window_start: str
+    started_at: str, window_start: str, local_tz: str, naive_local: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from datetime import datetime
 
@@ -4775,22 +4776,32 @@ async def test_customer_and_app_accounting_use_the_requests_original_budget_wind
     )
 
     reset_at: Final = datetime.fromisoformat("2026-11-01T00:00:00+00:00")
-    counters: Final = await proxy_server.customer_accounting_counters(
-        CustomerHierarchyIds(customer_org_id="customer", app_id="app"),
-        (
-            CustomerScopeAuth(
-                key="customer_org",
-                entity_id="customer",
-                budget_limits=(AppDurationLimit(budget_duration="1mo", max_budget=100, reset_at=reset_at),),
-            ),
-            CustomerScopeAuth(
-                key="app_customer_org",
-                entity_id="app:customer",
-                budget_limits=(AppDurationLimit(budget_duration="1mo", max_budget=10, reset_at=reset_at),),
-            ),
+    scopes: Final = (
+        CustomerScopeAuth(
+            key="customer_org",
+            entity_id="customer",
+            budget_limits=(AppDurationLimit(budget_duration="1mo", max_budget=100, reset_at=reset_at),),
         ),
-        started_at=datetime.fromisoformat(started_at),
+        CustomerScopeAuth(
+            key="app_customer_org",
+            entity_id="app:customer",
+            budget_limits=(AppDurationLimit(budget_duration="1mo", max_budget=10, reset_at=reset_at),),
+        ),
     )
+    with monkeypatch.context() as timezone_env:
+        timezone_env.setenv("TZ", local_tz)
+        time.tzset()
+        try:
+            instant: Final = datetime.fromisoformat(started_at)
+            logged_start: Final = instant.astimezone().replace(tzinfo=None) if naive_local else instant
+            counters: Final = await proxy_server.customer_accounting_counters(
+                CustomerHierarchyIds(customer_org_id="customer", app_id="app"),
+                scopes,
+                started_at=logged_start,
+            )
+        finally:
+            timezone_env.undo()
+            time.tzset()
     assert len(counters) == 2
     assert {counter.entity_type for counter in counters} == {
         "customer_org",
