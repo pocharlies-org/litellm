@@ -9741,7 +9741,7 @@ async def ahealth_check(
     """
     from litellm.litellm_core_utils.cached_imports import get_litellm_logging_class
     from litellm.litellm_core_utils.health_check_helpers import HealthCheckHelpers, default_health_check_mode
-    from litellm.litellm_core_utils.health_check_utils import OPTIONAL_STR
+    from litellm.litellm_core_utils.health_check_utils import HEALTH_CHECK_LOG_ONLY_DEPLOYMENT, OPTIONAL_STR
     from litellm.types.utils import LIST_BATCHES_SUPPORTED_PROVIDERS
 
     # Use cached import helper to lazy-load Logging class (only loads when function is called)
@@ -9760,6 +9760,9 @@ async def ahealth_check(
         start_time=datetime.datetime.now(),
         function_id=str(uuid.uuid4()),
         log_raw_request_response=True,
+    )
+    litellm_logging_obj.use_registered_deployment_pricing = (
+        model_params.pop("_health_check_deployment", None) is not HEALTH_CHECK_LOG_ONLY_DEPLOYMENT
     )
     model_params["litellm_logging_obj"] = litellm_logging_obj
     model_params = HealthCheckHelpers.update_model_params_with_health_check_tracking_information(

@@ -2765,7 +2765,7 @@ async def test_model_connection(
                 model_params=health_check_params,
                 mode=probe_mode,
                 prompt="test from litellm",
-                input=["test from litellm"],
+                input=None if probe_mode == "responses" else ["test from litellm"],
             ),
             HEALTH_CHECK_TIMEOUT_SECONDS,
         )

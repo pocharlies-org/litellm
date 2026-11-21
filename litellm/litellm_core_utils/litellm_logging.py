@@ -1068,6 +1068,7 @@ class Logging(LiteLLMLoggingBaseClass):
     custom_cost_per_token: CostPerToken | None = None
     custom_cost_per_second: float | None = None
     custom_model_info: ModelInfo | None = None
+    use_registered_deployment_pricing: bool = True
     replaced_global_callback_keys: frozenset[str] = frozenset()
     stream_options = None
     litellm_request_debug: bool = False
@@ -1544,7 +1545,7 @@ class Logging(LiteLLMLoggingBaseClass):
         cost-map entry, return the original id so the configured pricing is
         still found.
         """
-        if not hasattr(self, "litellm_params"):
+        if not self.use_registered_deployment_pricing or not hasattr(self, "litellm_params"):
             return None
         return _priced_router_model_id(
             self.litellm_params  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]  # Logging.litellm_params is untyped
@@ -3075,6 +3076,7 @@ class Logging(LiteLLMLoggingBaseClass):
         return use_custom_pricing_for_model(
             litellm_params=getattr(self, "litellm_params", None),
             deployment_model=self.get_deployment_model_for_cost() or self.model,
+            use_registered_deployment_pricing=self.use_registered_deployment_pricing,
         )
 
     def _prompt_for_cost_calculation(self) -> str:
@@ -8070,7 +8072,10 @@ def _registered_deployment_has_pricing(model_info: Mapping[str, object]) -> bool
 
 
 def use_custom_pricing_for_model(
-    litellm_params: Mapping[str, object] | None, deployment_model: str | None = None
+    litellm_params: Mapping[str, object] | None,
+    deployment_model: str | None = None,
+    *,
+    use_registered_deployment_pricing: bool = True,
 ) -> bool:
     """
     Check if the model uses custom pricing
@@ -8108,7 +8113,7 @@ def use_custom_pricing_for_model(
                 and _same_model_identity(model_id, requested_model)
             ):
                 continue
-            if _registered_deployment_has_pricing(model_info):
+            if use_registered_deployment_pricing and _registered_deployment_has_pricing(model_info):
                 return True
 
     return False

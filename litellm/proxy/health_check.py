@@ -31,6 +31,7 @@ from litellm.constants import (
 )
 from litellm.litellm_core_utils.get_llm_provider_logic import resolve_model_and_provider_for_metadata
 from litellm.litellm_core_utils.health_check_helpers import native_health_check_mode
+from litellm.litellm_core_utils.health_check_utils import HEALTH_CHECK_LOG_ONLY_DEPLOYMENT
 from litellm.litellm_core_utils.routing_common_utils import deployment_model_id_pin, is_model_capability_field
 from litellm.router_strategy.auto_router.auto_router_model_naming import (
     StrategyRouterDependency,
@@ -1015,10 +1016,11 @@ def update_litellm_params_for_health_check(
     logging_model_info: Final = _MODEL_INFO_ADAPTER.validate_python(
         _PROBE_PARAMS_ADAPTER.validate_python(litellm_params).get("model_info") or {}
     )
+    same_model: Final = _same_health_check_model(
+        base_model_owner, _PROBE_PARAMS_ADAPTER.validate_python(litellm_params)
+    )
     probe_logging_model_info: Final = (
-        logging_model_info
-        if _same_health_check_model(base_model_owner, _PROBE_PARAMS_ADAPTER.validate_python(litellm_params))
-        else {key: value for key, value in logging_model_info.items() if key == "id"}
+        logging_model_info if same_model else {key: value for key, value in logging_model_info.items() if key == "id"}
     )
 
     # Handle Bedrock region routing format: bedrock/region/model
@@ -1072,6 +1074,7 @@ def update_litellm_params_for_health_check(
             **model_id_params,
             **probe_params,
             **({"model_info": probe_logging_model_info} if "model_info" in probe_params else {}),
+            **({} if same_model else {"_health_check_deployment": HEALTH_CHECK_LOG_ONLY_DEPLOYMENT}),
         }.items()
         if not is_model_capability_field(key)
     }

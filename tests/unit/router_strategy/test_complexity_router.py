@@ -18620,7 +18620,8 @@ async def test_llm_classifier_call_caps_the_output_tokens_bedrock_reserves(
             )
             is not None
         )
-    with respx.mock(assert_all_mocked=True) as upstream:
+    with monkeypatch.context() as probe_clock, respx.mock(assert_all_mocked=True) as upstream:
+        probe_clock.setattr(asyncio.get_running_loop(), "time", lambda: 0.0)
         converse: Final = upstream.post(host="bedrock-runtime.us-east-1.amazonaws.com").respond(
             200,
             json={
@@ -18640,6 +18641,7 @@ async def test_llm_classifier_call_caps_the_output_tokens_bedrock_reserves(
             messages=[{"role": "user", "content": "rename this variable"}],
         )
 
+        assert converse.call_count == 1
         sent: Final = json.loads(converse.calls.last.request.content)
         if db_loaded:
             assert (
@@ -18665,6 +18667,7 @@ async def test_llm_classifier_call_caps_the_output_tokens_bedrock_reserves(
                 model="auto", request_kwargs={}, messages=[{"role": "user", "content": "rename another variable"}]
             )
             assert updated is not None and updated.model == ("capable" if truncated else "cheap")
+            assert converse.call_count == 2
             assert json.loads(converse.calls.last.request.content)["inferenceConfig"]["maxTokens"] == 128
 
     assert response is not None and response.model == ("capable" if truncated else "cheap")
