@@ -1,5 +1,7 @@
+import asyncio
 import json
 import time
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import MappingProxyType, SimpleNamespace
 from typing import Final
@@ -251,7 +253,13 @@ def route_client(monkeypatch):
             )
         )
     )
-    selected = AsyncMock(return_value=deployment)
+    selected = AsyncMock(
+        return_value={
+            "model_name": "voice",
+            "litellm_params": {"model": "openai/gpt-live", "api_key": "upstream-key"},
+            "model_info": {"id": "deployment-a"},
+        }
+    )
     supervised = AsyncMock()
     authenticated_bodies = []
     authenticated_scopes = []
@@ -267,7 +275,7 @@ def route_client(monkeypatch):
 
     monkeypatch.setattr(live, "_auth", authenticate)
     monkeypatch.setattr(live, "_precall", precall)
-    monkeypatch.setattr(live, "_deployment", selected)
+    monkeypatch.setattr(live, "_select_deployment", selected)
     monkeypatch.setattr(live, "_supervise", supervised)
     monkeypatch.setattr(
         proxy_server,
@@ -1048,6 +1056,85 @@ def test_primary_websocket_authenticates_model_and_keeps_public_event_shape(rout
         "session": {"model": "gpt-live", "instructions": "hello", "unknown": True},
     }
     assert any(json.loads(call.args[0]) == event for call in observer.store_message.call_args_list)
+
+
+def test_primary_websocket_routes_configured_azure_alias_to_selected_resource(monkeypatch: pytest.MonkeyPatch) -> None:
+    from starlette.websockets import WebSocketDisconnect
+
+    import litellm
+    from litellm.llms.openai.live.handler import OpenAILiveSessions
+    from litellm.proxy import proxy_server
+    from litellm.proxy.utils import ProxyLogging
+    from litellm.realtime_api import main as realtime
+
+    auth: Final = UserAPIKeyAuth(api_key="azure-live-client", models=["azure-voice"])
+    models: Final = (
+        {
+            "model_name": "azure-voice",
+            "litellm_params": {
+                "model": "azure/gpt-live-1",
+                "api_base": "https://selected-resource.openai.azure.com/openai/v1",
+                "api_key": "selected-key",
+            },
+            "model_info": {"id": "azure-live-first"},
+        },
+        {
+            "model_name": "azure-voice",
+            "litellm_params": {
+                "model": "azure/gpt-live-1",
+                "api_base": "https://other-resource.openai.azure.com/openai/v1",
+                "api_key": "other-key",
+            },
+            "model_info": {"id": "azure-live-second"},
+        },
+    )
+    router: Final = litellm.Router(model_list=list(models))
+    pick: Final = AsyncMock(side_effect=models)
+    monkeypatch.setattr(router, "async_get_available_deployment", pick)
+    monkeypatch.setattr(proxy_server, "llm_router", router)
+    monkeypatch.setattr(proxy_server, "llm_model_list", list(models))
+    monkeypatch.setattr(proxy_server, "general_settings", {})
+    monkeypatch.setattr(proxy_server, "proxy_logging_obj", ProxyLogging(UserApiKeyCache()))
+    monkeypatch.setattr(live, "_auth", AsyncMock(return_value=auth))
+    monkeypatch.setattr(proxy_server, "user_api_key_auth_accepted_websocket_for_model", AsyncMock(return_value=auth))
+    started: Final = {"type": "session.started", "session": {"id": "azure-session"}}
+    waiting: Final = asyncio.Event()
+
+    async def receive_frame() -> str:
+        if waiting.is_set():
+            await asyncio.Future[None]()
+        waiting.set()
+        return json.dumps(started)
+
+    backend: Final = SimpleNamespace(send=AsyncMock(), recv=receive_frame, close=AsyncMock())
+
+    @asynccontextmanager
+    async def open_connector(*_args: object, **_kwargs: object) -> AsyncIterator[SimpleNamespace]:
+        yield backend
+
+    connector: Final = Mock(side_effect=open_connector)
+    worker: Final = Mock(ensure_initialized_and_enqueue=lambda operation: operation.close())
+    monkeypatch.setattr(realtime, "openai_live_sessions", OpenAILiveSessions(worker, connector))
+    app: Final = FastAPI()
+    app.include_router(live.router)
+    with TestClient(app).websocket_connect("/v1/live/sessions", headers={"Authorization": "Bearer owner"}) as ws:
+        ws.send_json({"type": "session.start", "session": {"model": "azure-voice", "instructions": "Stay brief"}})
+        assert ws.receive_json() == started
+        ws.send_json({"type": "session.update", "session": {"model": "different-deployment"}})
+        assert ws.receive_json()["error"]["message"] == "Session model cannot change"
+        with pytest.raises(WebSocketDisconnect) as rejected:
+            ws.receive_json()
+        assert rejected.value.code == 1008
+
+    pick.assert_awaited_once()
+    assert connector.call_args.args[0] == "wss://selected-resource.openai.azure.com/openai/v1/live/sessions"
+    assert connector.call_args.kwargs["additional_headers"] == {"api-key": "selected-key"}
+    sent_frames: Final = [json.loads(call.args[0]) for call in backend.send.await_args_list]
+    assert sent_frames[0] == {
+        "type": "session.start",
+        "session": {"model": "gpt-live-1", "instructions": "Stay brief"},
+    }
+    assert all(event["type"] != "session.update" for event in sent_frames)
 
 
 @pytest.mark.asyncio

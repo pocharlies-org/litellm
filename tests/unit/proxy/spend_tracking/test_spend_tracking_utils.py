@@ -15,7 +15,6 @@ from pydantic import TypeAdapter
 from typing_extensions import NotRequired, ReadOnly, TypedDict
 
 import litellm
-import litellm.proxy.spend_tracking.spend_tracking_utils as spend_tracking_utils
 from litellm.constants import (
     CALLER_SESSION_ID_METADATA_KEY,
     INTERNAL_CALL_ORIGIN_METADATA_KEY,
@@ -40,20 +39,24 @@ from litellm.proxy.litellm_pre_call_utils import LiteLLMProxyRequestSetup, add_l
 from litellm.proxy.pass_through_endpoints.llm_passthrough_endpoints import get_passthrough_router_request_metadata
 from litellm.proxy.pass_through_endpoints.pass_through_endpoints import HttpPassThroughEndpointHelpers
 from litellm.proxy.route_llm_request import ProxyModelNotFoundError
-from litellm.proxy.spend_tracking.spend_tracking_utils import (
-    _extract_usage_for_ocr_call,
+from litellm.proxy.spend_tracking import spend_tracking_utils
+from litellm.proxy.spend_tracking.legacy_spend_log_rows import (
     _get_messages_for_spend_logs_payload,
     _get_proxy_server_request_for_spend_logs_payload,
     _get_request_duration_ms,
     _get_response_for_spend_logs_payload,
+    _scrub_raw_model_from_error_information,
+    _stored_request_without_requester_ip_address,
+)
+from litellm.proxy.spend_tracking.spend_logs_ledger_setting import capture_spend_logs_ledger_setting
+from litellm.proxy.spend_tracking.spend_tracking_utils import (
+    _extract_usage_for_ocr_call,
     _get_session_id_for_spend_log,
     _get_spend_logs_metadata,
     _get_vector_store_request_for_spend_logs_payload,
     _redact_prompt_leaks_in_error_string,
     _sanitize_guardrail_information_for_spend_logs,
     _sanitize_request_body_for_spend_logs_payload,
-    _scrub_raw_model_from_error_information,
-    _stored_request_without_requester_ip_address,
     configured_spend_logs_metadata_fields,
     get_logging_payload,
     get_logging_payload_async,
@@ -136,9 +139,7 @@ def test_spend_log_keeps_subscription_usage_from_standard_logging(
         end_time=now,
     )
     expected: Final = (
-        None
-        if managed_oauth
-        else {"is_overage": overage, "status": status, "overage_status": overage_status}
+        None if managed_oauth else {"is_overage": overage, "status": status, "overage_status": overage_status}
     )
     spend_metadata: Final = json.loads(payload["metadata"])
     assert standard["metadata"]["claude_subscription_usage"] == expected
@@ -704,7 +705,9 @@ def test_batch_lifecycle_rows_derive_the_same_session_from_the_batch_id():
     _batch_cost to it, so deriving the session from the request id lands both rows in one
     trace on the logs UI even though the poller builds a fresh logging context per cycle.
     """
-    from litellm.proxy.spend_tracking.spend_tracking_utils import _get_batch_trace_session_id
+    from litellm.proxy.spend_tracking.legacy_spend_log_rows import (
+        _get_batch_trace_session_id,
+    )
 
     create_session: Final = _get_batch_trace_session_id(call_type="acreate_batch", request_id="batch-uid-1")
     cost_session: Final = _get_batch_trace_session_id(call_type="aretrieve_batch", request_id="batch-uid-1_batch_cost")
@@ -712,7 +715,9 @@ def test_batch_lifecycle_rows_derive_the_same_session_from_the_batch_id():
 
 
 def test_non_batch_call_types_derive_no_batch_session():
-    from litellm.proxy.spend_tracking.spend_tracking_utils import _get_batch_trace_session_id
+    from litellm.proxy.spend_tracking.legacy_spend_log_rows import (
+        _get_batch_trace_session_id,
+    )
 
     assert _get_batch_trace_session_id(call_type="acompletion", request_id="chatcmpl-1") is None
 
@@ -5064,33 +5069,47 @@ def test_get_spend_logs_metadata_none_key_is_none():
 # ── get_logging_payload key-hash invariant tests ───────────────────────────
 
 
-def test_get_logging_payload_uses_recovered_combined_usage_on_failure():
-    """A request that fails mid-stream has no usable response_obj usage, but the
-    streaming handler recovers the usage from the chunks already delivered and
-    the failure hook surfaces it as ``combined_usage_object``. The spend-log
-    payload must record those token counts instead of zero.
-    """
+@pytest.mark.parametrize("ledger", (False, True))
+def test_billed_stream_failure_keeps_usage_and_operator_fallback_attribution(ledger: bool) -> None:
     from litellm.types.utils import Usage
 
-    kwargs = {
+    now: Final = datetime.datetime(2026, 1, 1, tzinfo=timezone.utc)
+    billed_cost: Final = 0.4
+    kwargs: Final = {
         "model": "anthropic/claude-haiku-4-5",
         "call_type": "acompletion",
-        "litellm_params": {"metadata": {"user_api_key": "sk-test"}},
+        "custom_llm_provider": "anthropic",
+        "litellm_params": {
+            "use_anthropic_oauth": True,
+            "anthropic_auth_profile": "team-default",
+            "metadata": {"attempted_fallbacks": 1, "original_model_group": "original"},
+            "litellm_metadata": {
+                "status": "failure",
+                "user_api_key": "sk-test",
+                "used_client_oauth_token": True,
+            },
+        },
+        "response_cost": billed_cost,
         "combined_usage_object": Usage(prompt_tokens=30, completion_tokens=1, total_tokens=31),
     }
-    response_obj = Exception("MidStreamFallbackError: read timeout")
-    now = datetime.datetime.now(timezone.utc)
+    forget: Final = capture_spend_logs_ledger_setting({"use_spend_logs_ledger": ledger})
+    try:
+        payload: Final = get_logging_payload(kwargs, Exception("read timeout"), now, now)
+    finally:
+        forget()
 
-    payload = get_logging_payload(kwargs=kwargs, response_obj=response_obj, start_time=now, end_time=now)
+    metadata: Final = json.loads(payload["metadata"])
+    assert payload["status"] == "failure"
+    assert payload["spend"] == billed_cost
+    assert (payload["prompt_tokens"], payload["completion_tokens"], payload["total_tokens"]) == (30, 1, 31)
+    assert (metadata["attempted_fallbacks"], metadata["original_model_group"]) == (1, "original")
+    assert metadata["used_server_oauth_token"] is True
+    assert metadata["used_client_oauth_token"] is False
+    assert metadata["anthropic_auth_profile"] == "team-default"
+    assert metadata["claude_subscription_usage"] is None
 
-    assert payload["prompt_tokens"] == 30
-    assert payload["completion_tokens"] == 1
-    assert payload["total_tokens"] == 31
 
-
-def _fallback_after_a_failed_follow_up(
-    cache_hit: bool, request_params: Mapping[str, object] = MappingProxyType({})
-):
+def _fallback_after_a_failed_follow_up(cache_hit: bool, request_params: Mapping[str, object] = MappingProxyType({})):
     from litellm.litellm_core_utils.hidden_params import set_hidden_param
     from litellm.litellm_core_utils.litellm_logging import Logging
     from litellm.types.utils import ModelResponse, Usage
@@ -5814,7 +5833,9 @@ def test_get_spend_logs_id_prefers_the_response_id_for_batch_and_file_calls(call
     ],
     ids=["charged", "free", "unpriced", "non_finite"],
 )
-def test_get_logging_payload_gives_only_a_charged_video_poll_a_row_of_its_own(status_call_type, response_cost, status_id):
+def test_get_logging_payload_gives_only_a_charged_video_poll_a_row_of_its_own(
+    status_call_type, response_cost, status_id
+):
     """A custom provider charges the video on the poll that sees it completed, so that poll needs
     a row apart from the create row, which answers with the same video id and would drop it on the
     skip_duplicates insert. A poll that charges nothing keeps the bare id, so it still lands on the
@@ -5835,7 +5856,10 @@ def test_get_logging_payload_gives_only_a_charged_video_poll_a_row_of_its_own(st
             start_time=datetime.datetime.now(timezone.utc),
             end_time=datetime.datetime.now(timezone.utc),
         )
-        for call_type, call_id, cost in (("avideo_generation", "call-1", 0.42), (status_call_type, "call-2", response_cost))
+        for call_type, call_id, cost in (
+            ("avideo_generation", "call-1", 0.42),
+            (status_call_type, "call-2", response_cost),
+        )
     )
 
     assert create["request_id"] == "video_abc"
@@ -8082,6 +8106,20 @@ _STATELESS_CASES: Final[tuple[tuple[dict[str, object], dict[str, object]], ...]]
             ]
         },
         {"input": _user_turn("summarize\n[file omitted]")},
+    ),
+    (
+        {
+            "input": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "Is this a duplicate charge?"},
+                        {"type": "input_json", "data": {"charges": [49, 49]}},
+                    ],
+                }
+            ]
+        },
+        {"input": _user_turn("Is this a duplicate charge?\n[json omitted]")},
     ),
     (
         {

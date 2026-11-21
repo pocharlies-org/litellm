@@ -1,7 +1,20 @@
 import os
 from typing import Final
+from urllib.parse import urlsplit
 
 from litellm.secret_managers.main import str_to_bool
+
+
+def get_ui_base_url(proxy_base_url: str) -> str:
+    origin: Final = os.getenv("LITELLM_UI_PUBLIC_URL", "").strip().removesuffix("/")
+    if origin and not any(character.isspace() or character in "\\?#@" for character in origin):
+        try:
+            parsed: Final = urlsplit(origin)
+            if parsed.scheme in ("http", "https") and parsed.hostname and not parsed.path:
+                return origin
+        except ValueError:
+            pass
+    return proxy_base_url
 
 
 def is_admin_ui_disabled() -> bool:

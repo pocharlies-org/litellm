@@ -2,7 +2,7 @@ from collections.abc import Sequence
 
 from pydantic import ConfigDict, field_validator
 
-from litellm.models.team import BudgetLimitEntry
+from litellm.models.budget import BudgetLimitList
 from litellm.types.utils import LiteLLMPydanticObjectBase
 
 
@@ -41,11 +41,11 @@ class GenerateRequestBase(LiteLLMPydanticObjectBase):
     rpm_limit: int | None = None
 
     budget_duration: str | None = None
-    budget_limits: list[BudgetLimitEntry] | None = None  # multiple concurrent budget windows
-    allowed_cache_controls: list | None = []
-    config: dict | None = {}
-    permissions: dict | None = {}
-    model_max_budget: dict | None = {}  # {"gpt-4": 5.0, "gpt-3.5-turbo": 5.0}, defaults to {}
+    budget_limits: BudgetLimitList | None = None
+    allowed_cache_controls: list[object] | None = []
+    config: dict[object, object] | None = {}
+    permissions: dict[object, object] | None = {}
+    model_max_budget: dict[object, object] | None = {}  # {"gpt-4": 5.0, "gpt-3.5-turbo": 5.0}, defaults to {}
     budget_fallbacks: dict[str, list[str]] | None = None
 
     model_config = ConfigDict(protected_namespaces=())

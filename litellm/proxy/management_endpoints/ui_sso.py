@@ -104,15 +104,14 @@ from litellm.proxy.auth.team_grants import TeamModelAliasTable
 from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
 from litellm.proxy.common_utils.admin_ui_utils import (
     admin_ui_disabled,
+    get_ui_base_url,
     is_admin_ui_disabled,
     show_missing_vars_in_env,
 )
-from litellm.proxy.common_utils.html_forms.default_credentials_hint import should_hide_default_credentials_hint
 from litellm.proxy.common_utils.html_forms.jwt_display_template import (
     jwt_display_template,
 )
 from litellm.proxy.common_utils.html_forms.native_client_consent import team_select_field
-from litellm.proxy.common_utils.html_forms.ui_login import build_ui_login_form
 from litellm.proxy.common_utils.state_cache import StateCache
 from litellm.proxy.common_utils.user_api_key_cache import AUTH_OBJECTS_TARGET, UserApiKeyCache
 from litellm.proxy.db.exception_handler import PrismaDBExceptionHandler
@@ -1160,7 +1159,6 @@ async def google_login(
     """
     from litellm.proxy.proxy_server import (
         cli_sso_session_cache,
-        general_settings,
         saml_sso_cache,
         user_custom_ui_sso_sign_in_handler,
     )
@@ -1243,28 +1241,29 @@ async def google_login(
             request=request,
         )
         if sso_redirect is not None:
-            _persist_return_to_cookie(sso_redirect, return_to, request)
+            persist_return_to_cookie(sso_redirect, return_to, request)
         return sso_redirect
 
     if admin_ui_is_disabled:
         return admin_ui_disabled()
 
-    from fastapi.responses import HTMLResponse
+    return _password_login_redirect(request, return_to)
 
-    hide_default_credentials_hint: Final = should_hide_default_credentials_hint(general_settings)
-    form_response: Final = HTMLResponse(
-        content=build_ui_login_form(
-            show_deprecation_banner=True,
-            hide_default_credentials_hint=hide_default_credentials_hint,
-        ),
-        status_code=200,
+
+def _password_login_redirect(request: Request, return_to: str | None) -> RedirectResponse:
+    from litellm.proxy.mcp_server.byok_oauth_endpoints import session_identity_from_cookie
+
+    base_url: Final = get_custom_url(str(request.base_url)).rstrip("/")
+    signed_in: Final = session_identity_from_cookie(request)[0] is not None
+    ui_base_url: Final = get_ui_base_url(base_url)
+    login_url: Final = f"{ui_base_url}/ui/login"
+    login_response: Final = RedirectResponse(
+        f"{base_url}/login/resume" if signed_in and return_to is not None else login_url,
+        status_code=303,
     )
-    # Preserve return_to across the username/password sign-in too, via the SAME shared, never-raising
-    # helper the SSO branch uses, so /login can resume the connect flow instead of dead-ending at the
-    # dashboard. One implementation → the two sign-in branches cannot diverge (and the login form always
-    # renders, since the helper never raises on a bad return_to).
-    _persist_return_to_cookie(form_response, return_to, request)
-    return form_response
+    if persist_return_to_cookie(login_response, return_to, request) and not signed_in and ui_base_url != base_url:
+        login_response.headers["location"] += "?resume=1"
+    return login_response
 
 
 def generic_response_convertor(
@@ -3223,20 +3222,20 @@ def set_session_token_cookie(response: Response, request: Request, jwt_token: st
     )
 
 
-def _persist_return_to_cookie(response: Response, return_to: str | None, request: Request) -> None:
+def persist_return_to_cookie(response: Response, return_to: str | None, request: Request) -> bool:
     """Best-effort: persist a SAFE ``return_to`` on ``response`` as the one-shot ``litellm_cp_return_to``
     cookie so ANY sign-in path — SSO / Okta / generic OR the username/password form — can resume there
     afterwards. THIS is the single source of truth, called by every sign-in branch so they cannot
     diverge (a per-branch reimplementation is exactly how the two drifted before). Honors a strictly
     relative same-origin path, and (when ``control_plane_url`` is configured) a return_to matching that
     origin. It NEVER raises: a mismatched or invalid ``return_to`` is simply not stored, so it can never
-    block sign-in — the login entrypoint must always render."""
+    block sign-in — the login entrypoint must always render. Returns whether the cookie was set."""
     if return_to is None:
-        return
+        return False
     try:
         safe: Final = _is_same_origin_return_path(return_to) or SSOAuthenticationHandler.validate_return_to(return_to)
     except HTTPException:
-        return  # a non-matching absolute return_to is ignored, never blocks sign-in
+        return False  # a non-matching absolute return_to is ignored, never blocks sign-in
     sealed: Final = _seal_return_to(return_to) if safe else None
     if sealed is not None:
         response.set_cookie(
@@ -3247,6 +3246,10 @@ def _persist_return_to_cookie(response: Response, return_to: str | None, request
             samesite="lax",
             secure=IPAddressUtils.is_request_https(request),
         )
+    return sealed is not None
+
+
+_persist_return_to_cookie: Final = persist_return_to_cookie
 
 
 def _seal_return_to(return_to: str) -> str | None:

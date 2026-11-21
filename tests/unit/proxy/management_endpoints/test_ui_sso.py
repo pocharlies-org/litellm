@@ -4,6 +4,7 @@ import logging
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import ExitStack, asynccontextmanager
+from http.cookies import SimpleCookie
 from types import SimpleNamespace
 from typing import Final
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -37,6 +38,7 @@ from litellm.proxy.management_endpoints.ui_sso import (
     _setup_team_mappings,
     _sync_user_role_from_jwt_role_map,
     cli_sso_callback,
+    google_login,
     insert_sso_user,
     normalize_email,
     process_sso_jwt_access_token,
@@ -9344,96 +9346,6 @@ async def test_debug_page_survives_a_store_outage(monkeypatch, caplog):
     assert _id_jag_gap_warnings(caplog) == []
 
 
-async def _render_legacy_login_page(env_overrides, general_settings):
-    from litellm.proxy.management_endpoints.ui_sso import google_login
-
-    mock_request = MagicMock(spec=Request)
-    mock_request.base_url = "http://proxy.example.com/"
-
-    with (
-        # snapshot os.environ so the mutations below are reverted on exit
-        patch.dict(os.environ, {}, clear=False),
-        patch("litellm.proxy.proxy_server.master_key", MASTER_KEY),
-        patch("litellm.proxy.proxy_server.prisma_client", MagicMock()),
-        patch("litellm.proxy.proxy_server.premium_user", False),
-        patch("litellm.proxy.proxy_server.general_settings", general_settings),
-        patch("litellm.proxy.proxy_server.user_api_key_cache", MagicMock()),
-        patch("litellm.proxy.proxy_server.user_custom_ui_sso_sign_in_handler", None),
-    ):
-        # No SSO provider configured, so /sso/key/generate renders the legacy
-        # username/password form rather than redirecting to an IdP.
-        for var in (
-            "MICROSOFT_CLIENT_ID",
-            "GOOGLE_CLIENT_ID",
-            "GENERIC_CLIENT_ID",
-            "LITELLM_HIDE_DEFAULT_CREDENTIALS_HINT",
-            "UI_PASSWORD",
-        ):
-            os.environ.pop(var, None)
-        os.environ.update(env_overrides)
-        return await google_login(request=mock_request)
-
-
-@pytest.mark.asyncio
-async def test_legacy_login_page_shows_credentials_hint_by_default():
-    """Control: without the flag, the legacy page still discloses the hint."""
-    response = await _render_legacy_login_page(env_overrides={}, general_settings={})
-
-    body = response.body.decode()
-    assert response.status_code == 200
-    assert "Default Credentials" in body
-    assert "MASTER_KEY" in body
-
-
-@pytest.mark.asyncio
-async def test_legacy_login_page_hides_credentials_hint_via_env_flag():
-    """
-    Regression: an anonymous GET /sso/key/generate must not disclose the
-    'admin / MASTER_KEY' default-credentials hint when
-    LITELLM_HIDE_DEFAULT_CREDENTIALS_HINT is set. The legacy server-rendered
-    page previously ignored this flag while the new UI honored it.
-    """
-    response = await _render_legacy_login_page(
-        env_overrides={"LITELLM_HIDE_DEFAULT_CREDENTIALS_HINT": "true"},
-        general_settings={},
-    )
-
-    body = response.body.decode()
-    assert response.status_code == 200
-    assert "Default Credentials" not in body
-    assert "MASTER_KEY" not in body
-    # the login form itself must still render
-    assert 'name="username"' in body
-
-
-@pytest.mark.asyncio
-async def test_legacy_login_page_hides_credentials_hint_via_general_settings():
-    """The flag is also honored from general_settings, matching the discovery endpoint."""
-    response = await _render_legacy_login_page(
-        env_overrides={},
-        general_settings={"hide_default_credentials_hint": True},
-    )
-
-    body = response.body.decode()
-    assert response.status_code == 200
-    assert "Default Credentials" not in body
-    assert "MASTER_KEY" not in body
-
-
-@pytest.mark.asyncio
-async def test_legacy_login_page_hides_credentials_hint_when_ui_password_set():
-    response = await _render_legacy_login_page(
-        env_overrides={"UI_PASSWORD": "s3cret-pass"},
-        general_settings={},
-    )
-
-    body = response.body.decode()
-    assert response.status_code == 200
-    assert "Default Credentials" not in body
-    assert "MASTER_KEY" not in body
-    assert 'name="username"' in body
-
-
 @pytest.mark.asyncio
 async def test_saml_callback_blocked_when_admin_ui_disabled():
     """An IdP-initiated assertion must not mint a UI session when the admin UI is
@@ -10839,6 +10751,46 @@ def _make_http_request() -> Request:
     request.client = MagicMock()
     request.client.host = "203.0.113.5"
     return request
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("public_ui_url", "expected_login_url"),
+    (
+        ("https://ui.example.com/", "https://ui.example.com/ui/login?resume=1"),
+        (None, "https://backend.example.com/ui/login"),
+    ),
+    ids=("split_hosts", "monolith"),
+)
+async def test_no_sso_mcp_sign_in_preserves_the_backend_return_path(
+    monkeypatch: pytest.MonkeyPatch, public_ui_url: str | None, expected_login_url: str
+) -> None:
+    from litellm.proxy import proxy_server
+
+    for name in _SSO_PROVIDER_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PROXY_BASE_URL", "https://backend.example.com")
+    if public_ui_url is None:
+        monkeypatch.delenv("LITELLM_UI_PUBLIC_URL", raising=False)
+    else:
+        monkeypatch.setenv("LITELLM_UI_PUBLIC_URL", public_ui_url)
+    monkeypatch.setattr(proxy_server, "master_key", MASTER_KEY)
+    monkeypatch.setattr(proxy_server, "prisma_client", object())
+    monkeypatch.setattr(proxy_server, "user_custom_ui_sso_sign_in_handler", None)
+    return_to: Final = "/mcp/authorize?client_id=llm_dcrc_abc"
+    request: Final = _make_https_request()
+    request.base_url = "https://backend.example.com/"
+    request.headers = {"origin": "https://untrusted.example", "x-forwarded-host": "untrusted.example"}
+    request.cookies = {}
+
+    response: Final = await google_login(request=request, return_to=return_to)
+
+    assert (response.status_code, response.headers["location"]) == (303, expected_login_url)
+    cookies: Final = SimpleCookie(response.headers["set-cookie"])
+    return_cookie: Final = cookies["litellm_cp_return_to"]
+    assert return_cookie["httponly"] and not return_cookie["domain"]
+    request.cookies = {"litellm_cp_return_to": return_cookie.value}
+    assert read_return_to_cookie(request) == return_to
 
 
 class TestPersistReturnToCookieSharedHelper:

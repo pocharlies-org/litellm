@@ -15,6 +15,7 @@ from starlette.types import Message
 
 from litellm._internal_context import with_service_target
 from litellm._logging import verbose_proxy_logger
+from litellm.constants import AZURE_OPENAI_AUDIO_PROVIDERS, REALTIME_SESSION_SUCCESS_LOGGED_KEY
 
 if TYPE_CHECKING:
     from websockets.asyncio.client import ClientConnection
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
 from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.litellm_core_utils.realtime_errors import realtime_error_event, websocket_close_reason
 from litellm.litellm_core_utils.realtime_streaming import RealTimeStreaming
+from litellm.litellm_core_utils.routing_common_utils import provider_for_generic_call
 from litellm.llms.chatgpt.live import LiveDeployment, LiveOperation, LiveTransport, live_session_path
 from litellm.models.budget import LiteLLM_BudgetTable
 from litellm.models.team import LiteLLM_TeamTable
@@ -79,6 +81,7 @@ _CACHEABLE_MODEL = TypeVar("_CACHEABLE_MODEL", bound=BaseModel)
 _MAPPING: Final = TypeAdapter(Mapping[str, object])
 _OBJECT: Final = TypeAdapter(Mapping[str, JsonValue])
 _DEPLOYMENT: Final = TypeAdapter(LiveDeployment)
+_REALTIME_CALL: Final = TypeAdapter[Callable[..., Awaitable[None]]](Callable[..., Awaitable[None]])
 _MODEL_NAMES: Final = TypeAdapter(tuple[str, ...])
 _OBJECT_VALUE: Final = TypeAdapter(object)
 _SEQUENCE: Final = TypeAdapter(tuple[object, ...])
@@ -332,7 +335,7 @@ async def _authorize(model: str, auth: UserAPIKeyAuth) -> None:
         can_org_access_model(model=model, org_object=org_object, llm_router=server.llm_router)
 
 
-async def _deployment(model: str, processed: Mapping[str, object]) -> LiveDeployment:
+async def _select_deployment(model: str, processed: Mapping[str, object]) -> Mapping[str, object]:
     from litellm.proxy import proxy_server as server
 
     if server.llm_router is None:
@@ -343,6 +346,14 @@ async def _deployment(model: str, processed: Mapping[str, object]) -> LiveDeploy
         )
     )
     await server.llm_router.async_routing_strategy_pre_call_checks(_mutable(selected), None)  # pyright: ignore[reportUnknownMemberType]  # existing routing strategy has an untyped deployment contract
+    return selected
+
+
+async def _deployment(model: str, processed: Mapping[str, object]) -> LiveDeployment:
+    return _live_deployment(await _select_deployment(model, processed))
+
+
+def _live_deployment(selected: Mapping[str, object]) -> LiveDeployment:
     params: Final = _object(selected["litellm_params"])
     qualified: Final = str(params["model"])
     prefix, _, suffix = qualified.partition("/")
@@ -1105,6 +1116,7 @@ async def _precall(
     model: str,
     *,
     attachment: object | None = None,
+    websocket_session: bool = False,
     parallel_reserved: bool = False,
     ownership: _BudgetOwnership | None = None,
 ) -> AsyncGenerator[_Prepared]:
@@ -1142,7 +1154,7 @@ async def _precall(
                     ),
                     signaling_auth,
                     model,
-                    "_arealtime" if attachment is not None else "arealtime_calls",
+                    "_arealtime" if websocket_session or attachment is not None else "arealtime_calls",
                 )
             if attachment is None and isinstance(limiter, _PROXY_MaxParallelRequestsHandler_v3):
                 state.lease = await limiter.transfer_realtime_call_slot(processed)
@@ -1619,6 +1631,44 @@ async def websocket_live_operation(websocket: WebSocket, session_id: str) -> Non
     await websocket_live_session(websocket, session_id)
 
 
+async def _azure_live_session(
+    websocket: WebSocket,
+    auth: UserAPIKeyAuth,
+    first: Mapping[str, JsonValue],
+    prepared: _Prepared,
+    selected: Mapping[str, object],
+    params: Mapping[str, object],
+    provider: str,
+) -> None:
+    import litellm
+
+    arealtime: Final = _REALTIME_CALL.validate_python(getattr(litellm, "_arealtime"))
+    metadata: Final = _MAPPING.validate_python(prepared.processed.get("litellm_metadata") or _EMPTY)
+    model_info: Final = _MAPPING.validate_python(selected["model_info"])
+    await arealtime(
+        **{
+            **prepared.processed,
+            **params,
+            "custom_llm_provider": provider,
+            "websocket": AuthorizedLiveSocket(websocket, auth),
+            "live_session_start": _processed_body(first, prepared.processed),
+            "litellm_logging_obj": prepared.logger,
+            "model_info": model_info,
+            "litellm_metadata": {
+                **metadata,
+                "deployment": params["model"],
+                "deployment_model_name": selected.get("model_name"),
+                "model_group": prepared.processed.get("model"),
+                "api_base": params.get("api_base"),
+                "model_info": model_info,
+                "user_api_key_budget_reservation": auth.budget_reservation,
+            },
+        },
+    )
+    if prepared.ownership is not None and prepared.logger.model_call_details.get(REALTIME_SESSION_SUCCESS_LOGGED_KEY):
+        prepared.ownership.transferred = True
+
+
 async def websocket_live_session(
     websocket: WebSocket,
     session_id: str | None = None,
@@ -1666,6 +1716,7 @@ async def websocket_live_session(
                 ownership.auth,
                 model,
                 attachment=websocket if attached else None,
+                websocket_session=source is None,
                 parallel_reserved=source.parallel_reserved if attached and source is not None else False,
                 ownership=ownership,
             ) as prepared:
@@ -1675,9 +1726,21 @@ async def websocket_live_session(
                     )
                 else:
                     await _authorize_fork_policy(_processed_body(first, prepared.processed), source, ownership.auth)
-                deployment: Final = (
-                    _validate_pinned_deployment(source) if source else await _deployment(model, prepared.processed)
-                )
+                if source is not None:
+                    deployment = _validate_pinned_deployment(source)
+                else:
+                    routed_model: Final = prepared.processed.get("model")
+                    selected: Final = await _select_deployment(
+                        routed_model if isinstance(routed_model, str) else model, prepared.processed
+                    )
+                    params: Final = _MAPPING.validate_python(selected["litellm_params"])
+                    provider: Final = provider_for_generic_call(params)
+                    if provider is not None and provider in AZURE_OPENAI_AUDIO_PROVIDERS:
+                        await _azure_live_session(
+                            websocket, ownership.auth, first, prepared, selected, params, provider
+                        )
+                        return
+                    deployment = _live_deployment(selected)
                 path: Final = (
                     live_session_path(source.session_id, "attach" if attached else "fork")
                     if source

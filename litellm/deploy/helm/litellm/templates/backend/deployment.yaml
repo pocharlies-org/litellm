@@ -86,6 +86,8 @@ spec:
               value: {{ include "litellm.ui.publicOrigin" . | quote }}
             - name: LITELLM_CORS_ALLOW_CREDENTIALS
               value: "true"
+            - name: LITELLM_UI_PUBLIC_URL
+              value: {{ include "litellm.ui.publicOrigin" . | quote }}
             {{- end }}
             {{- include "litellm.masterKeyEnv" $ | nindent 12 }}
             {{- include "litellm.liteadminEnv" (dict "root" $ "component" .Values.backend) | nindent 12 }}

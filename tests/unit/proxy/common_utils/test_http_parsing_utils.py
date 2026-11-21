@@ -35,8 +35,8 @@ from litellm.proxy.common_utils.http_parsing_utils import (
     populate_request_with_path_params,
     read_raw_json_body,
     read_request_body,
-    safe_get_request_headers,
     read_request_path_params,
+    safe_get_request_headers,
 )
 from tests._vcr_conftest_common import install_live_call_probe, record_vcr_outcome
 
@@ -68,12 +68,17 @@ def _starlette_request(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path, path_params", [
-    ("/claude-code/plugins/skill/archive/digest.zip", {"plugin_name": "skill"}),
-    ("/vector_stores/vs-safe/files", {}),
-])
+@pytest.mark.parametrize(
+    "path, path_params",
+    [
+        ("/claude-code/plugins/skill/archive/digest.zip", {"plugin_name": "skill"}),
+        ("/vector_stores/vs-safe/files", {}),
+    ],
+)
 async def test_request_vector_store_values_cannot_forge_debug_log_lines(
-    path: str, path_params: Mapping[str, str], caplog: pytest.LogCaptureFixture,
+    path: str,
+    path_params: Mapping[str, str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     untrusted: Final = "private-value\r\nFORGED LOG LINE"
     request: Final = _starlette_request(b"{}", "application/json", path)
@@ -131,8 +136,8 @@ async def test_read_request_body_rejects_non_objects_from_json_fallback(body: by
 async def test_pass_through_body_validation_preserves_bytes(dispatch: str, body: bytes, invalid_unicode: bool) -> None:
     from fastapi.routing import APIRoute
 
-    from litellm.proxy.lens.adapter import lens_request
-    from litellm.proxy.lens.buffering import LensRoute
+    from litellm.integrations.lens.proxy.adapter import lens_request
+    from litellm.integrations.lens.proxy.buffering import LensRoute
     from litellm.proxy.pass_through_endpoints.llm_passthrough_endpoints import vertex_proxy_route
     from litellm.proxy.pass_through_endpoints.pass_through_endpoints import create_pass_through_route
 
@@ -1505,7 +1510,7 @@ async def test_only_trace_ingest_skips_json_body(method: str, path: str, skip_pa
 @pytest.mark.asyncio
 async def test_auth_and_retired_trace_handler_never_consume_upload_body() -> None:
     from litellm.constants import OTLP_MAX_BODY_BYTES
-    from litellm.proxy import tracing_endpoints
+    from litellm.integrations.lens.proxy import tracing_endpoints
     from litellm.proxy.auth.user_api_key_auth import _read_request_body_deferring_parse_failure
 
     chunk: Final = b"x" * (OTLP_MAX_BODY_BYTES // 2 + 1)
