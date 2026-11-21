@@ -179,7 +179,8 @@ describe("AutoRoutersPanel", () => {
     const user = userEvent.setup();
     renderPanel();
 
-    await user.click(await screen.findByRole("button", { name: "support-router" }));
+    await screen.findByText("support-router");
+    await user.click(screen.getByRole("button", { name: "support-router" }));
 
     expect(openModel).toHaveBeenCalledWith("auto-2");
   });
