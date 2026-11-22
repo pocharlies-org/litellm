@@ -12868,7 +12868,8 @@ async def test_preflight_logging_drops_unsafe_or_unparsable_bodies(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("attachment", ["path", "query"])
 @pytest.mark.parametrize(
-    "credential", ["authorization", "api-key", "subprotocol", "x-litellm-api-key", "custom", "custom-mixed"]
+    "credential",
+    ["authorization", "mixed-case-authorization", "api-key", "subprotocol", "x-litellm-api-key", "custom", "custom-mixed"],
 )
 @pytest.mark.parametrize("query_model", [b"", b"model=unbudgeted"])
 async def test_sideband_auth_uses_encrypted_model_for_budget_checks(monkeypatch, attachment, credential, query_model):
@@ -12917,6 +12918,7 @@ async def test_sideband_auth_uses_encrypted_model_for_budget_checks(monkeypatch,
             "query_string": query_model + (b"&call_id=" + token.encode() if attachment == "query" else b""),
             "headers": {
                 "authorization": [(b"authorization", b"Bearer owner")],
+                "mixed-case-authorization": [(b"authorization", b"bEaReR owner")],
                 "api-key": [(b"api-key", b"owner")],
                 "x-litellm-api-key": [(b"x-litellm-api-key", b"owner")],
                 "custom": [(b"x-proxy-key", b"Bearer owner")],
