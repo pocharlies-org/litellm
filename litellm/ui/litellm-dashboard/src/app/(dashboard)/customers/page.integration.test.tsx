@@ -193,7 +193,8 @@ describe("customer organization overview", () => {
     };
     mockCustomerApi({ organizations: [organization, lifetimeOnly] });
     renderWithProviders(<CustomersPage />);
-    const row = within(await screen.findByRole("row", { name: /Customer 00/ }));
+    await screen.findByText("Customer 00", { exact: true });
+    const row = within(screen.getByRole("row", { name: /Customer 00/ }));
     const monthly = within(row.getByRole("cell", { name: /\$40.00 \/ \$100.00/ }));
     expect(monthly.getByText("$40.00 / $100.00")).toBeInTheDocument();
     expect(monthly.getByText("40% used")).toBeInTheDocument();
@@ -270,7 +271,8 @@ describe("customer organization overview", () => {
       organizations: [{ ...original[0], budget_id: "group-growth", budget_is_shared: true }],
     });
     renderWithProviders(<CustomersPage />);
-    const row = await screen.findByRole("row", { name: /Customer 00/ });
+    await screen.findByText("Customer 00", { exact: true });
+    const row = screen.getByRole("row", { name: /Customer 00/ });
     expect(within(row).getByText("Budget group")).toBeInTheDocument();
     expect(within(row).getByText("$8.00 / $10.00")).toBeInTheDocument();
     expect(within(row).queryByText("Custom")).not.toBeInTheDocument();
@@ -390,7 +392,8 @@ describe("customer organization overview", () => {
     mockCustomerApi({ cachePricing: { cache_cost: 0, priced_cache_tokens: pricedTokens } });
     const user = userEvent.setup();
     renderWithProviders(<CustomersPage />);
-    const row = await screen.findByRole("row", { name: /Customer 29/ });
+    await screen.findByText("Customer 29", { exact: true });
+    const row = screen.getByRole("row", { name: /Customer 29/ });
     await user.click(within(row).getByRole("button", { name: "100 total tokens. View breakdown" }));
     const breakdown = await screen.findByRole("dialog", { name: "Token breakdown" });
     expect(breakdown).toHaveTextContent(`Recorded cache cost${display}`);

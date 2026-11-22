@@ -251,8 +251,11 @@ describe("Virtual Keys bulk actions", () => {
     async (role) => {
       installApi(keys, role);
       const user = userEvent.setup();
-      renderWithProviders(<VirtualKeysTable />);
-      await screen.findByRole("row", { name: /First key/ });
+      await act(async () => {
+        renderWithProviders(<VirtualKeysTable />);
+      });
+      await screen.findByText("First key", { exact: true });
+      expect(screen.getByRole("row", { name: /First key/ })).toBeInTheDocument();
       if (role === "internal_user") {
         await selectFirstTwo();
         await user.click(screen.getByRole("button", { name: "Actions", exact: true }));
@@ -273,8 +276,11 @@ describe("Virtual Keys bulk actions", () => {
   it("excludes deleted rows from select-all and prevents moving selected project keys to a team", async () => {
     installApi([{ ...keys[0], project_id: "project-1" }, keys[1], { ...keys[2], deleted_at: "2026-01-02T00:00:00Z" }]);
     const user = userEvent.setup();
-    renderWithProviders(<VirtualKeysTable />);
-    await screen.findByRole("row", { name: /First key/ });
+    await act(async () => {
+      renderWithProviders(<VirtualKeysTable />);
+    });
+    await screen.findByText("First key", { exact: true });
+    expect(screen.getByRole("row", { name: /First key/ })).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Select keys", exact: true }));
     await waitFor(() => expect(rowCheckbox("First key")).not.toHaveAttribute("aria-disabled", "true"));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select all rows" }));

@@ -846,24 +846,33 @@ describe("AddAutoRouterTab", () => {
     await userEvent.click(await screen.findByRole("option", { name: "my-decision" }));
     fireEvent.change(screen.getByLabelText("Auto Router Name"), { target: { value: "checked-router" } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Add Auto Router" })).toBeEnabled());
-    let complete: ((result: unknown) => void) | undefined;
-    vi.mocked(apiClient.post).mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          complete = resolve;
-        }),
-    );
+    const pending = Promise.withResolvers<{ allowances: []; error: string }>();
+    vi.mocked(apiClient.post).mockImplementation(async (_url, options) => {
+      const body = options?.body as { complexity_router_config?: { tier_definitions?: unknown } };
+      return body?.complexity_router_config?.tier_definitions ? pending.promise : { allowances: [], error: null };
+    });
     await user.click(screen.getByRole("button", { name: "Edit tiers" }));
     fireEvent.change(screen.getByLabelText("Definition for tier 1"), { target: { value: "Custom definition" } });
     expect(screen.getByRole("button", { name: "Add Auto Router" })).toBeDisabled();
     fireEvent.submit(screen.getByLabelText("Auto Router Name").closest("form")!);
-    await waitFor(() => expect(complete).toBeDefined());
+    await waitFor(() =>
+      expect(apiClient.post).toHaveBeenLastCalledWith(
+        "/auto_router/availability",
+        expect.objectContaining({
+          body: expect.objectContaining({
+            complexity_router_config: expect.objectContaining({ tier_definitions: expect.any(Array) }),
+          }),
+        }),
+      ),
+    );
     expect(handleAddAutoRouterSubmit).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Add Auto Router" })).toBeDisabled();
-    await act(async () => complete?.({ allowances: [], error: "Custom tiers have no available allowance" }));
+    await act(async () => pending.resolve({ allowances: [], error: "Custom tiers have no available allowance" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Custom tiers have no available allowance");
     expect(screen.getByRole("button", { name: "Add Auto Router" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Restore defaults" }));
+    await withSettledRouterAvailability(() =>
+      fireEvent.click(screen.getByRole("button", { name: "Restore defaults" })),
+    );
     await waitFor(() => expect(screen.getByRole("button", { name: "Add Auto Router" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Add Auto Router" }));
     await waitFor(() => expect(handleAddAutoRouterSubmit).toHaveBeenCalledOnce());

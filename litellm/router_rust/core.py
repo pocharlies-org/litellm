@@ -2594,7 +2594,6 @@ class RustCore(
             raise ValueError(f"unknown select kind {kind!r}")
         self._refuse_deleted_reads({"num_retries": 0})  # a pick reads no retry budget
         request: Final = request_kwargs if request_kwargs is not None else {}
-        self._validate_profile_selection(model, request, messages=messages, request_input=input)
         selection: Final = _Selection(
             self,
             model,

@@ -464,9 +464,8 @@ class RustProfilePolicy:
         deployment: Final = self._hosted._core_get_deployment(model_id=model_group)  # pyright: ignore[reportPrivateUsage]  # the core reads its own host registry
         if deployment is not None:
             return deployment.litellm_params.use_anthropic_oauth is True
-        return self._resolved.default_deployment is not None and is_anthropic_oauth_managed_deployment(
-            _FALLBACK_HOP_ADAPTER.validate_python(self._resolved.default_deployment)
-        )
+        default: Final = self._resolved.default_deployment
+        return isinstance(default, Mapping) and is_anthropic_oauth_managed_deployment(default)
 
     def _chatgpt_pool_policy_for_request(
         self, request_kwargs: object, *, messages: object = None, request_input: object = None

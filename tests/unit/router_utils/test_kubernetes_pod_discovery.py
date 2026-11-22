@@ -1445,6 +1445,7 @@ async def test_router_session_mapping_repeats_across_pods(
         )
         _clear_proxy_environment(monkeypatch)
         router: Final = Router(model_list=[_deployment()])
+        router.kubernetes_pod_discovery = KubernetesPodDiscovery(clock=lambda: 0.0)
         client: Final = _cache_async_client(router)
         for session_id in session_ids:
             await _router_acompletion(router, metadata={"session_id": session_id})
