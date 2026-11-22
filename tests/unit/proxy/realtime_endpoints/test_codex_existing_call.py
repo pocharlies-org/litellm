@@ -21,6 +21,7 @@ from litellm.proxy.auth import user_api_key_auth
 from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
 from litellm.proxy.realtime_endpoints import codex_existing_call
 from litellm.realtime_api import existing_call_transport
+from litellm.redis.stores.auth_cache import AuthObject
 from tests.unit.proxy._prisma import prisma_with_empty_config
 
 _KEY: Final = "sk-synthetic-codex-voice"
@@ -122,7 +123,7 @@ def _seed_virtual_key(monkeypatch: pytest.MonkeyPatch, owner: str) -> None:
     key: Final = UserAPIKeyAuth(
         token=_KEY_DIGEST, api_key=_KEY_DIGEST, user_id=owner, user_role=LitellmUserRoles.PROXY_ADMIN, models=[_MODEL]
     )
-    cache.set_cache(_KEY_DIGEST, key, model_type=UserAPIKeyAuth)
+    cache.set_cache(AuthObject.virtual_key(_KEY_DIGEST), key, model_type=UserAPIKeyAuth)
     monkeypatch.setattr(proxy_server, "user_api_key_cache", cache)
     monkeypatch.setattr(proxy_server, "prisma_client", prisma_with_empty_config())
     monkeypatch.setattr(proxy_server, "master_key", "sk-synthetic-master")

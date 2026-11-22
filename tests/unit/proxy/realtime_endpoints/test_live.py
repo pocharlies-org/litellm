@@ -23,6 +23,7 @@ from litellm.models.user import LiteLLM_UserTable
 from litellm.proxy._types import LiteLLM_ProjectTableCachedObj, ModelAccessDeniedProxyException, UserAPIKeyAuth
 from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
 from litellm.proxy.realtime_endpoints import live
+from litellm.redis.stores.auth_cache import AuthObject
 from tests.unit.proxy.rust_auth_stores import install_rust_auth_stores
 
 
@@ -35,10 +36,10 @@ def _auth_cache(initial=None):
     values = dict(initial or {})
 
     async def get(*, key, **kwargs):
-        return values.get(key)
+        return values.get(key.key)
 
     async def set(*, key, value, **kwargs):
-        values[key] = value
+        values[key.key] = value
 
     # ``redis_connection`` is part of the UserApiKeyCache surface the auth helpers read: ``_cache_team_object``
     # compares it against the usage cache to decide whether one Redis holds both entries. The fake has no
@@ -47,6 +48,7 @@ def _auth_cache(initial=None):
         async_get_cache=AsyncMock(side_effect=get),
         async_set_cache=AsyncMock(side_effect=set),
         redis_connection=None,
+        default_in_memory_ttl=None,
     )
 
 
@@ -1562,7 +1564,7 @@ async def test_managed_budget_reads_authoritative_member_budget(monkeypatch):
     assert await live._managed_member_budget(UserAPIKeyAuth(api_key="owner", team_id="team", user_id="member")) is True
     assert stores.team_membership.lookups == [("member", "team", False)]
     assert await cache.async_get_cache(
-        key="team_membership:member:team", model_type=LiteLLM_TeamMembership
+        key=AuthObject.team_membership_reservation(user_id="member", team_id="team"), model_type=LiteLLM_TeamMembership
     ) == stores.team_membership.rows["member", "team"]
 
 
@@ -1578,7 +1580,7 @@ async def test_managed_budget_caches_missing_membership_sentinel(monkeypatch):
     auth = UserAPIKeyAuth(api_key="owner", team_id="missing-member-team", user_id="missing-member")
 
     assert await live._live_team_membership(auth) is None
-    assert await cache.async_get_cache(key="team_membership:missing-member:missing-member-team") == (
+    assert await cache.async_get_cache(key=AuthObject.team_membership_reservation(user_id="missing-member", team_id="missing-member-team")) == (
         NO_TEAM_MEMBERSHIP_SENTINEL
     )
     assert await live._live_team_membership(auth) is None
@@ -1673,7 +1675,7 @@ async def test_managed_budget_uses_the_delegated_model_group(monkeypatch, backen
     assert await live._managed_member_budget(auth, model="backend") is blocked
     assert await live._managed_member_budget(auth, model="backend") is blocked
     db.litellm_modelaccessgroupbudgettable.find_many.assert_awaited_once()
-    assert cache.async_set_cache.await_args.kwargs["key"] == "live:model_access_group_limits:backend-group"
+    assert cache.async_set_cache.await_args.kwargs["key"] == AuthObject.live_model_access_group_limits("backend-group")
 
 
 @pytest.mark.asyncio
@@ -1736,7 +1738,7 @@ async def test_live_team_caches_the_permission_relation_with_the_team(monkeypatc
 
     loaded: Final = await live._live_team(UserAPIKeyAuth(api_key="owner", team_id="team"))
     assert loaded is not None and loaded.object_permission == permission
-    assert await cache.async_get_cache(key="team_id:team", model_type=LiteLLM_TeamTableCachedObj) == loaded
+    assert await cache.async_get_cache(key=AuthObject.team("team"), model_type=LiteLLM_TeamTableCachedObj) == loaded
     assert await live._live_team(UserAPIKeyAuth(api_key="owner", team_id="team")) == loaded
     team_lookup.assert_awaited_once()
     assert stores.object_permission.lookups == [("perm-1", False)]
@@ -1791,9 +1793,9 @@ async def test_managed_budget_caches_the_team_and_its_default_budget(monkeypatch
     team_lookup.assert_awaited_once()
     budget_lookup.assert_awaited_once()
     assert stores.team_membership.lookups == [("member", "team", False)]
-    cached_team: Final = await cache.async_get_cache(key="team_id:team", model_type=LiteLLM_TeamTableCachedObj)
+    cached_team: Final = await cache.async_get_cache(key=AuthObject.team("team"), model_type=LiteLLM_TeamTableCachedObj)
     assert cached_team is not None and cached_team.team_id == team.team_id
-    assert await cache.async_get_cache(key="team_member_default_budget:budget-1", model_type=LiteLLM_BudgetTable) == budget
+    assert await cache.async_get_cache(key=AuthObject.team_member_default_budget("budget-1"), model_type=LiteLLM_BudgetTable) == budget
 
 
 @pytest.mark.asyncio
@@ -1882,7 +1884,7 @@ async def test_managed_budget_fails_closed_when_member_scope_lookup_fails_after_
         litellm_teamtable=SimpleNamespace(find_unique=AsyncMock(return_value=team)),
         litellm_modelaccessgroupbudgettable=SimpleNamespace(find_many=AsyncMock(return_value=[group])),
     )
-    cache = SimpleNamespace(async_get_cache=AsyncMock(return_value=None), async_set_cache=AsyncMock())
+    cache = _auth_cache()
     monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace(db=db))
     monkeypatch.setattr(proxy_server, "user_api_key_cache", cache)
     monkeypatch.setattr(proxy_server, "proxy_logging_obj", None)
@@ -2134,7 +2136,7 @@ async def test_live_team_caches_database_row_after_miss(monkeypatch):
     auth = UserAPIKeyAuth(api_key="owner", team_id="cache-miss-team")
 
     assert (await live._live_team(auth)).team_id == "cache-miss-team"
-    assert cache.async_set_cache.await_args.kwargs["key"] == "team_id:cache-miss-team"
+    assert cache.async_set_cache.await_args.kwargs["key"] == AuthObject.team("cache-miss-team")
     assert (await live._live_team(auth)).team_id == "cache-miss-team"
     team_lookup.assert_awaited_once()
 
@@ -2199,7 +2201,7 @@ async def test_live_project_uses_cache_or_reports_missing_row(monkeypatch: pytes
     monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace())
     cache: Final = UserApiKeyCache()
     cached: Final = LiteLLM_ProjectTableCachedObj(project_id="cached-project", models=["cached-voice"])
-    await cache.async_set_cache(key="project_id:cached-project", value=cached, model_type=LiteLLM_ProjectTableCachedObj)
+    await cache.async_set_cache(key=AuthObject.project("cached-project"), value=cached, model_type=LiteLLM_ProjectTableCachedObj)
     monkeypatch.setattr(proxy_server, "user_api_key_cache", cache)
 
     assert await live._live_project(UserAPIKeyAuth(api_key="owner", project_id=cached.project_id)) == cached

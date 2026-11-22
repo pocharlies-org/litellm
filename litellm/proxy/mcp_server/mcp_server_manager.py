@@ -1876,7 +1876,7 @@ def _deserialize_json_dict(data: str | _StringMap | None) -> dict[str, str] | No
         return data
 
 
-def _deserialize_json_list(data: object) -> list[dict[str, Any]] | None:
+def _deserialize_json_list(data: object) -> _EnvVarList | None:
     """Deserialize a JSON array stored in the DB (``env_vars`` and friends).
 
     Returns ``None`` for empty / null / unparseable input. Accepts strings
@@ -5829,22 +5829,24 @@ class MCPServerManager:
                 authorization_metadata = OAuthMetadata.model_validate(data)
             except ValidationError:
                 authorization_metadata = None
-            metadata = MCPOAuthMetadata(
-                authorization_server_metadata=(
-                    TypeAdapter(dict[str, object]).validate_python(authorization_metadata.model_dump(mode="json"))
-                    if authorization_metadata is not None
-                    else None
-                ),
-                scopes=scopes,
-                authorization_url=data.get("authorization_endpoint"),
-                token_url=data.get("token_endpoint"),
-                registration_url=data.get("registration_endpoint"),
-                client_id_metadata_document_supported=data.get("client_id_metadata_document_supported") is True,
-                discovered_issuer=claimed_issuer if isinstance(claimed_issuer, str) and claimed_issuer else None,
-                authorization_response_iss_parameter_supported=data.get(
-                    "authorization_response_iss_parameter_supported"
-                )
-                is True,
+            metadata = MCPOAuthMetadata.model_validate(
+                {
+                    "authorization_server_metadata": (
+                        TypeAdapter(dict[str, object]).validate_python(authorization_metadata.model_dump(mode="json"))
+                        if authorization_metadata is not None
+                        else None
+                    ),
+                    "scopes": scopes,
+                    "authorization_url": data.get("authorization_endpoint"),
+                    "token_url": data.get("token_endpoint"),
+                    "registration_url": data.get("registration_endpoint"),
+                    "client_id_metadata_document_supported": data.get("client_id_metadata_document_supported") is True,
+                    "discovered_issuer": claimed_issuer if isinstance(claimed_issuer, str) and claimed_issuer else None,
+                    "authorization_response_iss_parameter_supported": data.get(
+                        "authorization_response_iss_parameter_supported"
+                    )
+                    is True,
+                }
             )
 
             if any(
@@ -7446,7 +7448,7 @@ class MCPServerManager:
         # Allow validation and modification of tool calls before execution
         # Using standard pre_call_hook
         #########################################################
-        hook_result: Final[dict[str, Any]] = await self.pre_call_tool_check(
+        hook_result: Final = await self.pre_call_tool_check(
             name=name,
             arguments=arguments,
             server_name=server_name,

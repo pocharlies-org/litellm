@@ -18,7 +18,7 @@ from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLogging
 from litellm.router_core import RouterCore
 from litellm.router_utils import cooldown_handlers
 from litellm.router_utils.cooldown_handlers import mark_deployment_selection_failure
-from tests.unit.test_router.core.endpoints_helpers import EndpointHost
+from tests.unit.test_router.core.endpoints_helpers import EndpointHost, recording_endpoint
 from tests.unit.test_router.core.retries_health_helpers import (
     MESSAGES,
     ErrorBuilder,
@@ -56,6 +56,11 @@ class SharedLoggingHost(EndpointHost):
     def __init__(self) -> None:
         super().__init__()
         self.timeout_cause: BaseException | None = None
+
+    def invoke(self, op: str) -> Callable[..., object]:
+        if op == "google_genai.agenerate_content":
+            return recording_endpoint(self, op, is_async=True)
+        return super().invoke(op)
 
     async def _answer_async(self, op: str, args: tuple[object, ...], kwargs: Mapping[str, object]) -> object:
         logging_obj: Final = kwargs.get("litellm_logging_obj")
@@ -353,6 +358,8 @@ async def test_a_failed_hops_404_is_the_callers_only_on_a_generic_call(
     else:
         _ = await attempt(core, "a", litellm_logging_obj=logging_obj)
 
+    host_op: Final = "google_genai.agenerate_content" if logged else "acompletion"
+    assert host.deployments_called(host_op) == ["a", "b"]
     assert core.health().failures_this_minute("b") == counted
 
 

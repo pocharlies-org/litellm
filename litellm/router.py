@@ -65,7 +65,7 @@ _DEFAULT_GENERAL: Final = RouterGeneralSettings()
 # against them and ``Router.__init__`` reports them. The body is never run.
 def _router_init(
     self: object,
-    model_list: list[DeploymentTypedDict] | list[dict[str, object]] | None = None,
+    model_list: list[DeploymentTypedDict] | Sequence[Mapping[str, object]] | None = None,
     ## ASSISTANTS API ##
     assistants_config: AssistantsTypedDict | None = None,
     ## SEARCH API ##
@@ -134,14 +134,15 @@ def _router_init(
     enable_weighted_failover: bool = False,
     enable_mid_stream_fallback_continuation: bool = False,
     fallback_access_check: FallbackAccessCheck | None = None,
-    allow_chatgpt_cross_profile_fallback: bool = False,
-    chatgpt_profile_pool_model_groups: Sequence[str] | None = None,
     fallback_budget_check: FallbackBudgetCheck | None = None,
     fallback_rate_limit_check: FallbackRateLimitCheck | None = None,
     auto_router_capability_limit: AutoRouterCapabilityLimit | None = None,
     session_affinity_repin_on_failover: bool = False,
     _host: PythonHost = python_host,
     enable_cross_model_group_collision_check: bool | None = None,
+    *,
+    allow_chatgpt_cross_profile_fallback: bool = False,
+    chatgpt_profile_pool_model_groups: Sequence[str] | None = None,
 ) -> None:
     """
     Initialize the Router class with the given parameters for caching, reliability, and routing strategy.
@@ -370,6 +371,7 @@ if TYPE_CHECKING:
         afile_delete: Callable[..., Awaitable[FileDeleted]]
         avector_store_create: Callable[..., Awaitable[VectorStoreCreateResponse]]
         allm_passthrough_route: Callable[..., Awaitable[httpx.Response | AsyncGenerator[bytes, bytes]]]
+        schedule_acompletion: Callable[..., Awaitable[object]]
 
         def __getattr__(self, name: str) -> Any: ...  # noqa: ANN401  # endpoints served by name have provider-specific result types
 
