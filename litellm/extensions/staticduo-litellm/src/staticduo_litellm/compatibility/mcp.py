@@ -3,15 +3,14 @@ from __future__ import annotations
 import contextvars
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from types import MappingProxyType, ModuleType
-from typing import Final, Protocol, TypeAlias, cast  # noqa: TID251  # typed core ABI adapter boundary
+from typing import Final, cast  # noqa: TID251  # typed core ABI adapter boundary
 
 from mcp.types import CallToolResult
 from mcp.types import Tool as MCPTool
-from pydantic import BaseModel, JsonValue, TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 
-from litellm._internal_context import with_service_target
 from litellm._logging import verbose_logger
-from litellm.proxy.mcp_server.utils import MCP_SERVERS_TARGET
+from litellm.caching.in_memory_cache import InMemoryCache
 from litellm.types.mcp import MCPAuth
 from staticduo_litellm.lazy.ports import AuthContext, CatalogIdentity
 from staticduo_litellm.lazy.schema import (
@@ -24,68 +23,31 @@ from staticduo_litellm.lazy.types import CatalogEntry, LazyCatalog
 from .mcp_bindings import CoreMCPBindings, ServerList, ToolList
 from .mcp_types import MCPServer, UserAPIKeyAuth
 
-CacheEntries: TypeAlias = dict[str, object]
 _CACHE_JSON: Final = TypeAdapter(JsonValue)
-
-
-class MemoryCache(Protocol):
-    @property
-    def cache_dict(self) -> CacheEntries: ...
-
-
-class CacheAccess(Protocol):
-    @property
-    def in_memory_cache(self) -> MemoryCache | None: ...
-
-    async def async_get_cache(self, *, key: str) -> object: ...
+_CATALOG_CACHE: Final = InMemoryCache(default_ttl=LAZYMCP_CACHE_TTL_SECONDS)
 
 
 class CoreMCPAdapter:
     def __init__(self, core: ModuleType) -> None:
         self.core: Final = cast(CoreMCPBindings, core)  # cast-ok: canonical core ABI adapter
 
-    @with_service_target(MCP_SERVERS_TARGET)
     async def cache_get(self, key: str) -> object | None:
         try:
-            from litellm.proxy.proxy_server import user_api_key_cache
-
-            cache: Final = cast(CacheAccess, user_api_key_cache)  # cast-ok: canonical cache ABI
-            value: Final = await cache.async_get_cache(key=key)
+            return _CACHE_JSON.validate_python(_CATALOG_CACHE.get_cache(key=key))
         except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
             verbose_logger.debug("LazyMCP cache get failed for %s: %s", key, e)
             return None
-        else:
-            return value
 
-    @with_service_target(MCP_SERVERS_TARGET)
     async def cache_set(self, key: str, value: object) -> None:
         try:
-            from litellm.proxy.proxy_server import user_api_key_cache
-
-            await user_api_key_cache.async_set_cache(
-                key=key,
-                value=value if isinstance(value, BaseModel) else _CACHE_JSON.validate_python(value),
-                ttl=LAZYMCP_CACHE_TTL_SECONDS,
-            )
+            _CATALOG_CACHE.set_cache(key=key, value=_CACHE_JSON.validate_python(value))
         except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
             verbose_logger.debug("LazyMCP cache set failed for %s: %s", key, e)
 
     @staticmethod
     def invalidate_lazymcp_cache() -> None:
-        """Evict LazyMCP entries from the in-memory DualCache layer only."""
-        try:
-            from litellm.proxy.proxy_server import user_api_key_cache
-
-            cache: Final = cast(CacheAccess, user_api_key_cache)  # cast-ok: canonical cache ABI
-            in_memory: Final = cache.in_memory_cache
-            if in_memory is None:
-                return
-            cache_dict: Final = in_memory.cache_dict
-            for key in tuple(cache_dict):
-                if key.startswith("lazymcp:"):
-                    cache_dict.pop(key, None)
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
-            verbose_logger.warning("invalidate_lazymcp_cache failed: %s", e)
+        """Evict LazyMCP catalog entries on this worker."""
+        _CATALOG_CACHE.flush_cache()
 
     async def merge_toolset_permissions(
         self,
