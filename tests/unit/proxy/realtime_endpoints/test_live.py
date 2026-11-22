@@ -48,6 +48,7 @@ def _auth_cache(initial=None):
         async_get_cache=AsyncMock(side_effect=get),
         async_set_cache=AsyncMock(side_effect=set),
         redis_connection=None,
+        default_in_memory_ttl=None,
     )
 
 
@@ -1883,7 +1884,7 @@ async def test_managed_budget_fails_closed_when_member_scope_lookup_fails_after_
         litellm_teamtable=SimpleNamespace(find_unique=AsyncMock(return_value=team)),
         litellm_modelaccessgroupbudgettable=SimpleNamespace(find_many=AsyncMock(return_value=[group])),
     )
-    cache = SimpleNamespace(async_get_cache=AsyncMock(return_value=None), async_set_cache=AsyncMock())
+    cache = _auth_cache()
     monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace(db=db))
     monkeypatch.setattr(proxy_server, "user_api_key_cache", cache)
     monkeypatch.setattr(proxy_server, "proxy_logging_obj", None)
