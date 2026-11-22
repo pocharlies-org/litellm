@@ -309,6 +309,7 @@ class _MetricFactory(Protocol[_MetricT]):
 
 _RATE_LIMIT_LABELS: Final[TypeAdapter[Mapping[str, str | None]]] = TypeAdapter(Mapping[str, str | None])
 _METRIC_SAMPLE_VALUE: Final[TypeAdapter[float]] = TypeAdapter(float)
+_REMAINING_LIMIT_VALUE: Final[TypeAdapter[int | float]] = TypeAdapter(int | float)
 
 _SeriesLimitT: Final = TypeVar("_SeriesLimitT", int, float)
 _REQUEST_METADATA_ADAPTER: Final[TypeAdapter[Mapping[str, object]]] = TypeAdapter(Mapping[str, object])
@@ -2814,7 +2815,7 @@ class PrometheusLogger(CustomLogger):
             label_context=label_context,
         )
         self.litellm_remaining_api_key_requests_for_model.labels(**requests_labels).set(
-            _METRIC_SAMPLE_VALUE.validate_python(remaining_requests)
+            _REMAINING_LIMIT_VALUE.validate_python(remaining_requests)
         )
 
         tokens_labels: Final = prometheus_label_factory(
@@ -2823,7 +2824,7 @@ class PrometheusLogger(CustomLogger):
             label_context=label_context,
         )
         self.litellm_remaining_api_key_tokens_for_model.labels(**tokens_labels).set(
-            _METRIC_SAMPLE_VALUE.validate_python(remaining_tokens)
+            _REMAINING_LIMIT_VALUE.validate_python(remaining_tokens)
         )
 
     @staticmethod

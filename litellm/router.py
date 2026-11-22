@@ -134,14 +134,15 @@ def _router_init(
     enable_weighted_failover: bool = False,
     enable_mid_stream_fallback_continuation: bool = False,
     fallback_access_check: FallbackAccessCheck | None = None,
-    allow_chatgpt_cross_profile_fallback: bool = False,
-    chatgpt_profile_pool_model_groups: Sequence[str] | None = None,
     fallback_budget_check: FallbackBudgetCheck | None = None,
     fallback_rate_limit_check: FallbackRateLimitCheck | None = None,
     auto_router_capability_limit: AutoRouterCapabilityLimit | None = None,
     session_affinity_repin_on_failover: bool = False,
     _host: PythonHost = python_host,
     enable_cross_model_group_collision_check: bool | None = None,
+    *,
+    allow_chatgpt_cross_profile_fallback: bool = False,
+    chatgpt_profile_pool_model_groups: Sequence[str] | None = None,
 ) -> None:
     """
     Initialize the Router class with the given parameters for caching, reliability, and routing strategy.
