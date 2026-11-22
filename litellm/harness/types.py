@@ -9,15 +9,18 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Final, Literal, TypeAlias
 
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
 from litellm.harness.errors import StateIncompatible
+from litellm.litellm_core_utils.core_helpers import int_of, subscript
 
 StopReason: TypeAlias = Literal["done", "max_turns", "timeout", "cancelled", "runtime_error"]
 PermissionMode: TypeAlias = Literal["read-only", "ask", "edit", "full"]
 FileChangeKind: TypeAlias = Literal["created", "modified", "deleted"]
 
 STATE_VERSION: Final = 1
+
+_DECODED_JSON: Final = TypeAdapter(object)
 
 
 class Harness(Enum):
@@ -139,7 +142,7 @@ class Result:
     files: list[FileChange]  # mutable-ok: public Result field; users index/iterate it as a list
     events: list[Event]  # mutable-ok: public Result field; users index/iterate it as a list
     usage: Usage
-    cost: float
+    cost: float | None
     stop_reason: StopReason
     session_id: str
 
@@ -153,7 +156,7 @@ class Done:
         return self.result.usage
 
     @property
-    def cost(self) -> float:
+    def cost(self) -> float | None:
         return self.result.cost
 
     @property
@@ -201,8 +204,9 @@ class State:
     def loads(cls, data: bytes) -> State:
         try:
             raw: Final = json.loads(data.decode("utf-8"))
-            harness: Final = Harness(raw["harness"])
-            version: Final = int(raw["version"])
+            decoded: Final = _DECODED_JSON.validate_python(raw)
+            harness: Final = Harness(subscript(decoded, "harness"))
+            version: Final = int_of(subscript(decoded, "version"))
         except (ValueError, KeyError, TypeError, UnicodeDecodeError) as e:
             raise StateIncompatible(f"Unreadable harness state: {e}") from e
         if version != STATE_VERSION:

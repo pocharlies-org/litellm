@@ -928,17 +928,13 @@ def _serve_model_groups(router, model_groups):
 
 
 def _eviction_journal(access_group):
-    """Every auth cache key that holds this group's limits, in the order a write path has to evict them."""
-    from litellm.proxy.common_utils.user_api_key_cache import (
-        live_model_access_group_limits_cache_key,
-        model_access_group_cache_key,
-        model_access_group_registry_cache_key,
-    )
+    """All auth cache keys, in the order a write path has to evict them."""
+    from litellm.redis.stores.auth_cache import AuthObject
 
     return [
-        f"auth_cache.delete:{model_access_group_cache_key(access_group)}",
-        f"auth_cache.delete:{live_model_access_group_limits_cache_key(access_group)}",
-        f"auth_cache.delete:{model_access_group_registry_cache_key()}",
+        f"auth_cache.delete:{AuthObject.model_access_group(access_group).key}",
+        f"auth_cache.delete:{AuthObject.live_model_access_group_limits(access_group).key}",
+        f"auth_cache.delete:{AuthObject.model_access_group_registry().key}",
     ]
 
 

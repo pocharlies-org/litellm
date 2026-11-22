@@ -4,9 +4,8 @@ import json
 import time
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Protocol
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi import status as http_status
 from fastapi.responses import PlainTextResponse
@@ -15,9 +14,15 @@ from typing_extensions import NotRequired, ReadOnly, TypedDict
 
 import litellm
 from litellm._logging import verbose_proxy_logger
-from litellm.litellm_core_utils.core_helpers import as_str_mapping
+from litellm.litellm_core_utils.core_helpers import (
+    as_str_mapping,
+    keyword_arguments,
+    require_attributes,
+    require_get,
+)
 from litellm.proxy._types import ProxyException, UserAPIKeyAuth
 from litellm.proxy.auth.auth_checks import can_key_call_resolved_model
+from litellm.proxy.auth.auth_utils import bearer_credential
 from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
 from litellm.proxy.common_utils.custom_openapi_spec import inline_request_body
 from litellm.proxy.common_utils.encrypt_decrypt_utils import (
@@ -84,6 +89,24 @@ class _RealtimeTokenPayload(TypedDict, total=False):
 
 
 _REALTIME_TOKEN_PAYLOAD_ADAPTER: Final = TypeAdapter(_RealtimeTokenPayload)
+_UPSTREAM_JSON: Final = TypeAdapter(object)
+_UPSTREAM_REPLY: Final = TypeAdapter(object)
+
+
+class _UpstreamResponse(Protocol):
+    @property
+    def status_code(self) -> int: ...
+
+    @property
+    def text(self) -> str: ...
+
+    @property
+    def content(self) -> bytes: ...
+
+    @property
+    def headers(self) -> Mapping[str, str]: ...
+
+    def json(self) -> object: ...
 
 
 def _coerce_realtime_session_type(session_type: str | None) -> str:
@@ -264,7 +287,7 @@ async def _prepare_client_secret_session(
 
 
 def _encode_realtime_token_payload(
-    ephemeral_key: str,
+    ephemeral_key: object,
     model_id: str,
     user_id: str | None,
     team_id: str | None,
@@ -423,7 +446,7 @@ async def create_realtime_client_secret(
             llm_router=llm_router,
             user_model=user_model,
         )
-        upstream_resp: Final[httpx.Response] = await llm_call
+        upstream_reply: Final = _UPSTREAM_REPLY.validate_python(await llm_call)
 
     except Exception as e:
         await proxy_logging_obj.post_call_failure_hook(
@@ -451,6 +474,7 @@ async def create_realtime_client_secret(
             code=error_status_code(e, 500),
         )
 
+    upstream_resp: Final = require_attributes(upstream_reply, _UpstreamResponse, "status_code")
     if upstream_resp.status_code != 200:
         verbose_proxy_logger.error(
             "WebRTC client_secrets upstream error %s: %s",
@@ -463,11 +487,11 @@ async def create_realtime_client_secret(
             media_type="application/json",
         )
 
-    upstream_json: Final[dict] = upstream_resp.json()
+    upstream_json: Final = require_get(_UPSTREAM_JSON.validate_python(upstream_resp.json()))
 
     # Encrypt upstream ephemeral key with routing metadata so /realtime/calls
     # can recover model without requiring query params.
-    raw_value: Final[str] = upstream_json.get("value", "")
+    raw_value: Final = upstream_json.get("value", "")
     expires_at: Final = upstream_json.get("expires_at")
     token_payload: Final = _encode_realtime_token_payload(
         ephemeral_key=raw_value,
@@ -479,16 +503,20 @@ async def create_realtime_client_secret(
         caller_auth=_caller_auth_for_token(user_api_key_dict) if session_type == "translation" else None,
     )
     encrypted_token: Final[str] = encrypt_value_helper(token_payload)
-    upstream_json["value"] = encrypted_token
 
-    session_obj: Final[dict | None] = upstream_json.get("session")
-    if isinstance(session_obj, dict):
-        cs: Final = session_obj.get("client_secret")
-        if isinstance(cs, dict) and "value" in cs:
-            cs["value"] = encrypted_token
-        upstream_json["session"] = session_obj
-
-    return RealtimeClientSecretResponse(**upstream_json)
+    session_obj: Final = as_str_mapping(upstream_json.get("session"))
+    session_secret: Final = None if session_obj is None else as_str_mapping(session_obj.get("client_secret"))
+    if session_obj is None or session_secret is None or "value" not in session_secret:
+        return RealtimeClientSecretResponse.model_validate(
+            {**keyword_arguments(upstream_json, RealtimeClientSecretResponse), "value": encrypted_token}
+        )
+    return RealtimeClientSecretResponse.model_validate(
+        {
+            **keyword_arguments(upstream_json, RealtimeClientSecretResponse),
+            "value": encrypted_token,
+            "session": {**session_obj, "client_secret": {**session_secret, "value": encrypted_token}},
+        }
+    )
 
 
 @router.post("/v1/live", tags=["realtime"])  # mutable-ok: FastAPI route metadata uses a mutable tag list
@@ -552,7 +580,8 @@ async def proxy_realtime_calls(
     # Auth: the Bearer token is the encrypted ephemeral key issued by
     # /realtime/client_secrets, not a standard proxy API key.
     auth_header: Final[str | None] = request.headers.get("Authorization")
-    if not auth_header or not auth_header.startswith("Bearer "):
+    encrypted_token: Final = bearer_credential(auth_header) if auth_header else None
+    if encrypted_token is None:
         return Response(
             content=json.dumps({"error": "Missing or invalid Authorization header"}),
             status_code=http_status.HTTP_401_UNAUTHORIZED,
@@ -560,7 +589,6 @@ async def proxy_realtime_calls(
         )
 
     is_translation_request: Final = "/realtime/translations/calls" in request.url.path
-    encrypted_token: Final = auth_header.removeprefix("Bearer ").strip()
     decrypted_token_value: Final = decrypt_value_helper(
         value=encrypted_token,
         key="realtime_calls_auth",
@@ -662,7 +690,7 @@ async def proxy_realtime_calls(
             llm_router=llm_router,
             user_model=user_model,
         )
-        upstream_resp: Final[httpx.Response] = await llm_call
+        upstream_reply: Final = _UPSTREAM_REPLY.validate_python(await llm_call)
 
     except Exception as e:
         await proxy_logging_obj.post_call_failure_hook(
@@ -688,6 +716,7 @@ async def proxy_realtime_calls(
             code=error_status_code(e, 500),
         )
 
+    upstream_resp: Final = require_attributes(upstream_reply, _UpstreamResponse, "content")
     return Response(
         content=upstream_resp.content,
         status_code=upstream_resp.status_code,
@@ -775,7 +804,7 @@ async def create_realtime_transcription_session(
             llm_router=llm_router,
             user_model=user_model,
         )
-        upstream_resp: Final[httpx.Response] = await llm_call
+        upstream_reply: Final = _UPSTREAM_REPLY.validate_python(await llm_call)
 
     except Exception as e:
         await proxy_logging_obj.post_call_failure_hook(
@@ -803,6 +832,7 @@ async def create_realtime_transcription_session(
             code=error_status_code(e, 500),
         )
 
+    upstream_resp: Final = require_attributes(upstream_reply, _UpstreamResponse, "status_code")
     if upstream_resp.status_code != 200:
         verbose_proxy_logger.error(
             "Realtime transcription_sessions upstream error %s: %s",
@@ -815,23 +845,28 @@ async def create_realtime_transcription_session(
             media_type="application/json",
         )
 
-    upstream_json: Final[dict] = upstream_resp.json()
+    upstream_json: Final = require_get(_UPSTREAM_JSON.validate_python(upstream_resp.json()))
 
     # Encrypt the ephemeral key (returned under client_secret.value) with routing
     # metadata so the follow-up /realtime/calls request can recover the model.
-    client_secret: Final = upstream_json.get("client_secret")
-    if isinstance(client_secret, dict) and "value" in client_secret:
-        raw_value: Final[str] = client_secret.get("value", "")
-        expires_at: Final = client_secret.get("expires_at")
-        token_payload: Final = _encode_realtime_token_payload(
-            ephemeral_key=raw_value,
-            model_id=model,
-            user_id=getattr(user_api_key_dict, "user_id", None),
-            team_id=getattr(user_api_key_dict, "team_id", None),
-            expires_at=expires_at if isinstance(expires_at, int) else None,
-            session_type="transcription",
+    client_secret: Final = as_str_mapping(upstream_json.get("client_secret"))
+    if client_secret is None or "value" not in client_secret:
+        return RealtimeTranscriptionSessionResponse.model_validate(
+            keyword_arguments(upstream_json, RealtimeTranscriptionSessionResponse)
         )
-        client_secret["value"] = encrypt_value_helper(token_payload)
-        upstream_json["client_secret"] = client_secret
-
-    return RealtimeTranscriptionSessionResponse(**upstream_json)
+    raw_value: Final = client_secret.get("value", "")
+    expires_at: Final = client_secret.get("expires_at")
+    token_payload: Final = _encode_realtime_token_payload(
+        ephemeral_key=raw_value,
+        model_id=model,
+        user_id=getattr(user_api_key_dict, "user_id", None),
+        team_id=getattr(user_api_key_dict, "team_id", None),
+        expires_at=expires_at if isinstance(expires_at, int) else None,
+        session_type="transcription",
+    )
+    return RealtimeTranscriptionSessionResponse.model_validate(
+        {
+            **keyword_arguments(upstream_json, RealtimeTranscriptionSessionResponse),
+            "client_secret": {**client_secret, "value": encrypt_value_helper(token_payload)},
+        }
+    )

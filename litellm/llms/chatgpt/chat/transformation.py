@@ -1,4 +1,4 @@
-from typing import Any, Final
+from typing import Final
 
 from litellm._logging import WarningLogger, verbose_logger
 from litellm.exceptions import AuthenticationError
@@ -114,7 +114,7 @@ class ChatGPTConfig(OpenAIConfig):
         default_headers: Final = get_chatgpt_default_headers(access_token, account_id, session_id)
         return {**validated_headers, **default_headers}
 
-    def post_stream_processing(self, stream: Any) -> ChatGPTToolCallNormalizer:
+    def post_stream_processing(self, stream: object) -> ChatGPTToolCallNormalizer:
         return ChatGPTToolCallNormalizer(stream)
 
     def map_openai_params(

@@ -54,7 +54,6 @@ from litellm.proxy.common_utils.encrypt_decrypt_utils import decrypt_value_helpe
 from litellm.proxy.common_utils.user_api_key_cache import (
     AUTH_OBJECTS_TARGET,
     get_management_object_ttl,
-    live_model_access_group_limits_cache_key,
 )
 from litellm.proxy.hooks.parallel_request_limiter import (
     _PROXY_MaxParallelRequestsHandler,  # pyright: ignore[reportPrivateUsage]  # limiter class is the existing hook identity
@@ -69,6 +68,7 @@ from litellm.proxy.realtime_endpoints.call_supervision import CALL_SUPERVISORS, 
 from litellm.proxy.spend_tracking.budget_reservation import (
     release_or_invalidate_budget_reservation,  # pyright: ignore[reportUnknownVariableType]  # budget helper accepts legacy reservation dicts
 )
+from litellm.redis.stores.auth_cache import AuthObject
 from litellm.repositories.budget_repository import BudgetRepository
 from litellm.repositories.chunked_in import IN_LIST_CHUNK_SIZE
 from litellm.repositories.model_access_group_budget_repository import ModelAccessGroupBudgetRepository
@@ -750,7 +750,7 @@ async def _live_team_membership(auth: UserAPIKeyAuth) -> object | None:
 @with_service_target(AUTH_OBJECTS_TARGET)
 async def _live_cached_object(
     *,
-    key: str,
+    key: AuthObject,
     model_type: type[_CACHEABLE_MODEL],
     load: Callable[[], Awaitable[_CACHEABLE_MODEL | None]],
 ) -> _CACHEABLE_MODEL | None:
@@ -786,7 +786,7 @@ async def _live_team(auth: UserAPIKeyAuth) -> LiteLLM_TeamTable | None:
         return None
     team_id: Final = auth.team_id
     cached: Final = await _get_team_object_from_cache(
-        key=f"team_id:{team_id}",
+        key=AuthObject.team(team_id),
         user_api_key_cache=server.user_api_key_cache,
         parent_otel_span=None,
     )
@@ -852,7 +852,7 @@ async def _live_default_budget(auth: UserAPIKeyAuth, team: LiteLLM_TeamTable | N
         return await BudgetRepository(server.prisma_client).find_by_id(default_id, id_field="budget_id")
 
     return await _live_cached_object(
-        key=f"team_member_default_budget:{default_id}",
+        key=AuthObject.team_member_default_budget(default_id),
         model_type=LiteLLM_BudgetTable,
         load=load,
     )
@@ -937,7 +937,7 @@ async def _live_fetch_group_limits(groups: tuple[str, ...]) -> tuple[LiteLLM_Bud
     await asyncio.gather(
         *(
             server.user_api_key_cache.async_set_cache(
-                key=live_model_access_group_limits_cache_key(group),
+                key=AuthObject.live_model_access_group_limits(group),
                 value=limit,
                 model_type=LiteLLM_BudgetTable,
                 ttl=get_management_object_ttl(server.user_api_key_cache),
@@ -956,7 +956,7 @@ async def _live_model_group_limits(groups: tuple[str, ...]) -> tuple[LiteLLM_Bud
     cached: Final = await asyncio.gather(
         *(
             server.user_api_key_cache.async_get_cache(
-                key=live_model_access_group_limits_cache_key(group),
+                key=AuthObject.live_model_access_group_limits(group),
                 model_type=LiteLLM_BudgetTable,
             )
             for group in groups
