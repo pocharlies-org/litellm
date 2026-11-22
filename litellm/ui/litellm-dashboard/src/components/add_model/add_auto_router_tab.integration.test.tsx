@@ -187,6 +187,10 @@ const renderAdvanced: typeof renderWithProviders = (...args) => {
 
 const Harness = () => <AddAutoRouterTab handleOk={vi.fn()} accessToken="token" userRole="Admin" />;
 
+const renderStandardWithSettledAvailability = async () => {
+  await withSettledRouterAvailability(() => renderWithProviders(<Harness />));
+};
+
 describe("AddAutoRouterTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -275,7 +279,9 @@ describe("AddAutoRouterTab", () => {
     renderWithProviders(<Harness />);
     expect(await screen.findByRole("combobox", { name: "Everyday model" })).toHaveTextContent("small");
     expect(screen.queryByText("Define your tiers")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Best quality", exact: true }));
+    await withSettledRouterAvailability(() =>
+      fireEvent.click(screen.getByRole("button", { name: "Best quality", exact: true })),
+    );
     expect(screen.getByRole("combobox", { name: "Everyday model" })).toHaveTextContent("middle");
     expect(screen.getAllByText("gpt-6.1-sol · Bedrock").some((element) => element.tagName === "P")).toBe(true);
     await waitFor(() => expect(screen.getByRole("button", { name: "Add Auto Router" })).toBeEnabled());
@@ -341,7 +347,7 @@ describe("AddAutoRouterTab", () => {
       })),
     );
     mockFetchAllModelDeployments.mockResolvedValue([{ model_name: "openai/*", litellm_params: { model: "openai/*" } }]);
-    renderWithProviders(<Harness />);
+    await renderStandardWithSettledAvailability();
     await waitFor(() => expect(screen.getByRole("button", { name: "Add Auto Router" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Add Auto Router" }));
     await waitFor(() => expect(handleAddAutoRouterSubmit).toHaveBeenCalledOnce());
@@ -365,7 +371,7 @@ describe("AddAutoRouterTab", () => {
       mockFetchAvailableModels.mockResolvedValue(
         ["claude-haiku-5-5", "claude-opus-5-5"].map((model_group) => ({ model_group, mode: "chat" })),
       );
-      renderWithProviders(<Harness />);
+      await renderStandardWithSettledAvailability();
       await waitFor(() => expect(screen.getByRole("button", { name: "Add Auto Router" })).toBeEnabled());
       const fetch = source === "groups" ? mockFetchAvailableModels : mockFetchAllModelDeployments;
       fetch.mockRejectedValue(new Error("Background refresh unavailable"));
@@ -574,7 +580,7 @@ describe("AddAutoRouterTab", () => {
       allowances: [{ key: "heuristic_v2", limit: 1, remaining: 0, available: true }],
       error: null,
     });
-    renderWithProviders(<Harness />);
+    await renderStandardWithSettledAvailability();
     await waitFor(() => expect(screen.getByRole("button", { name: "Add Auto Router" })).toBeEnabled());
     expect(screen.queryByText(/allowance/i)).not.toBeInTheDocument();
   });
@@ -1802,8 +1808,10 @@ describe("AddAutoRouterTab", () => {
     await selectAutoRouterOption("How often to classify", "Once per session");
     openAutoRouterAdvanced("Affinity");
     const ttl = await screen.findByLabelText("How long a pin survives idle (seconds)");
-    fireEvent.change(ttl, { target: { value: "300" } });
-    fireEvent.blur(ttl);
+    await withSettledRouterAvailability(() => {
+      fireEvent.change(ttl, { target: { value: "300" } });
+      fireEvent.blur(ttl);
+    });
 
     await waitFor(() => expect(screen.getByRole("button", { name: /add auto router/i })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: /add auto router/i }));

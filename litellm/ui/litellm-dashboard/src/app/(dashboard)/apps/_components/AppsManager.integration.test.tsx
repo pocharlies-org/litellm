@@ -155,7 +155,8 @@ describe("App groups", () => {
     render(<AppGroupsPage />, {
       searchParams: "?app_group=group-suite&from=2026-11-01&to=2026-11-03",
     });
-    const models = within(await screen.findByRole("table", { name: "Models" }));
+    await screen.findAllByText("group-model", { exact: true });
+    const models = within(screen.getByRole("table", { name: "Models" }));
     expect(await models.findByText("$12.50")).toBeInTheDocument();
     const applications = within(screen.getByRole("table", { name: "Applications" }));
     expect(await applications.findByText("$2.50")).toBeInTheDocument();
@@ -331,7 +332,9 @@ async function openAppSettings(settings?: Partial<App>) {
   if (settings) configureApp(settings);
   const user = userEvent.setup();
   render(<AppsManager />);
-  await user.click(await screen.findByRole("button", { name: "Edit chat" }));
+  const applications = within(await screen.findByRole("table", { name: "Applications" }));
+  await applications.findByText("chat", { exact: true });
+  await user.click(applications.getByRole("button", { name: "Edit chat" }));
   return user;
 }
 

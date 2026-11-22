@@ -11,7 +11,7 @@ from typing import Final
 import httpx
 import pytest
 from staticduo_litellm.compatibility.provider_upstream import (
-    CHATGPT_OAUTH_UPSTREAM_AST_SHA256,
+    CHATGPT_OAUTH_UPSTREAM_NORMALIZED_SHA256,
     ProviderUpstreamDriftError,
     check_provider_upstream_source,
 )
@@ -201,8 +201,8 @@ def test_upstream_oauth_algorithm_fingerprint_and_drift_guard():
         ),
         type_ignores=[],
     )
-    digest = hashlib.sha256(ast.dump(algorithm, include_attributes=False).encode()).hexdigest()
-    assert digest == CHATGPT_OAUTH_UPSTREAM_AST_SHA256
+    digest = hashlib.sha256(ast.unparse(algorithm).encode()).hexdigest()
+    assert digest == CHATGPT_OAUTH_UPSTREAM_NORMALIZED_SHA256
     mutated = ast.parse(source.replace('"refresh_token"', '"changed_refresh_token"', 1))
     mutated_tree = RestoreUpstreamOAuthAST().visit(mutated)
     mutated_class = next(
@@ -215,6 +215,6 @@ def test_upstream_oauth_algorithm_fingerprint_and_drift_guard():
         ),
         type_ignores=[],
     )
-    assert hashlib.sha256(ast.dump(mutated_algorithm, include_attributes=False).encode()).hexdigest() != digest
+    assert hashlib.sha256(ast.unparse(mutated_algorithm).encode()).hexdigest() != digest
     with pytest.raises(ProviderUpstreamDriftError):
         check_provider_upstream_source((source + "# changed\n").encode())
