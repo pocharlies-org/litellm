@@ -129,6 +129,7 @@ class _DeploymentFailureLabelValues(TypedDict):
 
 _BudgetRowT: Final = TypeVar("_BudgetRowT")
 _TableRowT: Final = TypeVar("_TableRowT", bound=BaseModel)
+_MetadataValueT: Final = TypeVar("_MetadataValueT")
 
 _DEFAULT_BUDGET_METRICS_PER_REQUEST_TIMEOUT: Final = 5.0
 
@@ -3380,6 +3381,28 @@ class PrometheusLogger(CustomLogger):
             return obj.get(key, default)
         return getattr(obj, key, default)
 
+    @staticmethod
+    def _deployment_failure_metadata_value(
+        key: str, logged_metadata: Mapping[str, _MetadataValueT], params_metadata: Mapping[str, _MetadataValueT]
+    ) -> _MetadataValueT | None:
+        logged: Final = logged_metadata.get(key)
+        return logged if logged is not None else params_metadata.get(key)
+
+    def _deployment_failure_identity_label(
+        self,
+        metadata_key: str,
+        auth_key: str,
+        logged_metadata: Mapping[str, str | None],
+        params_metadata: Mapping[str, str | None],
+        auth: UserAPIKeyAuth | None,
+    ) -> str | None:
+        value: Final = self._deployment_failure_metadata_value(metadata_key, logged_metadata, params_metadata)
+        return value if value is not None else getattr(auth, auth_key, None)
+
+    @staticmethod
+    def _deployment_failure_auth_hash(auth: UserAPIKeyAuth | None) -> str | None:
+        return getattr(auth, "api_key", None) or getattr(auth, "api_key_hash", None)
+
     def _extract_deployment_failure_label_values(self, request_kwargs: dict) -> _DeploymentFailureLabelValues:
         """
         Extract label values for deployment failure metrics from all available
@@ -3406,67 +3429,26 @@ class PrometheusLogger(CustomLogger):
         # Extract user_api_key_auth if present (proxy injects this, skipped in merge)
         user_api_key_auth: Final = _litellm_params_metadata.get("user_api_key_auth")
 
-        def _get_api_key_alias() -> str | None:
-            val = _metadata.get("user_api_key_alias")
-            if val is not None:
-                return val
-            val = _litellm_params_metadata.get("user_api_key_alias")
-            if val is not None:
-                return val
-            if user_api_key_auth is not None:
-                return getattr(user_api_key_auth, "key_alias", None)
-            return None
-
-        def _get_user_email() -> object:
-            from_metadata: Final = _metadata.get("user_api_key_user_email")
-            if from_metadata is not None:
-                return from_metadata
-            from_params: Final = _litellm_params_metadata.get("user_api_key_user_email")
-            if from_params is not None:
-                return from_params
-            if user_api_key_auth is not None:
-                return self._safe_get(user_api_key_auth, "user_email")
-            return None
-
-        def _get_team_id() -> str | None:
-            val = _metadata.get("user_api_key_team_id")
-            if val is not None:
-                return val
-            val = _litellm_params_metadata.get("user_api_key_team_id")
-            if val is not None:
-                return val
-            if user_api_key_auth is not None:
-                return getattr(user_api_key_auth, "team_id", None)
-            return None
-
-        def _get_team_alias() -> str | None:
-            val = _metadata.get("user_api_key_team_alias")
-            if val is not None:
-                return val
-            val = _litellm_params_metadata.get("user_api_key_team_alias")
-            if val is not None:
-                return val
-            if user_api_key_auth is not None:
-                return getattr(user_api_key_auth, "team_alias", None)
-            return None
-
-        def _get_hashed_api_key() -> str | None:
-            val = _metadata.get("user_api_key_hash")
-            if val is not None:
-                return val
-            val = _litellm_params_metadata.get("user_api_key_hash")
-            if val is not None:
-                return val
-            if user_api_key_auth is not None:
-                return getattr(user_api_key_auth, "api_key", None) or getattr(user_api_key_auth, "api_key_hash", None)
-            return None
-
+        user_email: Final = self._deployment_failure_metadata_value(
+            "user_api_key_user_email", _metadata, _litellm_params_metadata
+        )
+        hashed_api_key: Final = self._deployment_failure_metadata_value(
+            "user_api_key_hash", _metadata, _litellm_params_metadata
+        )
         return {
-            "api_key_alias": _get_api_key_alias(),
-            "user_email": _get_user_email(),
-            "team": _get_team_id(),
-            "team_alias": _get_team_alias(),
-            "hashed_api_key": _get_hashed_api_key(),
+            "api_key_alias": self._deployment_failure_identity_label(
+                "user_api_key_alias", "key_alias", _metadata, _litellm_params_metadata, user_api_key_auth
+            ),
+            "user_email": user_email if user_email is not None else self._safe_get(user_api_key_auth, "user_email"),
+            "team": self._deployment_failure_identity_label(
+                "user_api_key_team_id", "team_id", _metadata, _litellm_params_metadata, user_api_key_auth
+            ),
+            "team_alias": self._deployment_failure_identity_label(
+                "user_api_key_team_alias", "team_alias", _metadata, _litellm_params_metadata, user_api_key_auth
+            ),
+            "hashed_api_key": (
+                hashed_api_key if hashed_api_key is not None else self._deployment_failure_auth_hash(user_api_key_auth)
+            ),
             "client_ip": _metadata.get("requester_ip_address") or _litellm_params_metadata.get("requester_ip_address"),
             "user_agent": _metadata.get("user_agent") or _litellm_params_metadata.get("user_agent"),
         }

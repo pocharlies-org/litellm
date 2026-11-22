@@ -268,7 +268,6 @@ async def drain_logging_tasks(timeout: float = 5.0) -> None:
     if not _PENDING_LOGGING_TASKS:
         return
 
-    running_loop: Final = asyncio.get_running_loop()
     closed_loop_tasks: Final = tuple(task for task in _PENDING_LOGGING_TASKS if task.get_loop().is_closed())
     for task in closed_loop_tasks:
         _PENDING_LOGGING_TASKS.discard(task)
@@ -460,10 +459,10 @@ class BaseResponsesAPIStreamingIterator:
         self._persist_completed_response_before_logging = True
         self._stream_created_time: float = time.time()
         self._streamed_output_items: dict[  # mutable-ok: framework contract requires mutable request or response containers
-            int, dict[str, Any]
+            int, dict[str, object]
         ] = {}  # mutable-ok: framework contract requires mutable request or response containers
         self._streamed_text_only_items: dict[  # mutable-ok: framework contract requires mutable request or response containers
-            int, dict[str, Any]
+            int, dict[str, object]
         ] = {}  # mutable-ok: framework contract requires mutable request or response containers
 
         # track request context for hooks
@@ -556,7 +555,7 @@ class BaseResponsesAPIStreamingIterator:
         if response_obj is None or getattr(response_obj, "output", None):
             return
         merged_items: dict[  # mutable-ok: framework contract requires mutable request or response containers; rebind-ok: framework flow intentionally updates request or lifecycle state
-            int, dict[str, Any]
+            int, dict[str, object]
         ] = {  # mutable-ok: framework contract requires mutable request or response containers; rebind-ok: framework flow intentionally updates request or lifecycle state
             **self._streamed_text_only_items
         }  # mutable-ok: framework contract requires mutable request or response containers; rebind-ok: framework flow intentionally updates request or lifecycle state

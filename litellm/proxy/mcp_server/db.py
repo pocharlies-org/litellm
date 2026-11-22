@@ -1091,9 +1091,7 @@ async def cleanup_mcp_server_references(prisma_client: PrismaClient, server_id: 
 
     cleaned_references = False  # rebind-ok: framework flow intentionally updates request or lifecycle state
     for object_permission in object_permission_records:
-        update_data: dict[  # mutable-ok: framework contract requires mutable request or response containers
-            str, Any
-        ] = {}  # mutable-ok: framework contract requires mutable request or response containers
+        update_data: dict[str, list[str] | JsonValue] = {}  # mutable-ok: collects changed fields for each Prisma row
         mcp_servers = object_permission.mcp_servers
         if isinstance(mcp_servers, list) and server_id in mcp_servers:
             update_data[
