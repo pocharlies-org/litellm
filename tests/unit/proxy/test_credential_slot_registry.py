@@ -109,6 +109,9 @@ CALLBACK_PARAM_CLASSIFICATION: Final[Mapping[str, Classification]] = MappingProx
 
 DEPLOYMENT_PARAM_CLASSIFICATION: Final[Mapping[str, Classification]] = MappingProxyType(
     {
+        "anthropic_credential_mode": NotSecret("name of the Anthropic credential mode"),
+        "anthropic_token_dir": NotSecret("path to a token directory, not the token"),
+        "chatgpt_token_dir": NotSecret("path to a token directory, not the token"),
         "api_key": Secret("B1"),
         "azure_ad_token": Unplanted(),
         "client_secret": Unplanted(),
@@ -145,6 +148,8 @@ DEPLOYMENT_PARAM_CLASSIFICATION: Final[Mapping[str, Classification]] = MappingPr
 
 REQUEST_BODY_PARAM_CLASSIFICATION: Final[Mapping[str, Classification]] = MappingProxyType(
     {
+        "anthropic_credential_mode": NotSecret("name of the Anthropic credential mode"),
+        "anthropic_token_dir": NotSecret("path to a token directory, not the token"),
         "api_key": Secret("D1"),
         "aws_access_key_id": Unplanted(),
         "aws_secret_access_key": Unplanted(),

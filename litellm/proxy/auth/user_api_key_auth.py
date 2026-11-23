@@ -42,6 +42,7 @@ from litellm.integrations.otel.runtime import (
 )
 from litellm.litellm_core_utils.dd_tracing import tracer
 from litellm.litellm_core_utils.routing_common_utils import resolve_model_group_alias
+from litellm.models.budget import active_rollover_credit
 from litellm.models.end_user import LiteLLM_EndUserTable
 from litellm.models.team import LiteLLM_TeamRebuiltFromToken
 from litellm.proxy._types import *
@@ -299,6 +300,8 @@ _CLAUDE_MODEL_ROUTES: Final = frozenset(
 _CLAUDE_MODEL_NORMALIZED: Final = "litellm.claude_model_normalized"
 _GENERAL_SETTINGS_ADAPTER: Final = TypeAdapter(dict[str, object])
 _KEY_METADATA_ADAPTER: Final = TypeAdapter(dict[str, object])
+_USER_BUDGET_AMOUNT_ADAPTER: Final = TypeAdapter(float | None)
+_USER_BUDGET_DURATION_ADAPTER: Final = TypeAdapter(str | None)
 _PINNED_REALTIME_MODEL: Final = "litellm_pinned_realtime_model"
 _REQUEST_HEADERS_ADAPTER: Final = TypeAdapter(Mapping[str, object])
 
@@ -3677,12 +3680,22 @@ async def return_user_api_key_auth_obj(
         **valid_token_dict,
     }
     if isinstance(user_obj, Mapping):
+        max_budget: Final = _USER_BUDGET_AMOUNT_ADAPTER.validate_python(user_obj.get("max_budget"))
+        rollover_credit: Final = active_rollover_credit(
+            max_budget,
+            _USER_BUDGET_AMOUNT_ADAPTER.validate_python(user_obj.get("rollover_max_budget")),
+            _USER_BUDGET_DURATION_ADAPTER.validate_python(user_obj.get("budget_duration")),
+            _USER_BUDGET_AMOUNT_ADAPTER.validate_python(user_obj.get("rollover_credit")),
+        )
+        effective_max_budget: Final = (
+            max_budget if max_budget is None or rollover_credit is None else max_budget + rollover_credit
+        )
         user_api_key_kwargs.update(
             user_tpm_limit=user_obj.get("tpm_limit"),
             user_rpm_limit=user_obj.get("rpm_limit"),
             user_email=user_obj.get("user_email"),
             user_spend=user_obj.get("spend"),
-            user_max_budget=user_obj.get("max_budget"),
+            user_max_budget=effective_max_budget,
             user_model_max_budget=user_obj.get("model_max_budget"),
         )
     elif user_obj is not None:
@@ -3691,7 +3704,7 @@ async def return_user_api_key_auth_obj(
             user_rpm_limit=user_obj.rpm_limit,
             user_email=user_obj.user_email,
             user_spend=user_obj.spend,
-            user_max_budget=user_obj.max_budget,
+            user_max_budget=user_obj.effective_max_budget(),
             user_model_max_budget=user_obj.model_max_budget,
         )
     if user_obj is not None and is_user_proxy_admin(user_obj=user_obj):

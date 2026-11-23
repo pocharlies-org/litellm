@@ -9,9 +9,13 @@ from typing import Final, Protocol
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
 
+class _Registry(Protocol):
+    def deployments(self, model_name: str) -> Sequence[Mapping[str, object]] | None: ...
+    def deployment_model_info(self, model_id: str, model_name: str) -> object: ...
+
+
 class Router(Protocol):
-    def get_model_list(self, model_name: str) -> Sequence[Mapping[str, object]] | None: ...
-    def get_deployment_model_info(self, *, model_id: str, model_name: str) -> object: ...
+    def registry(self) -> _Registry: ...
 
 
 MEMORY_LUNA_MODEL: Final = "chatgpt/gpt-6-luna"
@@ -41,7 +45,7 @@ def _deployment_reference(
     model: Final = params.get("model")
     if not isinstance(model_id, str) or not isinstance(model, str):
         raise ValueError("memory Luna pricing: invalid canonical deployment")
-    info: Final = _JSON_MAPPING.validate_python(router.get_deployment_model_info(model_id=model_id, model_name=model))
+    info: Final = _JSON_MAPPING.validate_python(router.registry().deployment_model_info(model_id, model))
     rates: Final = MappingProxyType({key: value for key, value in info.items() if _pricing_field(key, value)})
     for key in ("input_cost_per_token", "output_cost_per_token"):
         if (
@@ -61,7 +65,7 @@ def _deployment_reference(
 def memory_luna_reference(router: "Router | None", model_cost: Mapping[str, object]) -> MemoryLunaReference:
     if router is None:
         raise ValueError("memory Luna pricing: canonical router unavailable")
-    deployments: Final = router.get_model_list(model_name="gpt-6-luna") or ()
+    deployments: Final = router.registry().deployments(model_name="gpt-6-luna") or ()
     references: Final = tuple(_deployment_reference(router, deployment, model_cost) for deployment in deployments)
     if not references or any(reference.rates != references[0].rates for reference in references):
         raise ValueError("memory Luna pricing: missing or ambiguous canonical deployments")

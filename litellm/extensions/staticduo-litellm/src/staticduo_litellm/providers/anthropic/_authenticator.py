@@ -8,10 +8,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Final, Literal, NoReturn, TypeAlias, assert_never
+from typing import Annotated, Final, Literal, NoReturn, TypeAlias
 
 import httpx
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, SecretStr, ValidationError
+from typing_extensions import assert_never
 
 from staticduo_litellm.compatibility.provider_providers_anthropic_authenticator import (
     AnthropicError,

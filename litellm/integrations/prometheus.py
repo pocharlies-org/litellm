@@ -127,9 +127,9 @@ class _DeploymentFailureLabelValues(TypedDict):
     user_agent: ReadOnly[object]
 
 
-_BudgetRowT: Final = TypeVar("_BudgetRowT")
-_TableRowT: Final = TypeVar("_TableRowT", bound=BaseModel)
-_MetadataValueT: Final = TypeVar("_MetadataValueT")
+_BudgetRowT = TypeVar("_BudgetRowT")
+_TableRowT = TypeVar("_TableRowT", bound=BaseModel)
+_MetadataValueT = TypeVar("_MetadataValueT")
 
 _DEFAULT_BUDGET_METRICS_PER_REQUEST_TIMEOUT: Final = 5.0
 
@@ -210,7 +210,7 @@ def _customer_budget_metrics_enabled() -> bool:
     return litellm.enable_end_user_cost_tracking_prometheus_only is True and not litellm.disable_end_user_cost_tracking
 
 
-_MetricT: Final = TypeVar("_MetricT", bound="MetricWrapperBase", covariant=True)
+_MetricT = TypeVar("_MetricT", bound="MetricWrapperBase", covariant=True)
 
 
 class _LabeledMetric(Generic[_MetricT]):
@@ -312,7 +312,7 @@ _RATE_LIMIT_LABELS: Final[TypeAdapter[Mapping[str, str | None]]] = TypeAdapter(M
 _METRIC_SAMPLE_VALUE: Final[TypeAdapter[float]] = TypeAdapter(float)
 _REMAINING_LIMIT_VALUE: Final[TypeAdapter[int | float]] = TypeAdapter(int | float)
 
-_SeriesLimitT: Final = TypeVar("_SeriesLimitT", int, float)
+_SeriesLimitT = TypeVar("_SeriesLimitT", int, float)
 _REQUEST_METADATA_ADAPTER: Final[TypeAdapter[Mapping[str, object]]] = TypeAdapter(Mapping[str, object])
 _POSITIVE_SERIES_CAP: Final[TypeAdapter[int]] = TypeAdapter(Annotated[int, Field(gt=0)])
 _POSITIVE_SERIES_TTL: Final[TypeAdapter[float]] = TypeAdapter(Annotated[float, Field(gt=0)])

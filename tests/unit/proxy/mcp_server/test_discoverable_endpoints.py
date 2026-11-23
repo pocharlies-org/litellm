@@ -15062,8 +15062,10 @@ async def test_token_route_preserves_saved_cimd_grant_after_origin_change(
     mcp_server_manager.global_mcp_server_manager.registry[server.server_id] = server
     identity: Final = "https://gateway.example.com/oauth/client-metadata.json"
     table: Final = proxy_server.prisma_client.db.litellm_mcpusercredentials
+    proxy_server.prisma_client.writer_db.litellm_mcpusercredentials = table
     table.find_unique = AsyncMock(return_value=None)
     table.upsert = AsyncMock()
+    table.update_many = AsyncMock(return_value=1)
     await endpoints._store_per_user_token_server_side(
         server,
         "jwt-owner",
@@ -15072,7 +15074,12 @@ async def test_token_route_preserves_saved_cimd_grant_after_origin_change(
     )
 
     async def saved_row(**kwargs):
-        return SimpleNamespace(credential_b64=table.upsert.call_args.kwargs["data"]["create"]["credential_b64"])
+        credential_b64: Final[str] = (
+            table.update_many.await_args.kwargs["data"]["credential_b64"]
+            if table.update_many.await_count
+            else table.upsert.call_args.kwargs["data"]["create"]["credential_b64"]
+        )
+        return SimpleNamespace(credential_b64=credential_b64, user_id="jwt-owner", server_id=server.server_id)
 
     table.find_unique.side_effect = saved_row
     if origin is None:
@@ -15099,7 +15106,8 @@ async def test_token_route_preserves_saved_cimd_grant_after_origin_change(
     persisted: Final = await db.get_user_oauth_credential(proxy_server.prisma_client, "jwt-owner", server.server_id)
     assert persisted is not None and persisted["cimd_client_id"] == identity
     assert persisted["refresh_token"] == "rotated"
-    assert table.upsert.await_count == 2
+    assert table.upsert.await_count == 1
+    assert table.update_many.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -15394,10 +15402,11 @@ async def test_managed_scope_code_cannot_cross_oauth_boundaries(jwt_oauth_identi
         ("", "tools.write", []),
     ],
 )
+@pytest.mark.parametrize("replacement_grant", [False, True])
 async def test_managed_refresh_retains_only_the_actual_grant(
-    jwt_oauth_identity, monkeypatch, respx_mock, scope, requested_scope, expected
+    jwt_oauth_identity, monkeypatch, respx_mock, scope, requested_scope, expected, replacement_grant: bool
 ):
-    from types import SimpleNamespace
+    import httpx
 
     from litellm.proxy import proxy_server
     from litellm.proxy.mcp_server import db
@@ -15415,26 +15424,50 @@ async def test_managed_refresh_retains_only_the_actual_grant(
                 "type": "oauth2",
                 "access_token": "old-access",
                 "refresh_token": "owner-refresh",
+                "connected_at": "2026-01-01T00:00:00Z",
                 "scopes": ["tools.read", "tools.write"],
+                "needs_scopes": ["gist"],
             }
         )
     )
     table = proxy_server.prisma_client.db.litellm_mcpusercredentials
-    table.find_unique = AsyncMock(return_value=SimpleNamespace(credential_b64=credential))
-    table.upsert = AsyncMock()
-    upstream = respx_mock.post(server.token_url).respond(
-        200,
-        json={
-            "access_token": "new-access",
-            "token_type": "Bearer",
-            "refresh_token": "new-refresh",
-            **({"scope": scope} if scope is not None else {}),
-        },
+    table.find_unique = AsyncMock(
+        return_value=SimpleNamespace(
+            credential_b64=credential,
+            user_id="jwt-owner",
+            server_id=server.server_id,
+        )
     )
+    proxy_server.prisma_client.writer_db.litellm_mcpusercredentials = table
+    table.update_many = AsyncMock(return_value=1)
+
+    def upstream_refresh(_request: httpx.Request) -> httpx.Response:
+        if replacement_grant:
+            table.find_unique.return_value.credential_b64 = db.encrypt_value_helper(
+                json.dumps(
+                    {
+                        "type": "oauth2",
+                        "access_token": "signed-in",
+                        "refresh_token": "owner-refresh",
+                        "connected_at": "2026-01-02T00:00:00Z",
+                    }
+                )
+            )
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "new-access",
+                "token_type": "Bearer",
+                "refresh_token": "new-refresh",
+                **({"scope": scope} if scope is not None else {}),
+            },
+        )
+
+    upstream = respx_mock.post(server.token_url).mock(side_effect=upstream_refresh)
     request = _token_request(
         {"Authorization": f"Bearer {_oauth_identity_jwt(signing_key, scope='litellm_proxy_admin')}"}
     )
-    await endpoints.exchange_token_with_server(
+    response = await endpoints.exchange_token_with_server(
         request,
         server,
         "refresh_token",
@@ -15446,8 +15479,13 @@ async def test_managed_refresh_retains_only_the_actual_grant(
         refresh_token="owner-refresh",
         scope=requested_scope,
     )
-    saved = db.decode_oauth_payload(table.upsert.call_args.kwargs["data"]["create"]["credential_b64"])
-    assert saved is not None and saved.get("scopes") == expected
+    assert json.loads(response.body)["access_token"] == "new-access"
+    if replacement_grant:
+        table.update_many.assert_not_awaited()
+    else:
+        saved = db.decode_oauth_payload(table.update_many.call_args.kwargs["data"]["credential_b64"])
+        assert saved is not None and saved.get("scopes") == expected
+        assert saved["needs_scopes"] == ["gist"]
     assert upstream.call_count == 1
     from urllib.parse import parse_qs
 

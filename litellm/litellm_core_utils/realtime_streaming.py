@@ -502,6 +502,7 @@ class RealTimeStreaming:
         translation_session: bool = False,
         bridges_beta_client_to_ga: bool = False,
         drop_params: bool = False,
+        listens_only: bool = False,
         lazy_setup_deadline_seconds: float = REALTIME_LAZY_SETUP_DEADLINE_SECONDS,
         lazy_setup_content_grace_seconds: float = REALTIME_LAZY_SETUP_CONTENT_GRACE_SECONDS,
         clock: Callable[[], float] = time.monotonic,
@@ -510,8 +511,11 @@ class RealTimeStreaming:
         live_initialization_seconds: float = 0,
     ):
         self.websocket: _ClientWebSocket = websocket
+        self._listens_only: Final = listens_only
         self._clock: Final = clock
-        self._lazy_setup_deadline: Final = clock() + lazy_setup_deadline_seconds
+        self._joined_at: Final = clock()
+        self._call_closed_at: float | None = None
+        self._lazy_setup_deadline: Final = self._joined_at + lazy_setup_deadline_seconds
         self._lazy_setup_content_grace_seconds: Final = lazy_setup_content_grace_seconds
         self._held_client_content: tuple[str, ...] = ()
         self._held_client_content_bytes: int = 0
@@ -683,11 +687,20 @@ class RealTimeStreaming:
             message = message.decode("utf-8")
         message_obj: Final = cast(dict[str, Any], message if isinstance(message, dict) else json.loads(message))
         self._collect_tool_calls_from_response_done(message_obj)
+        was_finalized: Final = self._is_translation_session and self._translation_usage_finalized
+        if (
+            message_obj.get("type") == "session.closed"
+            and was_finalized
+            and not self._should_store_message(message_obj)
+        ):
+            return
         if message_obj.get("type") in ("session.closed", "session.usage.updated") and isinstance(
             message_obj.get("usage"), dict
         ):
             event: Final = TypeAdapter(OpenAIRealtimeSessionClosed).validate_python(message_obj)
-            if self.logged_real_time_event_types == "*":
+            if self.logged_real_time_event_types == "*" or (
+                self._is_translation_session and message_obj.get("type") == "session.closed"
+            ):
                 self.messages.append(event)
                 return
             event_usage: Final = as_str_mapping(event.get("usage")) or {}
@@ -933,44 +946,20 @@ class RealTimeStreaming:
         if not self._is_translation_session:
             return
         if event_obj.get("type") == "session.closed":
+            if self._call_closed_at is None:
+                self._call_closed_at = self._clock()
             usage: Final = as_str_mapping(event_obj.get("usage")) or {}
             provider_input: Final = normalized_audio_duration_seconds(usage.get("input_seconds"))
             provider_output: Final = normalized_audio_duration_seconds(usage.get("output_seconds"))
-            missing_input: Final = None if provider_input is not None else self._translation_input_seconds or None
-            missing_output: Final = None if provider_output is not None else self._translation_output_seconds or None
-            if missing_input is None and missing_output is None:
-                if not self._should_store_message(event_obj):
-                    self.messages.append(
-                        OpenAIRealtimeTranslationClosedEvent(
-                            type="session.closed",
-                            usage=OpenAIRealtimeTranslationDurationUsage(
-                                type="duration",
-                                **({} if provider_input is None else {"input_seconds": provider_input}),
-                                output_seconds=provider_output or 0.0,
-                            ),
-                        )
-                    )
-                self._translation_usage_finalized = True
-                return
+            missing_input: Final = self._translation_input_estimate() if provider_input is None else None
+            missing_output: Final = (self._translation_output_seconds or None) if provider_output is None else None
             if self._should_store_message(event_obj):
-                self.messages.append(
-                    OpenAIRealtimeTranslationClosedEvent(
-                        type="session.closed",
-                        usage=OpenAIRealtimeTranslationDurationUsage(
-                            type="duration",
-                            **({} if missing_input is None else {"input_seconds": missing_input}),
-                            **({} if missing_output is None else {"output_seconds": missing_output}),
-                        ),
-                    )
-                )
-                self._translation_usage_finalized = True
-                return
-            supplemental: Final = OpenAIRealtimeTranslationDurationUsage(
-                type="duration",
-                input_seconds=(provider_input or missing_input or 0.0),
-                output_seconds=missing_output or 0.0,
-            )
-            self.messages.append(OpenAIRealtimeTranslationClosedEvent(type="session.closed", usage=supplemental))
+                self._record_translation_usage(missing_input, missing_output)
+            else:
+                input_seconds: Final = provider_input if provider_input is not None else missing_input
+                output_seconds: Final = provider_output if provider_output is not None else missing_output
+                if input_seconds is not None or output_seconds is not None:
+                    self._record_translation_usage(input_seconds, output_seconds or 0.0)
             self._translation_usage_finalized = True
             return
         self._capture_translation_audio_formats(event_obj)
@@ -1030,43 +1019,42 @@ class RealTimeStreaming:
             else:
                 self._translation_output_bytes_per_second = bytes_per_second
 
-    def _finalize_translation_usage(self) -> None:
-        if self._translation_usage_finalized:
+    def _translation_input_estimate(self) -> float | None:
+        if not self._listens_only:
+            return self._translation_input_seconds or None
+        # A listener sees no microphone frames, so use the time it was attached to the call.
+        ended_at: Final = self._clock() if self._call_closed_at is None else self._call_closed_at
+        return max(ended_at - self._joined_at, 0.0) or None
+
+    def _record_translation_usage(self, input_seconds: float | None, output_seconds: float | None) -> None:
+        if input_seconds is None and output_seconds is None:
             return
-        for event in self.messages:
-            if event.get("type") != "session.closed":
-                continue
-            event_usage: Final = as_str_mapping(event.get("usage"))
-            if event_usage is None:
-                continue
-            output_seconds: Final = normalized_audio_duration_seconds(event_usage.get("output_seconds"))
-            input_seconds: Final = normalized_audio_duration_seconds(event_usage.get("input_seconds"))
-            if input_seconds is None and self._translation_input_seconds > 0:
-                self.messages.append(
-                    OpenAIRealtimeTranslationClosedEvent(
-                        type="session.closed",
-                        usage=OpenAIRealtimeTranslationDurationUsage(
-                            type="duration", input_seconds=self._translation_input_seconds
-                        ),
-                    )
-                )
-            if output_seconds is not None:
-                self._translation_usage_finalized = True
-                return
-        if self._translation_output_seconds == 0 and self._translation_input_seconds == 0:
-            return
-        synthetic_usage: Final = (
-            OpenAIRealtimeTranslationDurationUsage(
-                type="duration",
-                input_seconds=self._translation_input_seconds,
-                output_seconds=self._translation_output_seconds,
-            )
-            if self._translation_input_seconds > 0
-            else OpenAIRealtimeTranslationDurationUsage(
-                type="duration", output_seconds=self._translation_output_seconds
-            )
+        usage: Final = OpenAIRealtimeTranslationDurationUsage(
+            type="duration",
+            **({} if input_seconds is None else {"input_seconds": input_seconds}),
+            **({} if output_seconds is None else {"output_seconds": output_seconds}),
         )
-        self.messages.append(OpenAIRealtimeTranslationClosedEvent(type="session.closed", usage=synthetic_usage))
+        self.messages.append(OpenAIRealtimeTranslationClosedEvent(type="session.closed", usage=usage))
+
+    def _finalize_translation_usage(self) -> None:
+        if not self._is_translation_session or self._translation_usage_finalized:
+            return
+        durations: Final = tuple(
+            usage
+            for event in self.messages
+            if event.get("type") == "session.closed" and (usage := as_str_mapping(event.get("usage"))) is not None
+        )
+        has_input: Final = any(
+            normalized_audio_duration_seconds(usage.get("input_seconds")) is not None for usage in durations
+        )
+        has_output: Final = any(
+            normalized_audio_duration_seconds(usage.get("output_seconds")) is not None for usage in durations
+        )
+        input_seconds: Final = None if has_input else self._translation_input_estimate()
+        output_seconds: Final = None if has_output else self._translation_output_seconds or None
+        if input_seconds is None and output_seconds is None:
+            return
+        self._record_translation_usage(input_seconds, output_seconds if has_output else output_seconds or 0.0)
         self._translation_usage_finalized = True
 
     async def _send_to_backend(self, message: str) -> bool:
@@ -1749,11 +1737,15 @@ class RealTimeStreaming:
 
     _maybe_inject_guardrail_auto_response_disable = maybe_inject_guardrail_auto_response_disable
 
+    def _guardrail_callbacks(self) -> Sequence[object]:
+        """A session that only listens to a call it does not carry cannot hold back or replace a turn, so it screens nothing."""
+        return () if self._listens_only else litellm.callbacks
+
     def _has_realtime_guardrails_for_event_hooks(
         self,
         event_hooks: Sequence["GuardrailEventHooks"],
     ) -> bool:
-        return _guardrails_run_for_event_hooks(self.request_data, event_hooks, litellm.callbacks)
+        return _guardrails_run_for_event_hooks(self.request_data, event_hooks, self._guardrail_callbacks())
 
     def _has_audio_transcription_guardrails(self) -> bool:
         """Return True when a guardrail is configured for the audio/VAD transcript path.
@@ -1811,7 +1803,7 @@ class RealTimeStreaming:
             "user",
             event_hooks or (GuardrailEventHooks.realtime_input_transcription,),
             {**self.request_data, "stream": True},
-            litellm.callbacks,
+            self._guardrail_callbacks(),
         ):
             raise TypeError(f"Realtime guardrails cannot screen a {type(transcript).__name__} transcript")
         return False
@@ -1865,7 +1857,7 @@ class RealTimeStreaming:
             event_hooks if event_hooks is not None else (GuardrailEventHooks.realtime_input_transcription,),
             self.request_data,
             self.user_api_key_dict,
-            litellm.callbacks,
+            self._guardrail_callbacks(),
         )
         if not isinstance(block, RealtimeGuardrailBlock):
             return block
@@ -2085,7 +2077,10 @@ class RealTimeStreaming:
         try:
             await self._relay_backend_messages()
         except websockets.exceptions.ConnectionClosed as e:
-            verbose_logger.exception("Connection closed in backend to client send messages - %s", e)
+            if self._listens_only:
+                verbose_logger.warning("The provider closed the connection the proxy listens to a call on - %s", e)
+            else:
+                verbose_logger.exception("Connection closed in backend to client send messages - %s", e)
             close: Final = backend_close_from(e)
             self._flush_unbilled_transcription_usage()
             await self._log_session_end(e if self._backend_refused_session(close) else None)
@@ -2101,6 +2096,11 @@ class RealTimeStreaming:
             return BackendClose(code=1011, reason="proxy failed while relaying the upstream websocket")
 
     def _backend_refused_session(self, close: BackendClose) -> bool:
+        heard_nothing: Final = self._listens_only and self._is_translation_session and not self._backend_sent_frames
+        if heard_nothing and close.code in (1000, 1006):
+            # A translation call sends its listener nothing while nobody speaks, and the provider
+            # refuses to let a listener join a call that is over.
+            return False
         return (
             not self._backend_sent_non_error_frames
             and (close.code != 1000 or self._backend_sent_frames)
@@ -2574,7 +2574,7 @@ class RealTimeStreaming:
             return ClientLoopExit.RELAY_FAILED
 
     async def bidirectional_forward(self) -> None:
-        if self._is_translation_session and translation_guardrails_apply(self.request_data):
+        if self._is_translation_session and not self._listens_only and translation_guardrails_apply(self.request_data):
             await self.websocket.send_text(
                 realtime_error_event(TRANSLATION_GUARDRAILS_UNSUPPORTED_MESSAGE, error_type="guardrail_error")
             )

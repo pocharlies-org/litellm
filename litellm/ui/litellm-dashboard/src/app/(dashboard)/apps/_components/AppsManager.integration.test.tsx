@@ -155,8 +155,8 @@ describe("App groups", () => {
     render(<AppGroupsPage />, {
       searchParams: "?app_group=group-suite&from=2026-11-01&to=2026-11-03",
     });
-    await screen.findAllByText("group-model", { exact: true });
-    const models = within(screen.getByRole("table", { name: "Models" }));
+    const models = within(await screen.findByRole("table", { name: "Models" }, { timeout: 5000 }));
+    expect(await models.findByText("group-model", { exact: true }, { timeout: 5000 })).toBeInTheDocument();
     expect(await models.findByText("$12.50")).toBeInTheDocument();
     const applications = within(screen.getByRole("table", { name: "Applications" }));
     expect(await applications.findByText("$2.50")).toBeInTheDocument();

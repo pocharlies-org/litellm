@@ -288,13 +288,13 @@ ROUTER_INIT_ARGS: Final[tuple[str, ...]] = (
     "enable_weighted_failover",
     "enable_mid_stream_fallback_continuation",
     "fallback_access_check",
-    "allow_chatgpt_cross_profile_fallback",
-    "chatgpt_profile_pool_model_groups",
     "fallback_budget_check",
     "fallback_rate_limit_check",
     "auto_router_capability_limit",
     "session_affinity_repin_on_failover",
     "enable_cross_model_group_collision_check",
+    "allow_chatgpt_cross_profile_fallback",
+    "chatgpt_profile_pool_model_groups",
 )
 
 

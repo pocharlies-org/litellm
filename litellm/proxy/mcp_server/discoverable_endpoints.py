@@ -707,6 +707,8 @@ async def _store_per_user_token_server_side(
     identity_binding_proof: str | None = None,
     cimd_client_id: str | None = None,
     requested_scope: str | None = None,
+    refreshed_from: str | None = None,
+    refreshed_from_connected_at: str | None = None,
 ) -> None:
     """Persist the OAuth token server-side and warm the Redis cache.
 
@@ -734,7 +736,7 @@ async def _store_per_user_token_server_side(
     except (TypeError, ValueError):
         expires_in = None
 
-    refresh_token: Final[str | None] = token_response.get("refresh_token") or None
+    refresh_token: Final[str | None] = token_response.get("refresh_token") or refreshed_from
     raw_scope: Final[object] = _DECODED_JSON.validate_python(token_response.get("scope", requested_scope))
     scopes: Final[list[str] | None] = raw_scope.split() if isinstance(raw_scope, str) else None
 
@@ -744,7 +746,7 @@ async def _store_per_user_token_server_side(
             store_user_oauth_credential,
         )
 
-        await store_user_oauth_credential(
+        stored: Final = await store_user_oauth_credential(
             prisma_client=prisma_client,
             user_id=user_id,
             server_id=server.server_id,
@@ -754,7 +756,14 @@ async def _store_per_user_token_server_side(
             scopes=scopes,
             identity_binding_proof=identity_binding_proof,
             **({"cimd_client_id": cimd_client_id} if cimd_client_id is not None else {}),
+            **(
+                {"refreshed_from": refreshed_from, "refreshed_from_connected_at": refreshed_from_connected_at}
+                if refreshed_from is not None
+                else {}
+            ),
         )
+        if stored is False:
+            return
         verbose_logger.info(
             "_store_per_user_token_server_side: stored token for user=%s server=%s",
             user_id,
@@ -1556,7 +1565,7 @@ async def exchange_token_with_server(
     # Store server-side when the server is configured for per-user OAuth and
     # the calling client has provided a valid LiteLLM identity.
     # Errors are non-fatal: the token is still returned to the client.
-    if resolved_server.needs_user_oauth_token:
+    if resolved_server.needs_user_oauth_token and (grant_type != "refresh_token" or refresh_credential is not None):
         user_id: Final = resolved_user_id
         if user_id:
             try:
@@ -1580,6 +1589,12 @@ async def exchange_token_with_server(
                         token_response=token_response,
                         identity_binding_proof=binding_proof,
                         requested_scope=requested_scope,
+                        **({"refreshed_from": refresh_token} if grant_type == "refresh_token" else {}),
+                        **(
+                            {"refreshed_from_connected_at": refresh_credential.get("connected_at")}
+                            if refresh_credential is not None
+                            else {}
+                        ),
                         **({"cimd_client_id": cimd_client_id} if cimd_client_id is not None else {}),
                     )
                 else:
@@ -1710,7 +1725,7 @@ def _apply_persisted_dcr_credentials(mcp_server: MCPServer, credentials: _Persis
     mcp_server.dcr_server_url = credentials.dcr_server_url  # rebind-ok: retain binding in database-free shared state
     mcp_server.client_id = client_id
     mcp_server.client_secret = _decrypt_persisted_dcr_credential(credentials.client_secret, "client_secret")
-    mcp_server.token_endpoint_auth_method = credentials.token_endpoint_auth_method
+    mcp_server.token_endpoint_auth_method = normalize_token_endpoint_auth_method(credentials.token_endpoint_auth_method)
     return True
 
 
