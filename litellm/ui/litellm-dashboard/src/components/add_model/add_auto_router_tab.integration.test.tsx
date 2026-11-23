@@ -1572,9 +1572,8 @@ describe("AddAutoRouterTab", () => {
     expect(screen.getByRole("button", { name: "Add Auto Router" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Edit tiers" }));
     fireEvent.change(screen.getByLabelText("Definition for tier 1"), { target: { value: "Short requests" } });
-    await settleRouterAvailability();
     expect(screen.queryByRole("textbox", { name: "Max conversation tokens before judge" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add Auto Router" })).toBeEnabled();
+    await expectSaveReady();
     await userEvent.click(screen.getByRole("button", { name: "Restore defaults" }));
     expect(screen.getByRole("textbox", { name: "Max conversation tokens before judge" })).toHaveAttribute(
       "aria-invalid",
@@ -1582,8 +1581,7 @@ describe("AddAutoRouterTab", () => {
     );
     expect(screen.getByRole("button", { name: "Add Auto Router" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Definition for tier 1"), { target: { value: "Short requests" } });
-    await settleRouterAvailability();
-    expect(screen.getByRole("button", { name: "Add Auto Router" })).toBeEnabled();
+    await expectSaveReady();
     await userEvent.click(screen.getByRole("button", { name: "Add Auto Router" }));
     await waitFor(() => expect(handleAddAutoRouterSubmit).toHaveBeenCalledOnce());
     const config = vi.mocked(handleAddAutoRouterSubmit).mock.calls.at(-1)?.[0].complexity_router_config;

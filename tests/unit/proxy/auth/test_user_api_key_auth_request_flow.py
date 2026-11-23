@@ -69,6 +69,7 @@ from litellm.proxy.auth.user_api_key_auth import (
     _run_post_custom_auth_checks,
     check_key_model_budget_with_fallback,
     get_api_key,
+    return_user_api_key_auth_obj,
     run_centralized_common_checks,
     user_api_key_auth,
     user_api_key_auth_builder,
@@ -1501,6 +1502,76 @@ async def test_cached_virtual_key_applies_proxy_default_budget_to_new_end_user(
         assert result.end_user_id == end_user_id
 
 
+GOOGLE_MODEL_ROUTES: Final = tuple(route for route in LiteLLMRoutes.google_routes.value if "{model_name:path}" in route)
+
+
+@pytest.mark.parametrize(
+    "model_in_url",
+    ["", "gemini-text", "gemini-text:v1"],
+    ids=["model-only-in-body", "model-in-url", "model-with-a-colon-in-url"],
+)
+@pytest.mark.parametrize("template", GOOGLE_MODEL_ROUTES)
+@pytest.mark.asyncio
+async def test_zero_budget_key_is_refused_on_google_model_routes(
+    monkeypatch: pytest.MonkeyPatch, template: str, model_in_url: str
+) -> None:
+    from fastapi import Request
+    from starlette.datastructures import URL
+
+    from litellm.proxy.proxy_server import hash_token
+
+    api_key: Final = "sk-zero-budget-google-route-test"
+    cached_token: Final = UserAPIKeyAuth(
+        api_key=api_key,
+        token=hash_token(api_key),
+        user_role=LitellmUserRoles.INTERNAL_USER,
+        models=["gemini-text", "gemini-text:v1"],
+        allowed_routes=["/v1beta/*", "/models/*"],
+        max_budget=0.0,
+        spend=0.0,
+    )
+
+    mock_proxy_logging_obj: Final = MagicMock()
+    mock_proxy_logging_obj.internal_usage_cache = MagicMock()
+    mock_proxy_logging_obj.internal_usage_cache.dual_cache = AsyncMock()
+    mock_proxy_logging_obj.budget_alerts = AsyncMock()
+    mock_proxy_logging_obj.post_call_failure_hook = AsyncMock(return_value=None)
+
+    import litellm.proxy.proxy_server as _proxy_server_mod
+
+    monkeypatch.setattr(_proxy_server_mod, "prisma_client", MagicMock())
+    key_cache: Final = UserApiKeyCache()
+    await key_cache.async_set_cache(
+        key=AuthObject.virtual_key(hash_token(api_key)), value=cached_token, model_type=UserAPIKeyAuth
+    )
+    monkeypatch.setattr(_proxy_server_mod, "user_api_key_cache", key_cache)
+    monkeypatch.setattr(_proxy_server_mod, "proxy_logging_obj", mock_proxy_logging_obj)
+    monkeypatch.setattr(_proxy_server_mod, "master_key", "sk-master-key")
+    monkeypatch.setattr(_proxy_server_mod, "general_settings", {})
+    monkeypatch.setattr(_proxy_server_mod, "llm_model_list", [])
+    monkeypatch.setattr(_proxy_server_mod, "llm_router", None)
+    monkeypatch.setattr(_proxy_server_mod, "open_telemetry_logger", None)
+    monkeypatch.setattr(_proxy_server_mod, "model_max_budget_limiter", MagicMock())
+    monkeypatch.setattr(_proxy_server_mod, "user_custom_auth", None)
+    monkeypatch.setattr(_proxy_server_mod, "litellm_proxy_admin_name", "admin")
+
+    request: Final = Request(scope={"type": "http", "method": "POST", "headers": []})
+    request._url = URL(url=template.replace("{model_name:path}", model_in_url))
+
+    with pytest.raises(ProxyException) as refused:
+        await user_api_key_auth_builder(
+            request=request,
+            api_key=f"Bearer {api_key}",
+            azure_api_key_header="",
+            anthropic_api_key_header=None,
+            google_ai_studio_api_key_header=None,
+            azure_apim_header=None,
+            request_data={"model": "gemini-text", "contents": [{"role": "user", "parts": [{"text": "hi"}]}]},
+        )
+
+    assert refused.value.type == "budget_exceeded"
+
+
 @pytest.mark.asyncio
 async def test_master_key_auth_sets_via_virtual_key_marker():
     """Master-key requests must also be stamped by overwrite_user_with_key_hash;
@@ -1748,23 +1819,21 @@ async def test_auth_prefetches_referenced_objects_before_central_model_authoriza
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cached_as_mapping", (False, True))
-async def test_return_user_api_key_auth_obj_user_spend_and_budget(cached_as_mapping: bool):
-    """
-    Test that return_user_api_key_auth_obj correctly sets user_spend and user_max_budget
-    from user_obj attributes.
-    """
-    from datetime import datetime
-
-    from litellm.proxy._types import UserAPIKeyAuth
-    from litellm.proxy.auth.user_api_key_auth import return_user_api_key_auth_obj
-
-    user_data: Final = {
+@pytest.mark.parametrize(
+    ("cap", "credit", "expected_budget"),
+    [(None, None, 1000.0), (1300.0, 200.0, 1200.0), (1100.0, 200.0, 1100.0)],
+)
+async def test_return_user_api_key_auth_obj_user_spend_and_budget(
+    cached_as_mapping: bool, cap: float | None, credit: float | None, expected_budget: float
+) -> None:
+    user_data: Final[dict[str, object]] = {
         "user_id": "test-user",
         "tpm_limit": 1000,
         "rpm_limit": 100,
         "user_email": "test@example.com",
         "spend": 250.0,
         "max_budget": 1000.0,
+        **({} if cap is None else {"budget_duration": "1mo", "rollover_max_budget": cap, "rollover_credit": credit}),
         "user_role": "internal_user",
         "model_max_budget": {"gpt-4o": {"budget_limit": 1.0, "time_period": "1d"}},
     }
@@ -1776,7 +1845,7 @@ async def test_return_user_api_key_auth_obj_user_spend_and_budget(cached_as_mapp
         "org_id": "test-org",
     }
     route = "/chat/completions"
-    start_time = datetime.now()
+    start_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
     mock_service_logger = MagicMock()
     mock_service_logger.async_service_success_hook = AsyncMock()
@@ -1797,7 +1866,7 @@ async def test_return_user_api_key_auth_obj_user_spend_and_budget(cached_as_mapp
 
     assert isinstance(result, UserAPIKeyAuth)
     assert result.user_spend == 250.0
-    assert result.user_max_budget == 1000.0
+    assert result.user_max_budget == expected_budget
     assert result.user_tpm_limit == 1000
     assert result.user_rpm_limit == 100
     assert result.user_email == "test@example.com"

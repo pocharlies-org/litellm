@@ -1,7 +1,7 @@
 import asyncio
 import json
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from types import MappingProxyType, SimpleNamespace
 from typing import Final
@@ -11,7 +11,6 @@ import httpx
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
-from prisma.builder import QueryBuilder
 
 from litellm.llms.chatgpt.live import LiveDeployment
 from litellm.models.budget import LiteLLM_BudgetTable
@@ -24,12 +23,17 @@ from litellm.proxy._types import LiteLLM_ProjectTableCachedObj, ModelAccessDenie
 from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
 from litellm.proxy.realtime_endpoints import live
 from litellm.redis.stores.auth_cache import AuthObject
+from litellm.types.router import Deployment
 from tests.unit.proxy.rust_auth_stores import install_rust_auth_stores
 
 
 @pytest.fixture(autouse=True)
 def encryption_key(monkeypatch):
     monkeypatch.setenv("LITELLM_SALT_KEY", "test-live-encryption-key")
+
+
+def _registered_deployment(config: Mapping[str, object] | None) -> Deployment | None:
+    return None if config is None else Deployment.model_validate(config)
 
 
 def _auth_cache(initial=None):
@@ -71,7 +75,7 @@ async def test_live_rejects_unsupported_deployment_credentials(monkeypatch, fiel
     from litellm.proxy import proxy_server
 
     router = SimpleNamespace(
-        async_get_available_deployment=AsyncMock(
+        select=AsyncMock(
             return_value={
                 "litellm_params": {"model": "chatgpt/gpt-live-1", field: "other-account"},
                 "model_info": {"id": "voice"},
@@ -91,7 +95,7 @@ async def test_live_selects_chatgpt_account_from_deployment_profile(monkeypatch)
     from litellm.proxy import proxy_server
 
     router = SimpleNamespace(
-        async_get_available_deployment=AsyncMock(
+        select=AsyncMock(
             return_value={
                 "litellm_params": {"model": "chatgpt/gpt-live-1", "chatgpt_auth_profile": "other-account"},
                 "model_info": {"id": "voice"},
@@ -144,11 +148,15 @@ def test_revalidation_tracks_the_pinned_chatgpt_account(monkeypatch, configured_
         proxy_server,
         "llm_router",
         SimpleNamespace(
-            get_deployment=lambda model_id: {
-                "model_name": "voice",
-                "litellm_params": {"model": "chatgpt/gpt-live-1", "chatgpt_auth_profile": configured_profile},
-                "model_info": {"id": "account-deployment"},
-            }
+            registry=lambda: SimpleNamespace(
+                deployment=lambda model_id: _registered_deployment(
+                    {
+                        "model_name": "voice",
+                        "litellm_params": {"model": "chatgpt/gpt-live-1", "chatgpt_auth_profile": configured_profile},
+                        "model_info": {"id": "account-deployment"},
+                    }
+                )
+            ),
         ),
     )
     source = live._new_handle(
@@ -160,7 +168,10 @@ def test_revalidation_tracks_the_pinned_chatgpt_account(monkeypatch, configured_
     )
 
     if configured_profile == "account-a":
-        assert live._validate_pinned_deployment(live.decode_session(live.encode_session(source), source.owner)).profile == "account-a"
+        assert (
+            live._validate_pinned_deployment(live.decode_session(live.encode_session(source), source.owner)).profile
+            == "account-a"
+        )
         return
     with pytest.raises(HTTPException) as rejected:
         live._validate_pinned_deployment(source)
@@ -176,15 +187,19 @@ def test_revalidation_rejects_credentials_moved_off_the_profile_path(monkeypatch
         proxy_server,
         "llm_router",
         SimpleNamespace(
-            get_deployment=lambda model_id: {
-                "model_name": "voice",
-                "litellm_params": {
-                    "model": "chatgpt/gpt-live-1",
-                    "chatgpt_auth_profile": "account-a",
-                    field: "/credentials/other",
-                },
-                "model_info": {"id": "account-deployment"},
-            }
+            registry=lambda: SimpleNamespace(
+                deployment=lambda model_id: _registered_deployment(
+                    {
+                        "model_name": "voice",
+                        "litellm_params": {
+                            "model": "chatgpt/gpt-live-1",
+                            "chatgpt_auth_profile": "account-a",
+                            field: "/credentials/other",
+                        },
+                        "model_info": {"id": "account-deployment"},
+                    }
+                )
+            ),
         ),
     )
     source = live._new_handle(
@@ -284,21 +299,34 @@ def route_client(monkeypatch):
         "llm_router",
         SimpleNamespace(
             model_names=("voice",),
-            registry=lambda: SimpleNamespace(aliases=lambda: {}, access_groups=lambda **kwargs: {}, index=lambda _: {}),
+            registry=lambda: SimpleNamespace(
+                aliases=lambda: {},
+                access_groups=lambda **kwargs: {},
+                index=lambda _: {},
+                deployments=lambda model_name, team_id=None: (
+                    (deployment,) if model_name in ("voice", "voice-group") else ()
+                ),
+                has_deployment=lambda _model_id: False,
+                deployment=lambda model_id: (
+                    _registered_deployment(
+                        {
+                            "model_name": "voice",
+                            "litellm_params": {"model": "openai/gpt-live"},
+                            "model_info": {"id": model_id},
+                        }
+                    )
+                    if model_id == "deployment-a"
+                    else None
+                ),
+            ),
+            settings=lambda: SimpleNamespace(default_deployment=None),
             model_group_alias={},
             get_model_access_groups=lambda **kwargs: {},
-            get_model_list=lambda model_name, team_id=None: [deployment] if model_name in ("voice", "voice-group") else [],
+            get_model_list=lambda model_name, team_id=None: (
+                [deployment] if model_name in ("voice", "voice-group") else []
+            ),
             has_model_id=lambda model: False,
             default_deployment=None,
-            get_deployment=lambda model_id: (
-                {
-                    "model_name": "voice",
-                    "litellm_params": {"model": "openai/gpt-live"},
-                    "model_info": {"id": model_id},
-                }
-                if model_id == "deployment-a"
-                else None
-            )
         ),
     )
     factory = Mock(return_value=transport)
@@ -419,7 +447,11 @@ def test_fork_preserves_empty_overrides_and_pins_source_deployment(route_client)
 def test_fork_rejects_removed_or_replaced_source_deployment(route_client, monkeypatch, configured):
     from litellm.proxy import proxy_server
 
-    monkeypatch.setattr(proxy_server.llm_router, "get_deployment", lambda model_id: configured)
+    monkeypatch.setattr(
+        proxy_server.llm_router,
+        "registry",
+        lambda: SimpleNamespace(deployment=lambda model_id: _registered_deployment(configured)),
+    )
     token = live.encode_session(handle(model_id="deployment-a"))
 
     result = route_client.client.post(
@@ -1092,7 +1124,7 @@ def test_primary_websocket_routes_configured_azure_alias_to_selected_resource(mo
     )
     router: Final = litellm.Router(model_list=list(models))
     pick: Final = AsyncMock(side_effect=models)
-    monkeypatch.setattr(router, "async_get_available_deployment", pick)
+    monkeypatch.setattr(router, "select", pick)
     monkeypatch.setattr(proxy_server, "llm_router", router)
     monkeypatch.setattr(proxy_server, "llm_model_list", list(models))
     monkeypatch.setattr(proxy_server, "general_settings", {})
@@ -1563,9 +1595,13 @@ async def test_managed_budget_reads_authoritative_member_budget(monkeypatch):
     assert await live._managed_member_budget(UserAPIKeyAuth(api_key="owner", team_id="team", user_id="member")) is True
     assert await live._managed_member_budget(UserAPIKeyAuth(api_key="owner", team_id="team", user_id="member")) is True
     assert stores.team_membership.lookups == [("member", "team", False)]
-    assert await cache.async_get_cache(
-        key=AuthObject.team_membership_reservation(user_id="member", team_id="team"), model_type=LiteLLM_TeamMembership
-    ) == stores.team_membership.rows["member", "team"]
+    assert (
+        await cache.async_get_cache(
+            key=AuthObject.team_membership_reservation(user_id="member", team_id="team"),
+            model_type=LiteLLM_TeamMembership,
+        )
+        == stores.team_membership.rows["member", "team"]
+    )
 
 
 @pytest.mark.asyncio
@@ -1580,9 +1616,9 @@ async def test_managed_budget_caches_missing_membership_sentinel(monkeypatch):
     auth = UserAPIKeyAuth(api_key="owner", team_id="missing-member-team", user_id="missing-member")
 
     assert await live._live_team_membership(auth) is None
-    assert await cache.async_get_cache(key=AuthObject.team_membership_reservation(user_id="missing-member", team_id="missing-member-team")) == (
-        NO_TEAM_MEMBERSHIP_SENTINEL
-    )
+    assert await cache.async_get_cache(
+        key=AuthObject.team_membership_reservation(user_id="missing-member", team_id="missing-member-team")
+    ) == (NO_TEAM_MEMBERSHIP_SENTINEL)
     assert await live._live_team_membership(auth) is None
     assert stores.team_membership.lookups == [("missing-member", "missing-member-team", False)]
 
@@ -1607,6 +1643,8 @@ async def test_managed_budget_fails_closed_when_membership_repository_is_unreada
 
 @pytest.mark.asyncio
 async def test_managed_budget_checks_project_team_and_model_group_tables(monkeypatch):
+    from prisma.builder import QueryBuilder
+
     from litellm.proxy import proxy_server
 
     stores: Final = install_rust_auth_stores(monkeypatch)
@@ -1795,7 +1833,12 @@ async def test_managed_budget_caches_the_team_and_its_default_budget(monkeypatch
     assert stores.team_membership.lookups == [("member", "team", False)]
     cached_team: Final = await cache.async_get_cache(key=AuthObject.team("team"), model_type=LiteLLM_TeamTableCachedObj)
     assert cached_team is not None and cached_team.team_id == team.team_id
-    assert await cache.async_get_cache(key=AuthObject.team_member_default_budget("budget-1"), model_type=LiteLLM_BudgetTable) == budget
+    assert (
+        await cache.async_get_cache(
+            key=AuthObject.team_member_default_budget("budget-1"), model_type=LiteLLM_BudgetTable
+        )
+        == budget
+    )
 
 
 @pytest.mark.asyncio
@@ -2057,7 +2100,7 @@ async def test_deployment_requires_router_and_supported_provider(monkeypatch):
         proxy_server,
         "llm_router",
         SimpleNamespace(
-            async_get_available_deployment=AsyncMock(
+            select=AsyncMock(
                 return_value={
                     "litellm_params": {"model": "bedrock/voice"},
                     "model_info": {"id": "deployment-a"},
@@ -2201,7 +2244,9 @@ async def test_live_project_uses_cache_or_reports_missing_row(monkeypatch: pytes
     monkeypatch.setattr(proxy_server, "prisma_client", SimpleNamespace())
     cache: Final = UserApiKeyCache()
     cached: Final = LiteLLM_ProjectTableCachedObj(project_id="cached-project", models=["cached-voice"])
-    await cache.async_set_cache(key=AuthObject.project("cached-project"), value=cached, model_type=LiteLLM_ProjectTableCachedObj)
+    await cache.async_set_cache(
+        key=AuthObject.project("cached-project"), value=cached, model_type=LiteLLM_ProjectTableCachedObj
+    )
     monkeypatch.setattr(proxy_server, "user_api_key_cache", cache)
 
     assert await live._live_project(UserAPIKeyAuth(api_key="owner", project_id=cached.project_id)) == cached

@@ -5,9 +5,11 @@ import secrets
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from functools import reduce
 from hashlib import sha256
 from pathlib import Path
 from ssl import SSLContext
+from sys import getrecursionlimit
 from types import SimpleNamespace
 from typing import Final
 from unittest.mock import Mock
@@ -73,6 +75,24 @@ def setup_voice_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, selection: 
 
 
 @pytest.mark.parametrize(
+    ("field", "expected"),
+    (
+        ("instructions", False),
+        ("chatgpt_auth_profile", True),
+        ("chatgpt_token_dir", True),
+        ("chatgpt_auth_file", True),
+    ),
+)
+def test_profile_override_checks_nested_keys_beyond_the_python_recursion_limit(field: str, expected: bool) -> None:
+    def nest(child: JsonValue, _level: int) -> JsonValue:
+        return {"items": [child]}
+
+    leaf: Final[JsonValue] = {field: "chatgpt_auth_profile"}
+    session: Final = reduce(nest, range(getrecursionlimit()), leaf)
+    assert voice_gateway.has_profile_override(session) is expected
+
+
+@pytest.mark.parametrize(
     ("selection", "filename", "router_profile"),
     (("fedora-staticduo", "staticduo.json", "staticduo"), ("nas-default", "auth.json", None)),
 )
@@ -80,7 +100,7 @@ def test_isolated_proxy_voice_boundary(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, selection: str, filename: str, router_profile: str | None
 ) -> None:
     from litellm.llms.custom_httpx import llm_http_handler
-    from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
+    from litellm.llms.custom_httpx.http_handler import get_async_httpx_client
     from litellm.proxy import proxy_server
     from litellm.proxy.realtime_endpoints.call_supervision import CALL_SUPERVISORS
 
@@ -98,7 +118,9 @@ def test_isolated_proxy_voice_boundary(
         return httpx.Response(201, text="v=0\r\ns=answer\r\n", headers={"location": "/v1/realtime/calls/rtc_stub"})
 
     signal: Final = Mock(side_effect=provider_signal)
-    handler: Final = AsyncHTTPHandler(transport=httpx.MockTransport(signal))
+    handler: Final = get_async_httpx_client(
+        llm_provider="voice-gateway-test", params={"transport": httpx.MockTransport(signal)}
+    )
     monkeypatch.setattr(llm_http_handler, "get_async_httpx_client", Mock(return_value=handler))
 
     terminal: Final = asyncio.Event()

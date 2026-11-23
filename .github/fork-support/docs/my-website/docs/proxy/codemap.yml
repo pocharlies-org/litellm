@@ -2,3 +2,5 @@ scope: module
 parent: ../../../../.staticeng/codemap.yml
 modules:
   - path: mcp/
+internals:
+  - path: fork-environment-variables.md

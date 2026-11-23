@@ -1,6 +1,5 @@
 """Account isolation and replay policies for the Rust router's host calls."""
 
-import copy
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, NamedTuple
@@ -8,6 +7,7 @@ from typing import TYPE_CHECKING, Final, NamedTuple
 from pydantic import BaseModel, TypeAdapter
 
 from litellm.litellm_core_utils.batch_utils import get_router_metadata_variable_name
+from litellm.litellm_core_utils.core_helpers import independent_snapshot
 from litellm.litellm_core_utils.prompt_templates.common_utils import request_contains_provider_resources
 from litellm.litellm_core_utils.routing_common_utils import provider_for_generic_call
 from litellm.llms.anthropic.oauth_policy import validate_anthropic_oauth_request_overrides
@@ -122,7 +122,7 @@ class RustProfilePolicy:
         self, deployment: Mapping[str, object], kwargs: Mapping[str, object], function_name: str | None
     ) -> Mapping[str, object]:
         history: Final = MappingProxyType(
-            {key: copy.deepcopy(kwargs[key]) for key in ("input", "messages") if key in kwargs}
+            independent_snapshot({key: kwargs[key] for key in ("input", "messages") if key in kwargs})
         )
         EncryptedContentAffinityCheck.strip_reasoning_the_targets_cannot_decrypt(
             self._ctx,
@@ -187,7 +187,7 @@ class RustProfilePolicy:
         if self._chatgpt_request_references_provider_resources(kwargs):
             raise ValueError("ChatGPT requests with account-owned resources cannot change authentication profiles")
         replay_history: Final = MappingProxyType(
-            {key: copy.deepcopy(kwargs[key]) for key in ("input", "messages") if key in kwargs}
+            independent_snapshot({key: kwargs[key] for key in ("input", "messages") if key in kwargs})
         )
         EncryptedContentAffinityCheck.strip_reasoning_the_targets_cannot_decrypt(
             self._ctx,
@@ -216,7 +216,7 @@ class RustProfilePolicy:
         self, deployment: Mapping[str, object], kwargs: Mapping[str, object]
     ) -> bool:
         history: Final = MappingProxyType(
-            {key: copy.deepcopy(kwargs[key]) for key in ("input", "messages") if key in kwargs}
+            independent_snapshot({key: kwargs[key] for key in ("input", "messages") if key in kwargs})
         )
         EncryptedContentAffinityCheck.strip_reasoning_the_targets_cannot_decrypt(
             self._ctx,

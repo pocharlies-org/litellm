@@ -150,9 +150,16 @@ async def authenticate(request: Request, api_key: str) -> "UserAPIKeyAuth":
 
 
 def has_profile_override(value: JsonValue) -> bool:
-    if isinstance(value, dict):
-        return any(key in _PROFILE_FIELDS or has_profile_override(child) for key, child in value.items())
-    return isinstance(value, list) and any(map(has_profile_override, value))
+    pending: Final[list[JsonValue]] = [value]  # mutable-ok: walk nested sessions without Python recursion
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            if not _PROFILE_FIELDS.isdisjoint(node):
+                return True
+            pending.extend(node.values())
+        elif isinstance(node, list):
+            pending.extend(node)
+    return False
 
 
 def create_app() -> VoiceGateway:

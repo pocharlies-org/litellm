@@ -187,6 +187,27 @@ def test_a_key_documented_on_no_page_at_all_fails_the_gate(tmp_path: Path) -> No
     assert gate.undocumented_env_keys(source_dir, docs_dir) == {"QSTASH_ALPHA"}
 
 
+def test_env_gate_reads_upstream_and_fork_docs_and_reports_other_missing_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source: Final = tmp_path / "litellm"
+    source.mkdir()
+    (source / "proxy.py").write_text(
+        'os.getenv("UPSTREAM_SETTING")\nos.getenv("FORK_SETTING")\nos.getenv("MISSING_SETTING")\n',
+        encoding="utf-8",
+    )
+    upstream: Final = tmp_path / "docs/my-website/docs"
+    upstream.mkdir(parents=True)
+    (upstream / "upstream.md").write_text("Set `UPSTREAM_SETTING`.", encoding="utf-8")
+    fork: Final = tmp_path / ".github/fork-support/docs/my-website/docs"
+    fork.mkdir(parents=True)
+    (fork / "fork.md").write_text("Set `FORK_SETTING`.", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(Exception, match=r"mentioned nowhere in the docs: \['MISSING_SETTING'\]"):
+        gate.main()
+
+
 def test_only_documentation_pages_are_scanned_for_mentions(tmp_path: Path) -> None:
     (tmp_path / "notes.txt").write_text("QSTASH_ALPHA\n", encoding="utf-8")
     (tmp_path / "example.py").write_text('get_secret("QSTASH_BRAVO")\n', encoding="utf-8")

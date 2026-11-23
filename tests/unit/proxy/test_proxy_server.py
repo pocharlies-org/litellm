@@ -4246,6 +4246,7 @@ def test_live_session_direct_model_rejects_unauthorized_delegation(
     from litellm.proxy import proxy_server
 
     frame_auth: Final = UserAPIKeyAuth(api_key="direct-live-owner", models=["gpt-live-1"])
+    upgrade_auth: Final = UserAPIKeyAuth(api_key="direct-live-upgrade")
     backend: Final = SimpleNamespace(send=AsyncMock())
     released_budget: Final = AsyncMock()
     released_slot: Final = AsyncMock()
@@ -4275,6 +4276,12 @@ def test_live_session_direct_model_rejects_unauthorized_delegation(
     monkeypatch.setattr(proxy_server, "route_request", route_call)
     monkeypatch.setattr(proxy_server, "_release_realtime_budget_reservation", released_budget)
     monkeypatch.setattr(proxy_server, "_release_realtime_max_parallel_slot", released_slot)
+    upgrade_authorizer: Final = _live_session_dependency("user_api_key_auth_live_websocket")
+
+    async def authorize_upgrade() -> UserAPIKeyAuth:
+        return upgrade_auth
+
+    monkeypatch.setitem(app.dependency_overrides, upgrade_authorizer, authorize_upgrade)
     _override_live_session_authorizer(monkeypatch, AsyncMock(return_value=frame_auth))
     delegation: Final = {"type": "responses", "responses": {"model": "gpt-6-astra"}}
 
@@ -4299,8 +4306,11 @@ def test_live_session_direct_model_rejects_unauthorized_delegation(
 
     assert route_call.await_count == (1 if phase == "update" else 0)
     backend.send.assert_not_awaited()
-    assert released_budget.await_count == 2
-    released_slot.assert_awaited_once_with(frame_auth)
+    assert [entry.args[0].token for entry in released_budget.await_args_list] == [
+        upgrade_auth.token,
+        frame_auth.token,
+    ]
+    released_slot.assert_awaited_once_with(upgrade_auth if phase == "initial" else frame_auth)
 
 
 @pytest.mark.asyncio

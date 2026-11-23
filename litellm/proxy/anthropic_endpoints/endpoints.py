@@ -62,6 +62,7 @@ from litellm.proxy.hooks.proxy_track_cost_callback import failure_row_response_c
 from litellm.proxy.litellm_pre_call_utils import (
     forwarded_anthropic_oauth_token,
     native_sdk_identity_for_authenticated_key,
+    request_routing_metadata,
     should_auto_drop_params_for_agentic_cli,
 )
 from litellm.proxy.utils import ProxyLogging
@@ -147,10 +148,7 @@ async def _count_tokens_with_oauth(
     metadata: Final[_OAuthCountTokensRoutingMetadata] = {"user_api_key_team_id": user_api_key_dict.team_id}
     routing_kwargs: Final = _NATIVE_COUNT_BODY.validate_python(MappingProxyType({"metadata": metadata}))
     deployment: Final = _OAuthCountTokensDeployment.model_validate(
-        await llm_router.async_get_available_deployment(  # pyright: ignore[reportUnknownMemberType]  # validate the legacy router result at this boundary
-            model=routed_model,
-            request_kwargs=routing_kwargs,
-        )
+        await llm_router.select(routed_model, dict(routing_kwargs))
     )
     params: Final = deployment.litellm_params
     oauth_params: Final = _NATIVE_COUNT_BODY.validate_python(params.model_dump())
@@ -503,6 +501,7 @@ def _count_tokens_body_options(data: Mapping[str, JsonValue], auto_drop_params: 
 
 
 _PROVIDER_COUNT_REPLY: Final[TypeAdapter[Mapping[str, object] | None]] = TypeAdapter(Mapping[str, object] | None)
+_COUNT_REQUEST_FIELDS: Final[TypeAdapter[Mapping[str, object]]] = TypeAdapter(Mapping[str, object])
 
 
 def _provider_context_management(response: TokenCountResponse) -> Mapping[str, object]:
@@ -606,6 +605,10 @@ async def _count_tokens(
             user_api_key_dict=user_api_key_dict,
             litellm_call_id=litellm_call_id,
             client_oauth_token=forwarded_anthropic_oauth_token(request.headers),
+            caller=user_api_key_dict,
+            request_routing=request_routing_metadata(
+                request, _COUNT_REQUEST_FIELDS.validate_python(data), user_api_key_dict
+            ),
             **_count_tokens_body_options(data, auto_drop_params),
         )
     except ValidationError as e:

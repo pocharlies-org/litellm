@@ -21,8 +21,8 @@ _AUTHORIZATION: Final = transport.ExistingCallAuthorization("rtc_approved", "tok
 
 class ASGISocket:
     def __init__(self, *, supports_denial: bool = True) -> None:
-        self.inbound: asyncio.Queue[Message] = asyncio.Queue()
-        self.outbound: asyncio.Queue[Message] = asyncio.Queue()
+        self.inbound: asyncio.Queue[Message] = asyncio.Queue(maxsize=2)
+        self.outbound: asyncio.Queue[Message] = asyncio.Queue(maxsize=3)
         self.inbound.put_nowait({"type": "websocket.connect"})
         scope: Final[Scope] = {
             "type": "websocket",
@@ -36,8 +36,8 @@ class ASGISocket:
 
 class ProviderSocket:
     def __init__(self) -> None:
-        self.inbound: asyncio.Queue[str | bytes | Exception] = asyncio.Queue()
-        self.outbound: asyncio.Queue[str | bytes] = asyncio.Queue()
+        self.inbound: asyncio.Queue[str | bytes | Exception] = asyncio.Queue(maxsize=2)
+        self.outbound: asyncio.Queue[str | bytes] = asyncio.Queue(maxsize=1)
         self.connected = asyncio.Event()
         self.closed = asyncio.Event()
 

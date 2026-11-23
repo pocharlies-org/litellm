@@ -20,6 +20,7 @@ from litellm.constants import AZURE_OPENAI_AUDIO_PROVIDERS, REALTIME_SESSION_SUC
 if TYPE_CHECKING:
     from websockets.asyncio.client import ClientConnection
 
+from litellm.litellm_core_utils.core_helpers import as_str_mapping
 from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.litellm_core_utils.realtime_errors import realtime_error_event, websocket_close_reason
 from litellm.litellm_core_utils.realtime_streaming import RealTimeStreaming
@@ -340,11 +341,7 @@ async def _select_deployment(model: str, processed: Mapping[str, object]) -> Map
 
     if server.llm_router is None:
         raise HTTPException(503, "Live requires a configured model deployment")
-    selected: Final = _MAPPING.validate_python(
-        await server.llm_router.async_get_available_deployment(  # pyright: ignore[reportUnknownMemberType]  # validate the legacy router result at this boundary
-            model=model, request_kwargs=_mutable(processed)
-        )
-    )
+    selected: Final = _MAPPING.validate_python(await server.llm_router.select(model, _mutable(processed)))
     await server.llm_router.async_routing_strategy_pre_call_checks(_mutable(selected), None)  # pyright: ignore[reportUnknownMemberType]  # existing routing strategy has an untyped deployment contract
     return selected
 
@@ -394,24 +391,16 @@ def _validate_pinned_deployment(handle: LiveHandle) -> LiveDeployment:
     from litellm.proxy import proxy_server as server
 
     deployment: Final = _pinned(handle)
-    router = server.llm_router
+    router: Final = server.llm_router
     if router is None or deployment.model_id is None:
         raise HTTPException(410, "Live session deployment is no longer available")
-    configured_raw = router.get_deployment(model_id=deployment.model_id)
+    configured_raw: Final = router.registry().deployment(deployment.model_id)
     if configured_raw is None:
         raise HTTPException(410, "Live session deployment is no longer available")
-    configured_data: Final = (
-        configured_raw.model_dump()
-        if hasattr(configured_raw, "model_dump")
-        else vars(configured_raw)
-        if not isinstance(configured_raw, Mapping)
-        else configured_raw
-    )
-    configured: Final = _MAPPING.validate_python(configured_data)
-    model_info: Final = _MAPPING.validate_python(configured.get("model_info", _EMPTY))
+    model_info: Final = _MAPPING.validate_python(configured_raw.model_info.model_dump())
     if model_info.get("blocked") is True:
         raise HTTPException(410, "Live session deployment is no longer available")
-    params: Final = _object(configured["litellm_params"])
+    params: Final = _object(configured_raw.litellm_params.model_dump())
     qualified: Final = str(params.get("model", ""))
     prefix, _, suffix = qualified.partition("/")
     provider: Final = prefix if prefix in ("openai", "chatgpt") else "openai"
@@ -1021,6 +1010,63 @@ async def _managed_member_budget(auth: UserAPIKeyAuth, model: str | None = None)
         raise HTTPException(503, "Could not verify Live managed budgets") from exc
 
 
+def _require_webrtc_client_event_allowlist(session: Mapping[str, object]) -> None:
+    client: Final = as_str_mapping(session.get("client")) or _EMPTY
+    channel: Final = as_str_mapping(client.get("data_channel")) or _EMPTY
+    events: Final = channel.get("allowed_client_events")
+    if not isinstance(events, list) or any(
+        not isinstance(event, str) or event.strip() == "session.update" or "*" in event for event in events
+    ):
+        raise HTTPException(
+            400, "Restricted keys must explicitly exclude session.update from WebRTC allowed_client_events"
+        )
+
+
+async def authorize_direct_webrtc_session(
+    session: Mapping[str, object],
+    auth: UserAPIKeyAuth,
+    model: str,
+    *,
+    metered: bool,
+    deployment_params: Mapping[str, object] | None,
+) -> None:
+    """A metering sideband cannot inspect or stop events on the direct WebRTC channel."""
+    raw_delegation: Final = session.get("delegation")
+    delegation: Final = as_str_mapping(raw_delegation) or _EMPTY
+    delegated: Final = bool(raw_delegation) and delegation.get("type") != "client"
+    policies: Final = (auth.metadata, auth.team_metadata)
+    restricted: Final = (
+        _restricted_models(auth)
+        or auth.object_permission_id is not None
+        or auth.object_permission is not None
+        or any(bool((as_str_mapping(policy) or _EMPTY).get("allowed_tools")) for policy in policies)
+    )
+    deployment_limits: Final = deployment_params or _EMPTY
+    management_required: Final = _managed_constraints(auth) or any(
+        _nonempty_limit_value(deployment_limits.get(field))
+        for field in ("rpm", "tpm", "max_parallel_requests", "max_budget", "model_max_budget")
+    )
+    responses: Final = as_str_mapping(delegation.get("responses")) or _EMPTY
+    target: Final = responses.get("model")
+    if (
+        restricted
+        and delegated
+        and delegation.get("type") == "responses"
+        and (not isinstance(target, str) or not target.strip())
+    ):
+        raise HTTPException(400, "Restricted keys require an explicit authorized delegation.responses.model")
+    budget_model: Final = target if isinstance(target, str) and metered else model
+    if (delegated or not metered) and (management_required or await _managed_member_budget(auth, budget_model)):
+        detail: Final = (
+            "Managed Live delegation cannot enforce configured budgets or rate limits; use client delegation"
+            if delegated
+            else "Live WebRTC sessions with configured limits require proxy metering"
+        )
+        raise HTTPException(400, detail)
+    if restricted or management_required:
+        _require_webrtc_client_event_allowlist(session)
+
+
 async def _authorize_delegation(body: Mapping[str, JsonValue], auth: UserAPIKeyAuth) -> None:
     session: Final = body.get("session")
     if not isinstance(session, Mapping):
@@ -1051,15 +1097,7 @@ async def _authorize_delegation(body: Mapping[str, JsonValue], auth: UserAPIKeyA
 
     transport: Final = body.get("transport")
     if isinstance(transport, dict) and transport.get("type") == "webrtc" and _restricted_models(auth):
-        client: Final = session.get("client")
-        channel: Final = client.get("data_channel") if isinstance(client, dict) else None
-        events: Final = channel.get("allowed_client_events") if isinstance(channel, dict) else None
-        if not isinstance(events, list) or any(
-            not isinstance(event, str) or event.strip() == "session.update" or "*" in event for event in events
-        ):
-            raise HTTPException(
-                400, "Restricted keys must explicitly exclude session.update from WebRTC allowed_client_events"
-            )
+        _require_webrtc_client_event_allowlist(session)
 
 
 async def _authorize_fork_policy(

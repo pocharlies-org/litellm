@@ -287,6 +287,7 @@ jobs:
               tests/unit/llms/gigachat
               tests/unit/llms/google_pse
               tests/unit/llms/github_copilot
+              tests/unit/llms/gnani
               tests/unit/llms/gradient_ai
               tests/unit/llms/gradium
               tests/unit/llms/groq
@@ -670,7 +671,6 @@ jobs:
               --deselect=tests/unit/proxy/test_custom_logger_s3_gcs.py
               --deselect=tests/unit/proxy/test_custom_tokenizer_bug.py
               --deselect=tests/unit/proxy/test_db_schema_changes.py
-              --deselect=tests/unit/proxy/test_deprecated_key_grace_period.py
               --deselect=tests/unit/proxy/test_get_favicon.py
               --deselect=tests/unit/proxy/test_get_image.py
               --deselect=tests/unit/proxy/test_prisma_client_backoff_retry.py
@@ -827,7 +827,6 @@ jobs:
               tests/unit/proxy/auth/test_auth_checks.py
               tests/unit/proxy/auth/test_user_api_key_auth.py
               tests/unit/proxy/test_credential_slot_registry.py
-              tests/unit/proxy/test_deprecated_key_grace_period.py
             python-version: "3.12"
             workers: 4
             reruns: 2
@@ -1695,7 +1694,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        openai-version: ["2.20.0", "3.0.0", "3.25.0"]
+        openai-version: ["2.25.0", "3.0.0", "3.25.0"]
     env:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       PYTHONPATH: ${{ github.workspace }}

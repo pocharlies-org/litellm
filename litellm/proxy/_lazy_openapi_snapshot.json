@@ -25458,6 +25458,59 @@
           ],
           "title": "ValidationError",
           "type": "object"
+        },
+        "_LiveWebRTCResponse": {
+          "properties": {
+            "session": {
+              "$ref": "#/components/schemas/_LiveWebRTCSessionHandle"
+            },
+            "transport": {
+              "$ref": "#/components/schemas/_LiveWebRTCTransport"
+            }
+          },
+          "required": [
+            "session",
+            "transport"
+          ],
+          "title": "_LiveWebRTCResponse",
+          "type": "object"
+        },
+        "_LiveWebRTCSessionHandle": {
+          "properties": {
+            "id": {
+              "title": "Id",
+              "type": "string"
+            },
+            "model": {
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "model"
+          ],
+          "title": "_LiveWebRTCSessionHandle",
+          "type": "object"
+        },
+        "_LiveWebRTCTransport": {
+          "properties": {
+            "sdp": {
+              "title": "Sdp",
+              "type": "string"
+            },
+            "type": {
+              "const": "webrtc",
+              "title": "Type",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "sdp"
+          ],
+          "title": "_LiveWebRTCTransport",
+          "type": "object"
         }
       }
     },
@@ -26224,6 +26277,148 @@
           ]
         }
       },
+      "/v1/live/sessions/webrtc": {
+        "post": {
+          "description": "Create a GPT-Live session over WebRTC. The body carries the session and the browser's SDP offer,\nand the response carries the SDP answer. Attach a sideband with the returned `session.id` at\n`/v1/live/sessions/webrtc/{session_id}/attach`.\n\nClients using the upstream WebRTC API must use these paths on this proxy. The existing\n`/v1/live/sessions` path serves the fork's owned Live sessions and uses a different handle.\n\nMedia and data channel events travel directly to the provider. Sessions that require\nguardrails are refused. Restricted keys must explicitly exclude session updates from\nthe allowed data channel events, and sessions with configured limits require metering.",
+          "operationId": "create_live_session_v1_live_sessions_webrtc_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "session": {
+                    "client": {
+                      "data_channel": {
+                        "allowed_client_events": [
+                          "session.close"
+                        ]
+                      }
+                    },
+                    "model": "gpt-live-1"
+                  },
+                  "transport": {
+                    "sdp": "v=0",
+                    "type": "webrtc"
+                  }
+                },
+                "schema": {
+                  "properties": {
+                    "session": {
+                      "properties": {
+                        "client": {
+                          "anyOf": [
+                            {
+                              "properties": {
+                                "data_channel": {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "allowed_client_events": {
+                                          "anyOf": [
+                                            {
+                                              "items": {
+                                                "type": "string"
+                                              },
+                                              "type": "array"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ],
+                                          "title": "Allowed Client Events"
+                                        }
+                                      },
+                                      "title": "_LiveWebRTCDataChannel",
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "title": "_LiveWebRTCClientConfig",
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "model": {
+                          "title": "Model",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "model"
+                      ],
+                      "title": "_LiveWebRTCSessionConfig",
+                      "type": "object"
+                    },
+                    "transport": {
+                      "properties": {
+                        "sdp": {
+                          "title": "Sdp",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "webrtc",
+                          "title": "Type",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "sdp"
+                      ],
+                      "title": "_LiveWebRTCTransport",
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "session",
+                    "transport"
+                  ],
+                  "title": "_LiveWebRTCRequest",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/_LiveWebRTCResponse"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "201": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/_LiveWebRTCResponse"
+                  }
+                }
+              },
+              "description": "Created"
+            }
+          },
+          "security": [
+            {
+              "APIKeyHeader": []
+            }
+          ],
+          "summary": "Create Live Session",
+          "tags": [
+            "live"
+          ]
+        }
+      },
       "/v1/live/sessions/{session_id}/accept": {
         "post": {
           "operationId": "control_live_session_v1_live_sessions__session_id__accept_post",
@@ -26461,6 +26656,209 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
+          ]
+        }
+      }
+    }
+  },
+  "live_sessions": {
+    "components": {
+      "schemas": {
+        "_LiveWebRTCResponse": {
+          "properties": {
+            "session": {
+              "$ref": "#/components/schemas/_LiveWebRTCSessionHandle"
+            },
+            "transport": {
+              "$ref": "#/components/schemas/_LiveWebRTCTransport"
+            }
+          },
+          "required": [
+            "session",
+            "transport"
+          ],
+          "title": "_LiveWebRTCResponse",
+          "type": "object"
+        },
+        "_LiveWebRTCSessionHandle": {
+          "properties": {
+            "id": {
+              "title": "Id",
+              "type": "string"
+            },
+            "model": {
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "model"
+          ],
+          "title": "_LiveWebRTCSessionHandle",
+          "type": "object"
+        },
+        "_LiveWebRTCTransport": {
+          "properties": {
+            "sdp": {
+              "title": "Sdp",
+              "type": "string"
+            },
+            "type": {
+              "const": "webrtc",
+              "title": "Type",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "sdp"
+          ],
+          "title": "_LiveWebRTCTransport",
+          "type": "object"
+        }
+      }
+    },
+    "paths": {
+      "/v1/live/sessions/webrtc": {
+        "post": {
+          "description": "Create a GPT-Live session over WebRTC. The body carries the session and the browser's SDP offer,\nand the response carries the SDP answer. Attach a sideband with the returned `session.id` at\n`/v1/live/sessions/webrtc/{session_id}/attach`.\n\nClients using the upstream WebRTC API must use these paths on this proxy. The existing\n`/v1/live/sessions` path serves the fork's owned Live sessions and uses a different handle.\n\nMedia and data channel events travel directly to the provider. Sessions that require\nguardrails are refused. Restricted keys must explicitly exclude session updates from\nthe allowed data channel events, and sessions with configured limits require metering.",
+          "operationId": "create_live_session_v1_live_sessions_webrtc_post_3",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "session": {
+                    "client": {
+                      "data_channel": {
+                        "allowed_client_events": [
+                          "session.close"
+                        ]
+                      }
+                    },
+                    "model": "gpt-live-1"
+                  },
+                  "transport": {
+                    "sdp": "v=0",
+                    "type": "webrtc"
+                  }
+                },
+                "schema": {
+                  "properties": {
+                    "session": {
+                      "properties": {
+                        "client": {
+                          "anyOf": [
+                            {
+                              "properties": {
+                                "data_channel": {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "allowed_client_events": {
+                                          "anyOf": [
+                                            {
+                                              "items": {
+                                                "type": "string"
+                                              },
+                                              "type": "array"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ],
+                                          "title": "Allowed Client Events"
+                                        }
+                                      },
+                                      "title": "_LiveWebRTCDataChannel",
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "title": "_LiveWebRTCClientConfig",
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "model": {
+                          "title": "Model",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "model"
+                      ],
+                      "title": "_LiveWebRTCSessionConfig",
+                      "type": "object"
+                    },
+                    "transport": {
+                      "properties": {
+                        "sdp": {
+                          "title": "Sdp",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "webrtc",
+                          "title": "Type",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "sdp"
+                      ],
+                      "title": "_LiveWebRTCTransport",
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "session",
+                    "transport"
+                  ],
+                  "title": "_LiveWebRTCRequest",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/_LiveWebRTCResponse"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "201": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/_LiveWebRTCResponse"
+                  }
+                }
+              },
+              "description": "Created"
+            }
+          },
+          "security": [
+            {
+              "APIKeyHeader": []
+            }
+          ],
+          "summary": "Create Live Session",
+          "tags": [
+            "live_sessions"
           ]
         }
       }
@@ -59739,6 +60137,59 @@
           ],
           "title": "ValidationError",
           "type": "object"
+        },
+        "_LiveWebRTCResponse": {
+          "properties": {
+            "session": {
+              "$ref": "#/components/schemas/_LiveWebRTCSessionHandle"
+            },
+            "transport": {
+              "$ref": "#/components/schemas/_LiveWebRTCTransport"
+            }
+          },
+          "required": [
+            "session",
+            "transport"
+          ],
+          "title": "_LiveWebRTCResponse",
+          "type": "object"
+        },
+        "_LiveWebRTCSessionHandle": {
+          "properties": {
+            "id": {
+              "title": "Id",
+              "type": "string"
+            },
+            "model": {
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "model"
+          ],
+          "title": "_LiveWebRTCSessionHandle",
+          "type": "object"
+        },
+        "_LiveWebRTCTransport": {
+          "properties": {
+            "sdp": {
+              "title": "Sdp",
+              "type": "string"
+            },
+            "type": {
+              "const": "webrtc",
+              "title": "Type",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "sdp"
+          ],
+          "title": "_LiveWebRTCTransport",
+          "type": "object"
         }
       }
     },
@@ -61184,6 +61635,148 @@
               "description": "Successful Response"
             }
           },
+          "summary": "Create Live Session",
+          "tags": [
+            "realtime"
+          ]
+        }
+      },
+      "/v1/live/sessions/webrtc": {
+        "post": {
+          "description": "Create a GPT-Live session over WebRTC. The body carries the session and the browser's SDP offer,\nand the response carries the SDP answer. Attach a sideband with the returned `session.id` at\n`/v1/live/sessions/webrtc/{session_id}/attach`.\n\nClients using the upstream WebRTC API must use these paths on this proxy. The existing\n`/v1/live/sessions` path serves the fork's owned Live sessions and uses a different handle.\n\nMedia and data channel events travel directly to the provider. Sessions that require\nguardrails are refused. Restricted keys must explicitly exclude session updates from\nthe allowed data channel events, and sessions with configured limits require metering.",
+          "operationId": "create_live_session_v1_live_sessions_webrtc_post_2",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "session": {
+                    "client": {
+                      "data_channel": {
+                        "allowed_client_events": [
+                          "session.close"
+                        ]
+                      }
+                    },
+                    "model": "gpt-live-1"
+                  },
+                  "transport": {
+                    "sdp": "v=0",
+                    "type": "webrtc"
+                  }
+                },
+                "schema": {
+                  "properties": {
+                    "session": {
+                      "properties": {
+                        "client": {
+                          "anyOf": [
+                            {
+                              "properties": {
+                                "data_channel": {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "allowed_client_events": {
+                                          "anyOf": [
+                                            {
+                                              "items": {
+                                                "type": "string"
+                                              },
+                                              "type": "array"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ],
+                                          "title": "Allowed Client Events"
+                                        }
+                                      },
+                                      "title": "_LiveWebRTCDataChannel",
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "title": "_LiveWebRTCClientConfig",
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "model": {
+                          "title": "Model",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "model"
+                      ],
+                      "title": "_LiveWebRTCSessionConfig",
+                      "type": "object"
+                    },
+                    "transport": {
+                      "properties": {
+                        "sdp": {
+                          "title": "Sdp",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "webrtc",
+                          "title": "Type",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "sdp"
+                      ],
+                      "title": "_LiveWebRTCTransport",
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "session",
+                    "transport"
+                  ],
+                  "title": "_LiveWebRTCRequest",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/_LiveWebRTCResponse"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "201": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/_LiveWebRTCResponse"
+                  }
+                }
+              },
+              "description": "Created"
+            }
+          },
+          "security": [
+            {
+              "APIKeyHeader": []
+            }
+          ],
           "summary": "Create Live Session",
           "tags": [
             "realtime"
