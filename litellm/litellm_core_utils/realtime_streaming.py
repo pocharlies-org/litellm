@@ -688,7 +688,11 @@ class RealTimeStreaming:
         message_obj: Final = cast(dict[str, Any], message if isinstance(message, dict) else json.loads(message))
         self._collect_tool_calls_from_response_done(message_obj)
         was_finalized: Final = self._is_translation_session and self._translation_usage_finalized
-        if message_obj.get("type") == "session.closed" and was_finalized and not self._should_store_message(message_obj):
+        if (
+            message_obj.get("type") == "session.closed"
+            and was_finalized
+            and not self._should_store_message(message_obj)
+        ):
             return
         if message_obj.get("type") in ("session.closed", "session.usage.updated") and isinstance(
             message_obj.get("usage"), dict

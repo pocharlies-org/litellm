@@ -805,7 +805,9 @@ def _assistant_image_source(
     image_url: Final = {"url": raw_image_url} if isinstance(raw_image_url, str) else as_str_mapping(raw_image_url)
     if raw_image_url is not None and image_url is None and not drop_params:
         return _MalformedHistory("images[].image_url must be an object or a string")
-    url: Final = image_url.get("url") if image_url is not None else None
+    if image_url is None:
+        return None
+    url: Final = image_url.get("url")
     if not url:
         return None
     if drop_params and not isinstance(url, str):

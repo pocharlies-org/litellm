@@ -1725,7 +1725,7 @@ def _apply_persisted_dcr_credentials(mcp_server: MCPServer, credentials: _Persis
     mcp_server.dcr_server_url = credentials.dcr_server_url  # rebind-ok: retain binding in database-free shared state
     mcp_server.client_id = client_id
     mcp_server.client_secret = _decrypt_persisted_dcr_credential(credentials.client_secret, "client_secret")
-    mcp_server.token_endpoint_auth_method = credentials.token_endpoint_auth_method
+    mcp_server.token_endpoint_auth_method = normalize_token_endpoint_auth_method(credentials.token_endpoint_auth_method)
     return True
 
 

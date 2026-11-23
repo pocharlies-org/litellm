@@ -1449,13 +1449,13 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
 
     @staticmethod
     def _openai_function_for_vertex(
-        tool: dict,
+        tool: Mapping[str, object],
         has_parameters_json_schema: bool,
         send_integer_enums: bool,
         pin_consts: bool,
     ) -> ChatCompletionToolParamFunctionChunk | None:
-        if "function" in tool:
-            function = ChatCompletionToolParamFunctionChunk(**tool["function"])
+        if (nested := as_str_mapping(tool.get("function"))) is not None:
+            function = cast(ChatCompletionToolParamFunctionChunk, dict(nested))  # cast-ok: chat tool function payload
             parameters = function.get("parameters")
             if not has_parameters_json_schema and isinstance(parameters, dict):
                 function["parameters"] = build_vertex_schema(
@@ -1463,7 +1463,7 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
                 )
             return function
         if "name" in tool:
-            return ChatCompletionToolParamFunctionChunk(**tool)
+            return cast(ChatCompletionToolParamFunctionChunk, dict(tool))  # cast-ok: legacy function payload
         return None
 
     @staticmethod
@@ -1483,7 +1483,7 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
         return declaration
 
     @staticmethod
-    def _vertex_tool_shape(tool: dict) -> dict:
+    def _vertex_tool_shape(tool: dict[str, object]) -> dict[str, object]:  # mutable-ok: tools are JSON dicts
         tool_type: Final = tool.get("type")
         if tool_type == "computer_use":
             return {VertexToolName.COMPUTER_USE.value: {k: v for k, v in tool.items() if k != "type"}}
@@ -1637,13 +1637,13 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
 
     @staticmethod
     def _special_vertex_tools(
-        google_search: dict | None,
-        google_search_retrieval: dict | None,
-        enterprise_web_search: dict | None,
-        code_execution: dict | None,
-        url_context: dict | None,
-        google_maps: dict | None,
-        computer_use: dict | None,
+        google_search: Mapping[str, object] | None,
+        google_search_retrieval: Mapping[str, object] | None,
+        enterprise_web_search: Mapping[str, object] | None,
+        code_execution: Mapping[str, object] | None,
+        url_context: Mapping[str, object] | None,
+        google_maps: Mapping[str, object] | None,
+        computer_use: Mapping[str, object] | None,
     ) -> tuple[Tools, ...]:
         entries: Final = (
             (VertexToolName.GOOGLE_SEARCH.value, google_search),
@@ -1654,7 +1654,11 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
             (VertexToolName.GOOGLE_MAPS.value, google_maps),
             (VertexToolName.COMPUTER_USE.value, computer_use),
         )
-        return tuple(Tools(**{name: config}) for name, config in entries if config is not None)
+        return tuple(
+            cast(Tools, {name: config})  # cast-ok: names are Vertex tool keys
+            for name, config in entries
+            if config is not None
+        )
 
     def map_function(
         self,
