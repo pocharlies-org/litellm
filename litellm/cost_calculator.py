@@ -1079,8 +1079,13 @@ def _declares_rates(model_info: ModelInfo | None) -> bool:
     return model_info is not None and cost_map_key_prices_anything(model_info["key"])
 
 
-def bedrock_profile_pricing(profile_key: str, overrides: Mapping[str, object]) -> Mapping[str, object]:
-    return pricing_with_overrides(cost_map_key_declared_prices(profile_key), overrides)
+def bedrock_profile_pricing(
+    profile_key: str, served_model: str, overrides: Mapping[str, object]
+) -> Mapping[str, object]:
+    registration: Final = _bedrock_cost_registration(served_model)
+    registered_rates: Final = registration[1] if registration is not None and registration[0] != profile_key else {}
+    profile_rates: Final = pricing_with_overrides(cost_map_key_declared_prices(profile_key), registered_rates)
+    return pricing_with_overrides(profile_rates, overrides)
 
 
 def unpriced_bedrock_arn(model: str) -> bool:

@@ -2053,13 +2053,23 @@ def test_bedrock_profile_row_outside_chat_mode_bills_its_declared_prices_with_re
                 "model_name": "by-model-id",
                 "litellm_params": {"model": f"bedrock/converse/{model}", "model_id": profile},
                 "model_info": {"id": "non-chat-profile-deployment"},
-            }
+            },
+            {
+                "model_name": "by-model-id-with-override",
+                "litellm_params": {"model": f"bedrock/converse/{model}", "model_id": profile},
+                "model_info": {"id": "non-chat-profile-with-override", "input_cost_per_token": 0.0},
+            },
         ]
     )
 
     assert _mock_completion(router, "by-model-id", model, cached_tokens=80) == pytest.approx(
         20 * 0.03 + 80 * 0.005 + 3 * 0.04
     )
+    assert _mock_completion(router, "by-model-id-with-override", model, cached_tokens=80) == pytest.approx(
+        80 * 0.005 + 3 * 0.04
+    )
+    assert litellm.model_cost[model]["input_cost_per_token"] == 0.03
+    assert litellm.model_cost[f"bedrock/{profile}"]["input_cost_per_token"] == 0.05
 
 
 def test_bedrock_model_id_deployment_bills_a_zero_price_its_profile_row_declares(

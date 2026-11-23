@@ -445,7 +445,7 @@ def deployment_model_cost_payload(host: "PythonHost", deployment: Deployment) ->
         and _bedrock_profile(params, deployment.litellm_params.model)
     )
     profile_pricing: Final[Mapping[str, object]] = (
-        _bedrock_profile_pricing(backend_model, priced) if profile_backend else {}
+        _bedrock_profile_pricing(backend_model, deployment.litellm_params.model, priced) if profile_backend else {}
     )
     rates_model: Final = (
         deployment.litellm_params.model if profile_backend and contains_bedrock_arn(backend_model) else backend_model
@@ -461,13 +461,15 @@ def deployment_model_cost_payload(host: "PythonHost", deployment: Deployment) ->
     return {**tiers, **_inherited_tiered_output_rate(host, tiers, rates_model, provider)}
 
 
-def _bedrock_profile_pricing(backend_model: str, priced: Mapping[str, object]) -> Mapping[str, object]:
+def _bedrock_profile_pricing(
+    backend_model: str, served_model: str, priced: Mapping[str, object]
+) -> Mapping[str, object]:
     profile_info: Final = lookup_model_info_for_registration(
         model=backend_model.removeprefix("bedrock/"), custom_llm_provider="bedrock"
     )
     if isinstance(profile_info, ModelInfoLookupMiss):
         return {}
-    return bedrock_profile_pricing(profile_info["key"], _MODEL_INFO_ADAPTER.validate_python(priced))
+    return bedrock_profile_pricing(profile_info["key"], served_model, _MODEL_INFO_ADAPTER.validate_python(priced))
 
 
 def _backend_cost_map_keys(model: str, custom_llm_provider: str | None) -> tuple[str, ...]:
