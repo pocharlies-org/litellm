@@ -1149,9 +1149,9 @@ _REQUEST_DUMP = "{'model': 'gpt-4', 'messages': [{'role': 'user', 'content': 'he
 )
 def test_scrubbed_record_scans_the_large_rendered_value_once(monkeypatch, formatter):
     """The raw format template gets its own check, while the large rendered value gets one scan."""
-    counting = _CountingPattern(secret_redaction._SECRET_RE)
+    counting = _CountingPattern(secret_redaction._SECRET_WITHOUT_CONNECTION_RE)
     monkeypatch.setenv("LITELLM_RUST", "0")
-    monkeypatch.setattr(secret_redaction, "_SECRET_RE", counting)
+    monkeypatch.setattr(secret_redaction, "_SECRET_WITHOUT_CONNECTION_RE", counting)
     monkeypatch.setattr("litellm._logging._ENABLE_SECRET_REDACTION", True)
     record = _make_record(logging.DEBUG, "receiving data: %s", (_REQUEST_DUMP,))
 
@@ -1168,9 +1168,9 @@ def test_scrubbed_record_scans_the_large_rendered_value_once(monkeypatch, format
 def test_stamped_record_is_not_scanned_again(monkeypatch):
     """JSON mode puts the filter on a third-party logger and again on the root handler its
     records propagate to, so the second filter must trust the stamp instead of rescanning."""
-    counting = _CountingPattern(secret_redaction._SECRET_RE)
+    counting = _CountingPattern(secret_redaction._SECRET_WITHOUT_CONNECTION_RE)
     monkeypatch.setenv("LITELLM_RUST", "0")
-    monkeypatch.setattr(secret_redaction, "_SECRET_RE", counting)
+    monkeypatch.setattr(secret_redaction, "_SECRET_WITHOUT_CONNECTION_RE", counting)
     monkeypatch.setattr("litellm._logging._ENABLE_SECRET_REDACTION", True)
     record = _make_record(logging.DEBUG, "receiving data: %s", (_REQUEST_DUMP,))
 
@@ -1183,9 +1183,9 @@ def test_stamped_record_is_not_scanned_again(monkeypatch):
 def test_caller_supplied_stamp_never_skips_the_scrub(monkeypatch):
     """The stamp is a private sentinel, so a caller passing extra={"litellm_redacted": True}
     still gets the full scrub, and only the filter's own stamp lets a later pass skip it."""
-    counting = _CountingPattern(secret_redaction._SECRET_RE)
+    counting = _CountingPattern(secret_redaction._SECRET_WITHOUT_CONNECTION_RE)
     monkeypatch.setenv("LITELLM_RUST", "0")
-    monkeypatch.setattr(secret_redaction, "_SECRET_RE", counting)
+    monkeypatch.setattr(secret_redaction, "_SECRET_WITHOUT_CONNECTION_RE", counting)
     monkeypatch.setattr("litellm._logging._ENABLE_SECRET_REDACTION", True)
     record = _make_record(logging.DEBUG, "api_key=sk-9876567890abcdefghij")
     record.litellm_redacted = True
