@@ -817,10 +817,14 @@ class HeadroomGuardrail(CustomGuardrail):
         request_data: dict[str, object],
         request_format: NativeRequestFormat,
         logging_obj: LiteLLMLoggingObj | None = None,
+        *,
+        protect_cache_control: bool = True,
     ) -> dict[str, object]:
         from staticduo_litellm.compatibility.compression import process_native_request
 
-        return await process_native_request(self, request_data, request_format, logging_obj)
+        return await process_native_request(
+            self, request_data, request_format, logging_obj, protect_cache_control=protect_cache_control
+        )
 
     @log_guardrail_information
     async def apply_guardrail(

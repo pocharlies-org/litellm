@@ -144,11 +144,11 @@ def _item_slots(
 
 
 def extract_native_text_slots(
-    request: Mapping[str, object], request_format: NativeRequestFormat
+    request: Mapping[str, object], request_format: NativeRequestFormat, *, protect_cache_control: bool = True
 ) -> tuple[NativeTextSlot, ...]:
     key: Final = "input" if request_format == "responses" else "messages"
     raw: Final = _sequence(request.get(key))
-    if raw is None or "cache_control" in request:
+    if raw is None or (protect_cache_control and "cache_control" in request):
         return ()
     items: Final = tuple(_mapping(item) for item in raw)
     roles: Final = tuple(_role(item, request_format) if item is not None else None for item in items)
@@ -169,7 +169,11 @@ def extract_native_text_slots(
     retrieved_call_ids: Final = frozenset(
         call_id for call_id, name in all_calls if name == "headroom_retrieve" or name.endswith("__headroom_retrieve")
     )
-    cached_prefix: Final = max((index for index, item in enumerate(raw) if _has_cache_control(item)), default=-1)
+    cached_prefix: Final = (
+        max((index for index, item in enumerate(raw) if _has_cache_control(item)), default=-1)
+        if protect_cache_control
+        else -1
+    )
     protected_call_ids: Final = recent_call_ids | retrieved_call_ids
     eligible_slots: Final = (
         _item_slots(item, (key, index), role, request_format, protected_call_ids)

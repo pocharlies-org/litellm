@@ -1132,18 +1132,25 @@ async def test_claude_code_history_is_compressed_on_an_alias_that_ignores_cache_
 ):
     from litellm.llms.anthropic.chat.guardrail_translation.handler import AnthropicMessagesHandler
 
-    sent: Final[dict[str, object]] = {}
+    def _compress(**kwargs):
+        return _make_compress_response(
+            [
+                {**row, "content": "500 open tickets"} if row.get("tool_call_id") == "tu_1" else row
+                for row in kwargs["json"]["messages"]
+            ]
+        )
 
-    def _echo(**kwargs):
-        sent["messages"] = kwargs["json"]["messages"]
-        return _make_compress_response(json.loads(json.dumps(sent["messages"])))
-
-    with patch.object(guardrail.async_handler, "post", new_callable=AsyncMock, side_effect=_echo):
-        await AnthropicMessagesHandler(deployment_lookup=model_groups.registry).process_input_messages(
+    with patch.object(guardrail.async_handler, "post", new_callable=AsyncMock, side_effect=_compress) as compressor:
+        result: Final = await AnthropicMessagesHandler(deployment_lookup=model_groups.registry).process_input_messages(
             data=_claude_code_request("best-gpt"), guardrail_to_apply=guardrail
         )
 
-    assert {"role": "tool", "tool_call_id": "tu_1", "content": CLAUDE_CODE_TICKETS} in sent["messages"]
+    compressor.assert_awaited_once()
+    sent: Final = compressor.call_args.kwargs["json"]["messages"]
+    assert [row["content"] for row in sent if row.get("tool_call_id") == "tu_1"] == [CLAUDE_CODE_TICKETS]
+    expected: Final = _claude_code_request("best-gpt")
+    expected["messages"][2]["content"][0]["content"] = "500 open tickets"
+    assert _native_payload(result) == expected
 
 
 @pytest.mark.asyncio

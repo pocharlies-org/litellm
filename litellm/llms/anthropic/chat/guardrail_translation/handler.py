@@ -961,8 +961,6 @@ class AnthropicMessagesHandler(BaseTranslation):
         """
         from litellm.proxy.guardrails.guardrail_hooks.headroom.headroom import HeadroomGuardrail
 
-        if isinstance(guardrail_to_apply, HeadroomGuardrail):
-            return await guardrail_to_apply.process_native_request(data, "anthropic", litellm_logging_obj)
         messages: Final = data.get("messages")
         if messages is None:
             return data
@@ -980,10 +978,15 @@ class AnthropicMessagesHandler(BaseTranslation):
             if isinstance(body_model, str) and body_model
             else (request_model if isinstance(request_model, str) else "")
         )
-        translation_source: Final = {**{key: value for key, value in data.items() if key != "system"}, "model": model}
         request_fields: Final = _as_str_mapping(data)
         team_id: Final = get_request_team_id(request_data if request_data is not None else request_fields)
-        keeps_cache_control: Final = keep_cache_control or self._serves_cache_control(model, team_id)
+        cache_control_supported: Final = True if keep_cache_control else self._serves_cache_control(model, team_id)
+        if isinstance(guardrail_to_apply, HeadroomGuardrail):
+            return await guardrail_to_apply.process_native_request(
+                data, "anthropic", litellm_logging_obj, protect_cache_control=cache_control_supported is not False
+            )
+        keeps_cache_control: Final = cache_control_supported is True
+        translation_source: Final = {**{key: value for key, value in data.items() if key != "system"}, "model": model}
         chat_completion_compatible_request: Final = self._translate_to_openai(
             translation_source, keep_cache_control=keeps_cache_control
         )
@@ -1145,12 +1148,12 @@ class AnthropicMessagesHandler(BaseTranslation):
 
         return data
 
-    def _serves_cache_control(self, model: str, team_id: str | None) -> bool:
+    def _serves_cache_control(self, model: str, team_id: str | None) -> bool | None:
         if LiteLLMAnthropicMessagesAdapter.target_consumes_cache_control(model):
             return True
         registry: Final = self._deployment_lookup() if model else None
         deployments: Final = registry.deployments(model, team_id=team_id) if registry is not None else None
-        return any(map(_deployment_consumes_cache_control, deployments or ()))
+        return any(map(_deployment_consumes_cache_control, deployments)) if deployments else None
 
     def _hoisted_top_level_system_message(
         self, data: Mapping[str, object], model: str, keep_cache_control: bool
