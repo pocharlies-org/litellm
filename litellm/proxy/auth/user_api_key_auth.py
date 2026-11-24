@@ -40,6 +40,7 @@ from litellm.integrations.otel.runtime import (
     phase_span,
     seed_request_identity,
 )
+from litellm.litellm_core_utils.core_helpers import attribute_or_none
 from litellm.litellm_core_utils.dd_tracing import tracer
 from litellm.litellm_core_utils.routing_common_utils import resolve_model_group_alias
 from litellm.models.budget import active_rollover_credit
@@ -221,6 +222,7 @@ from litellm.router_api import (
 )
 from litellm.rust_bridge._native import RustAuth, RustDenial, RustIdentity, RustPlan
 from litellm.types.proxy.auth.auth_checks import UserNotFoundError
+from litellm.types.semantic_cache import semantic_cache_params
 from litellm.types.services import ServiceTypes
 
 if TYPE_CHECKING:
@@ -1660,7 +1662,7 @@ def get_api_key(
 
 
 def _route_pass_through_endpoints(
-    route: str, pass_through_endpoints: list[dict] | None
+    route: str, pass_through_endpoints: Sequence[object] | None
 ) -> tuple[Mapping[str, object], ...]:
     return tuple(
         endpoint
@@ -1669,7 +1671,7 @@ def _route_pass_through_endpoints(
     )
 
 
-def pass_through_auth_off(route: str, pass_through_endpoints: list[dict] | None) -> bool:
+def pass_through_auth_off(route: str, pass_through_endpoints: Sequence[object] | None) -> bool:
     """A configured pass-through endpoint on ``route`` turns auth off. ``auth`` defaults to on: a raw config
     dict without the key must never become an unauthenticated forwarder."""
     return any(
@@ -1688,7 +1690,7 @@ def _endpoint_key(key: str, endpoint: Mapping[str, object]) -> str:
 def pass_through_key(
     request: Request,
     route: str,
-    pass_through_endpoints: list[dict] | None,
+    pass_through_endpoints: Sequence[object] | None,
     api_key: str,
 ) -> str:
     """The key a pass-through route authenticates: a ``litellm_user_api_key`` header on a mapped provider
@@ -1885,7 +1887,10 @@ async def _cached_team_fields_for_key(
         return MappingProxyType({})
     try:
         team: Final = await get_team_object_from_cache(
-            key=AuthObject.team(key.team_id), user_api_key_cache=user_api_key_cache, parent_otel_span=parent_otel_span
+            key=AuthObject.team(key.team_id),
+            user_api_key_cache=user_api_key_cache,
+            parent_otel_span=parent_otel_span,
+            for_auth=True,
         )
         return None if team is None else _team_fields_newer_than_key(key, team)
     except Exception:  # noqa: BLE001  # an unreadable team entry is treated like a team cache miss
@@ -2070,7 +2075,7 @@ async def _core_outcome(
     settings: "RustAuthSettings",
     host: "PythonAuthHost",
     request: Request,
-    pass_through_endpoints: list[dict] | None,
+    pass_through_endpoints: Sequence[object] | None,
 ) -> "RustAuthOutcome":
     match path:
         case RustPlan.Key:
@@ -2089,7 +2094,7 @@ async def _core_outcome(
 async def user_api_key_auth_builder(
     request: Request,
     api_key: str,
-    azure_api_key_header: str,
+    azure_api_key_header: str | None,
     anthropic_api_key_header: str | None,
     google_ai_studio_api_key_header: str | None,
     azure_apim_header: str | None,
@@ -2696,6 +2701,8 @@ async def run_centralized_common_checks(
                     user_api_key_cache=user_api_key_cache,
                     parent_otel_span=parent_otel_span,
                     proxy_logging_obj=proxy_logging_obj,
+                    for_auth=True,
+                    auth_user_id=user_api_key_auth_obj.user_id,
                 ),
             )
         )
@@ -2816,6 +2823,10 @@ async def run_centralized_common_checks(
         )
 
     user_object: LiteLLM_UserTable | None = user_result if isinstance(user_result, LiteLLM_UserTable) else None
+    if user_object is not None:
+        user_api_key_auth_obj.apply_user_semantic_cache_params(
+            semantic_cache_params(attribute_or_none(user_object, "metadata"))
+        )
     project_object: Final[LiteLLM_ProjectTableCachedObj | None] = (
         None if isinstance(project_result, BaseException) else project_result
     )
@@ -3535,7 +3546,7 @@ def _seed_request_destinations(user_api_key_dict: UserAPIKeyAuth, request: Reque
 async def user_api_key_auth(
     request: Request,
     api_key: str = fastapi.Security(api_key_header),
-    azure_api_key_header: str = fastapi.Security(azure_api_key_header),
+    azure_api_key_header: str | None = fastapi.Security(azure_api_key_header),
     anthropic_api_key_header: str | None = fastapi.Security(anthropic_api_key_header),
     google_ai_studio_api_key_header: str | None = fastapi.Security(google_ai_studio_api_key_header),
     azure_apim_header: str | None = fastapi.Security(azure_apim_header),
@@ -3697,6 +3708,7 @@ async def return_user_api_key_auth_obj(
             user_spend=user_obj.get("spend"),
             user_max_budget=effective_max_budget,
             user_model_max_budget=user_obj.get("model_max_budget"),
+            user_semantic_cache_params=semantic_cache_params(user_obj.get("metadata")),
         )
     elif user_obj is not None:
         user_api_key_kwargs.update(
@@ -3706,6 +3718,7 @@ async def return_user_api_key_auth_obj(
             user_spend=user_obj.spend,
             user_max_budget=user_obj.effective_max_budget(),
             user_model_max_budget=user_obj.model_max_budget,
+            user_semantic_cache_params=semantic_cache_params(user_obj.metadata),
         )
     if user_obj is not None and is_user_proxy_admin(user_obj=user_obj):
         user_api_key_kwargs.update(
@@ -3778,8 +3791,8 @@ async def _lookup_end_user_and_apply_budget(
     route: str,
     parent_otel_span: Span | None,
     prisma_client,
-    user_api_key_cache,
-    proxy_logging_obj,
+    user_api_key_cache: UserApiKeyCache,
+    proxy_logging_obj: ProxyLogging | None,
 ):
     """Look up end_user from DB and apply budget limits to valid_token."""
     end_user_object = None

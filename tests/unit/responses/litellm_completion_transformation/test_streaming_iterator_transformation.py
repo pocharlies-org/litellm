@@ -10,9 +10,10 @@ before response.completed, and that every event of a bridged stream carries the 
 spend tracking stores, so a follow-up previous_response_id still finds the conversation.
 """
 
+import asyncio
 import itertools
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from copy import deepcopy
 from itertools import accumulate, chain, islice, product
 from typing import Final
@@ -20,6 +21,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+import litellm
+from litellm.litellm_core_utils.litellm_logging import Logging
+from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
 from litellm.responses.litellm_completion_transformation.streaming_iterator import (
     LiteLLMCompletionStreamingIterator,
 )
@@ -38,6 +42,7 @@ from litellm.types.utils import (
     StreamingChoices,
     Usage,
 )
+from litellm.utils import ModelResponseListIterator
 
 CHAT_COMPLETION_ID = "chatcmpl-77d33d09-effa-4cd2-9c0d-c742d4358256"
 RESPONSE_ID_EVENT_TYPES = frozenset({"response.created", "response.in_progress", "response.completed"})
@@ -167,9 +172,17 @@ def _chunk(content: str, finish_reason: str | None = None) -> ModelResponseStrea
 
 
 class _FakeStreamWrapper:
-    def __init__(self, chunks):
+    def __init__(self, chunks: Iterable[ModelResponseStream], records_chunks: bool = True) -> None:
         self._chunks = list(chunks)
+        self._records_chunks: Final = records_chunks
+        self.chunks: list[ModelResponseStream] = []
         self.logging_obj = MagicMock()
+
+    def _next_chunk(self) -> ModelResponseStream:
+        chunk: Final = self._chunks.pop(0)
+        if self._records_chunks:
+            self.chunks.append(chunk)
+        return chunk
 
     def __iter__(self):
         return self
@@ -177,7 +190,7 @@ class _FakeStreamWrapper:
     def __next__(self):
         if not self._chunks:
             raise StopIteration
-        return self._chunks.pop(0)
+        return self._next_chunk()
 
     def __aiter__(self):
         return self
@@ -185,10 +198,12 @@ class _FakeStreamWrapper:
     async def __anext__(self):
         if not self._chunks:
             raise StopAsyncIteration
-        return self._chunks.pop(0)
+        return self._next_chunk()
 
 
-def _build_iterator(chunks, litellm_metadata: dict[str, object] | None = None) -> LiteLLMCompletionStreamingIterator:
+def _build_iterator(
+    chunks: Iterable[ModelResponseStream], litellm_metadata: dict[str, object] | None = None
+) -> LiteLLMCompletionStreamingIterator:
     return LiteLLMCompletionStreamingIterator(
         model="claude-haiku-4-5",
         litellm_custom_stream_wrapper=_FakeStreamWrapper(chunks),
@@ -508,6 +523,66 @@ async def test_web_search_stream_preserves_hosted_and_client_calls(sync_mode, to
             and event["output_index"] == completed_indexes[item["id"]]
             for event in events
         )
+
+
+@pytest.mark.parametrize("sync_mode", [True, False])
+@pytest.mark.asyncio
+async def test_a_finished_anthropic_search_sharing_a_chunk_with_its_call_opens_after_the_text(sync_mode: bool) -> None:
+    call_id: Final = "srvtoolu_01Search"
+    result: Final = {
+        "type": "web_search_tool_result",
+        "tool_use_id": call_id,
+        "content": [{"type": "web_search_result", "url": "https://example.com/one"}],
+    }
+    chunk: Final = ModelResponseStream(
+        id=CHAT_COMPLETION_ID,
+        created=1748575031,
+        model="claude-fable-5-1",
+        object="chat.completion.chunk",
+        choices=[
+            StreamingChoices(
+                index=0,
+                finish_reason="stop",
+                delta=Delta(
+                    role="assistant",
+                    content="answer",
+                    tool_calls=[
+                        {
+                            "index": 0,
+                            "id": call_id,
+                            "type": "function",
+                            "function": {"name": "web_search", "arguments": '{"query":"one"}'},
+                        }
+                    ],
+                    provider_specific_fields={
+                        "web_search_results": [result],
+                        "web_search_calls": [build_web_search_call(call_id, {"query": "one"}, result)],
+                    },
+                ),
+            )
+        ],
+    )
+    iterator: Final = LiteLLMCompletionStreamingIterator(
+        model="claude-fable-5-1",
+        litellm_custom_stream_wrapper=_FakeStreamWrapper((chunk,)),
+        request_input="search",
+        responses_api_request={"tools": [{"type": "web_search"}]},
+        custom_llm_provider="anthropic",
+    )
+
+    events: Final = (
+        [event.model_dump(exclude_none=True) for event in iterator]
+        if sync_mode
+        else [event.model_dump(exclude_none=True) async for event in iterator]
+    )
+
+    search_added_at: Final = tuple(
+        position
+        for position, event in enumerate(events)
+        if event["type"] == "response.output_item.added" and event["item"]["type"] == "web_search_call"
+    )
+    assert len(search_added_at) == 1
+    assert "response.output_text.delta" in [event["type"] for event in events[: search_added_at[0]]]
 
 
 _STREAMED_WEB_FETCH_CALL: Final[tuple[dict[str, object], ...]] = (
@@ -1700,6 +1775,46 @@ async def test_signature_only_thinking_streams_a_replayable_reasoning_item(sync_
 
 
 @pytest.mark.parametrize("sync_mode", [True, False])
+@pytest.mark.asyncio
+async def test_finished_web_search_between_signed_reasoning_and_text_keeps_output_order(sync_mode: bool) -> None:
+    call_id: Final = "srvtoolu_01Search"
+    search: Final = build_web_search_call(
+        call_id,
+        {"query": "one"},
+        {"content": [{"type": "web_search_result", "url": "https://example.com/one"}]},
+    )
+    search_result: Final = Delta(provider_specific_fields={"web_search_calls": [search]})
+    search_chunk: Final = _chunk("").model_copy(update={"choices": [StreamingChoices(index=0, delta=search_result)]})
+    call_delta: Final = Delta(
+        tool_calls=[
+            {"index": 0, "id": call_id, "type": "function", "function": {"name": "web_search", "arguments": "{}"}}
+        ],
+    )
+    finish: Final = _chunk("", finish_reason="stop").model_copy(
+        update={"choices": [StreamingChoices(index=0, delta=call_delta, finish_reason="stop")]}
+    )
+    iterator: Final = _build_iterator(
+        [_signature_only_thinking_chunk("sig_only"), search_chunk, _chunk("answer"), finish]
+    )
+
+    events: Final = [event.model_dump(exclude_none=True) for event in await _collect_events(iterator, sync_mode)]
+
+    added: Final = [event for event in events if event["type"] == "response.output_item.added"]
+    done: Final = [event for event in events if event["type"] == "response.output_item.done"]
+    assert [(event["item"]["type"], event["output_index"]) for event in added] == [
+        ("reasoning", 0),
+        ("web_search_call", 1),
+        ("message", 2),
+    ]
+    assert [(event["item"]["id"], event["output_index"]) for event in done] == [
+        (event["item"]["id"], event["output_index"]) for event in added
+    ]
+    assert json.loads(done[0]["item"]["encrypted_content"])[0]["signature"] == "sig_only"
+    assert events[-1]["type"] == "response.completed"
+    assert [item["id"] for item in events[-1]["response"]["output"]] == [event["item"]["id"] for event in done]
+
+
+@pytest.mark.parametrize("sync_mode", [True, False])
 @pytest.mark.parametrize("interleaved", [True, False])
 @pytest.mark.asyncio
 async def test_done_item_history_replays_signed_thinking_with_tool_results(sync_mode: bool, interleaved: bool) -> None:
@@ -2519,6 +2634,200 @@ def test_disconnect_after_a_held_citation_still_bills_it() -> None:
     messages: Final = [item for item in incomplete.response.output if item.type == "message"]
     annotations: Final = chain.from_iterable(message.content[0].annotations for message in messages)
     assert [annotation.url for annotation in annotations] == ["https://example.com"]
+
+
+def _anthropic_stream_cut_after_message_start(message_start_usage: Usage) -> CustomStreamWrapper:
+    logging_obj: Final = Logging(
+        model="claude-haiku-4-5",
+        messages=[{"role": "user", "content": "What is the weather in San Francisco?"}],
+        stream=True,
+        call_type="completion",
+        start_time=1.0,
+        litellm_call_id="cut-anthropic-stream",
+        function_id="test",
+    )
+    logging_obj.update_environment_variables(
+        litellm_params={}, optional_params={}, model="claude-haiku-4-5", custom_llm_provider="anthropic"
+    )
+    message_start: Final = ModelResponseStream(
+        id=CHAT_COMPLETION_ID, created=1748575031, model="claude-haiku-4-5", choices=[], usage=message_start_usage
+    )
+    return CustomStreamWrapper(
+        completion_stream=ModelResponseListIterator(
+            model_responses=[message_start, _chunk("It is"), _chunk(" foggy"), _chunk(" and cool", finish_reason="stop")]
+        ),
+        model="claude-haiku-4-5",
+        logging_obj=logging_obj,
+        custom_llm_provider="anthropic",
+        stream_options={"include_usage": True},
+    )
+
+
+def test_a_cut_stream_bills_the_input_and_cache_tokens_the_provider_reported_before_the_cut() -> None:
+    iterator: Final = LiteLLMCompletionStreamingIterator(
+        model="claude-haiku-4-5",
+        litellm_custom_stream_wrapper=_anthropic_stream_cut_after_message_start(
+            Usage(
+                prompt_tokens=4321,
+                completion_tokens=1,
+                total_tokens=4322,
+                cache_read_input_tokens=4000,
+                cache_creation_input_tokens=300,
+            )
+        ),
+        request_input="What is the weather in San Francisco?",
+        responses_api_request={},
+        custom_llm_provider="anthropic",
+    )
+    first_delta: Final = next(event for event in iterator if isinstance(event, OutputTextDeltaEvent))
+
+    incomplete: Final = iterator.partial_response_on_disconnect()
+
+    assert incomplete is not None
+    usage: Final = incomplete.response.usage
+    assert usage is not None and usage.input_tokens_details is not None
+    assert usage.input_tokens == 4321
+    assert (usage.input_tokens_details.cached_tokens, usage.input_tokens_details.cache_write_tokens) == (4000, 300)
+    assert usage.output_tokens == litellm.token_counter(model="claude-haiku-4-5", text=first_delta.delta)
+
+
+class _MessageStartThenSilence:
+    def __init__(self, message_start: ModelResponseStream) -> None:
+        self._message_start: Final = message_start
+        self._sent = False
+
+    def __aiter__(self) -> AsyncIterator[ModelResponseStream]:
+        return self
+
+    async def __anext__(self) -> ModelResponseStream:
+        if self._sent:
+            await asyncio.Event().wait()
+        self._sent = True
+        return self._message_start
+
+
+@pytest.mark.asyncio
+async def test_a_stream_cut_before_the_first_relayed_chunk_bills_the_input_the_provider_reported() -> None:
+    logging_obj: Final = Logging(
+        model="claude-haiku-4-5",
+        messages=[{"role": "user", "content": "What is the weather in San Francisco?"}],
+        stream=True,
+        call_type="completion",
+        start_time=1.0,
+        litellm_call_id="cut-before-first-chunk",
+        function_id="test",
+    )
+    logging_obj.update_environment_variables(
+        litellm_params={}, optional_params={}, model="claude-haiku-4-5", custom_llm_provider="anthropic"
+    )
+    wrapper: Final = CustomStreamWrapper(
+        completion_stream=_MessageStartThenSilence(
+            ModelResponseStream(
+                id=CHAT_COMPLETION_ID,
+                created=1748575031,
+                model="claude-haiku-4-5",
+                choices=[],
+                usage=Usage(prompt_tokens=4321, completion_tokens=1, total_tokens=4322, cache_read_input_tokens=4000),
+            )
+        ),
+        model="claude-haiku-4-5",
+        logging_obj=logging_obj,
+        custom_llm_provider="anthropic",
+        stream_options={"include_usage": True},
+    )
+    iterator: Final = LiteLLMCompletionStreamingIterator(
+        model="claude-haiku-4-5",
+        litellm_custom_stream_wrapper=wrapper,
+        request_input="What is the weather in San Francisco?",
+        responses_api_request={},
+        custom_llm_provider="anthropic",
+    )
+
+    async def relay() -> None:
+        async for _ in iterator:
+            pass
+
+    relaying: Final = asyncio.ensure_future(relay())
+    while not wrapper.chunks:
+        await asyncio.sleep(0)
+    relaying.cancel()
+    await asyncio.gather(relaying, return_exceptions=True)
+
+    incomplete: Final = iterator.partial_response_on_disconnect()
+
+    assert incomplete is not None
+    usage: Final = incomplete.response.usage
+    assert usage is not None and usage.input_tokens_details is not None
+    assert (usage.input_tokens, usage.input_tokens_details.cached_tokens) == (4321, 4000)
+    assert incomplete.response.output == []
+
+
+def test_a_cut_stream_logs_the_cost_of_the_usage_it_bills() -> None:
+    wrapper: Final = _anthropic_stream_cut_after_message_start(
+        Usage(
+            prompt_tokens=4321,
+            completion_tokens=1,
+            total_tokens=4322,
+            cache_read_input_tokens=4000,
+            cache_creation_input_tokens=300,
+        )
+    )
+    iterator: Final = LiteLLMCompletionStreamingIterator(
+        model="claude-haiku-4-5",
+        litellm_custom_stream_wrapper=wrapper,
+        request_input="What is the weather in San Francisco?",
+        responses_api_request={},
+        custom_llm_provider="anthropic",
+    )
+    next(event for event in iterator if isinstance(event, OutputTextDeltaEvent))
+
+    incomplete: Final = iterator.partial_response_on_disconnect()
+
+    assert incomplete is not None and incomplete.response.usage is not None
+    billed_cost: Final = getattr(incomplete.response.usage, "cost", None)
+    assert isinstance(billed_cost, float) and billed_cost > 0
+    assert wrapper.logging_obj.response_cost_calculator(result=incomplete.response) == pytest.approx(billed_cost)
+
+
+def test_a_cut_stream_bills_the_relayed_text_when_the_wrapper_kept_no_chunks_of_its_own() -> None:
+    iterator: Final = LiteLLMCompletionStreamingIterator(
+        model="claude-haiku-4-5",
+        litellm_custom_stream_wrapper=_FakeStreamWrapper(  # pyright: ignore[reportArgumentType]  # the fake stands in for CustomStreamWrapper, as in _build_iterator
+            [_chunk("Hello"), _chunk(" world", finish_reason="stop")], records_chunks=False
+        ),
+        request_input="What is the weather in San Francisco?",
+        responses_api_request={},
+        custom_llm_provider="anthropic",
+    )
+    first_delta: Final = next(event for event in iterator if isinstance(event, OutputTextDeltaEvent))
+
+    incomplete: Final = iterator.partial_response_on_disconnect()
+
+    assert incomplete is not None and incomplete.response.usage is not None
+    assert incomplete.response.usage.input_tokens > 0
+    assert incomplete.response.usage.output_tokens == litellm.token_counter(
+        model="claude-haiku-4-5", text=first_delta.delta
+    )
+
+
+def test_a_cut_stream_still_bills_the_relayed_text_when_the_kept_chunks_cannot_be_rebuilt() -> None:
+    wrapper: Final = _FakeStreamWrapper([_chunk("Hello"), _chunk(" world", finish_reason="stop")])
+    iterator: Final = LiteLLMCompletionStreamingIterator(
+        model="claude-haiku-4-5",
+        litellm_custom_stream_wrapper=wrapper,  # pyright: ignore[reportArgumentType]  # the fake stands in for CustomStreamWrapper, as in _build_iterator
+        request_input="What is the weather in San Francisco?",
+        responses_api_request={},
+        custom_llm_provider="anthropic",
+    )
+    first_delta: Final = next(event for event in iterator if isinstance(event, OutputTextDeltaEvent))
+    wrapper.chunks.append(object())  # pyright: ignore[reportArgumentType]  # a kept chunk the builder cannot read
+
+    incomplete: Final = iterator.partial_response_on_disconnect()
+
+    assert incomplete is not None and incomplete.response.usage is not None
+    assert incomplete.response.usage.output_tokens == litellm.token_counter(
+        model="claude-haiku-4-5", text=first_delta.delta
+    )
 
 
 def test_the_partial_response_billed_on_disconnect_carries_the_logging_objects_bill_as_hidden_response_cost() -> None:

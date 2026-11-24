@@ -21,6 +21,8 @@ async def process_native_request(
     ports: NativeCompressionPorts,
     request_data: dict[str, object],  # mutable-ok: native provider request is the handler out-param
     request_format: NativeRequestFormat,
+    *,
+    protect_cache_control: bool = True,
 ) -> dict[str, object]:  # mutable-ok: returns the handler request out-param
     ports.clear_request_context(request_data)
     if ports.should_bypass(request_data) or request_data.get("background"):
@@ -30,7 +32,7 @@ async def process_native_request(
     only_tool: Final = ports.only_tool
     slots: Final = tuple(
         slot
-        for slot in extract_native_text_slots(original, request_format)
+        for slot in extract_native_text_slots(original, request_format, protect_cache_control=protect_cache_control)
         if not (skip_tool and slot.role in ("tool", "function"))
         and not (only_tool and slot.role not in ("tool", "function"))
     )

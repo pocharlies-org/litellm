@@ -27,7 +27,7 @@ import litellm
 import litellm.proxy.proxy_server
 from litellm._internal_context import current_request_parent_otel_span
 from litellm.caching.dual_cache import DualCache
-from litellm.constants import LITELLM_PROXY_MASTER_KEY_ALIAS
+from litellm.constants import LITELLM_PROXY_MASTER_KEY_ALIAS, SEMANTIC_CACHE_PARAMS_KEY
 from litellm.proxy import utils as proxy_utils
 from litellm.proxy._types import (
     JWTAuthBuilderResult,
@@ -94,6 +94,7 @@ from litellm.redis.stores.connection import connect
 from litellm.redis.stores.spend_counters import SpendCounterStore
 from litellm.repositories import rust_database
 from litellm.rust_bridge._native import RustTeamMembershipRepository
+from litellm.types.semantic_cache import SemanticCacheParams
 from litellm.types.videos.utils import encode_video_id_with_provider
 from tests._master_key import MASTER_KEY
 from tests._support.rust_parallel_request_limiter import RustParallelRequestLimiter
@@ -1823,7 +1824,7 @@ async def test_auth_prefetches_referenced_objects_before_central_model_authoriza
     ("cap", "credit", "expected_budget"),
     [(None, None, 1000.0), (1300.0, 200.0, 1200.0), (1100.0, 200.0, 1100.0)],
 )
-async def test_return_user_api_key_auth_obj_user_spend_and_budget(
+async def test_return_user_api_key_auth_obj_preserves_user_budget_and_cache_policy(
     cached_as_mapping: bool, cap: float | None, credit: float | None, expected_budget: float
 ) -> None:
     user_data: Final[dict[str, object]] = {
@@ -1836,6 +1837,7 @@ async def test_return_user_api_key_auth_obj_user_spend_and_budget(
         **({} if cap is None else {"budget_duration": "1mo", "rollover_max_budget": cap, "rollover_credit": credit}),
         "user_role": "internal_user",
         "model_max_budget": {"gpt-4o": {"budget_limit": 1.0, "time_period": "1d"}},
+        "metadata": {SEMANTIC_CACHE_PARAMS_KEY: {"enabled": False}},
     }
     user_obj: Final = MappingProxyType(user_data) if cached_as_mapping else LiteLLM_UserTable.model_validate(user_data)
 
@@ -1871,6 +1873,7 @@ async def test_return_user_api_key_auth_obj_user_spend_and_budget(
     assert result.user_rpm_limit == 100
     assert result.user_email == "test@example.com"
     assert result.user_model_max_budget == user_data["model_max_budget"]
+    assert result.user_semantic_cache_params == SemanticCacheParams(enabled=False)
 
 
 def test_proxy_admin_jwt_auth_includes_identity_fields():
@@ -12661,7 +12664,7 @@ async def test_early_rate_limit_check_uses_the_team_limits_full_auth_would_apply
         {"model": "gpt-5.6", "messages": []},
         "acompletion",
     )
-    user_api_key_cache: Final = DualCache()
+    user_api_key_cache: Final = UserApiKeyCache()
     writes: Final = MappingProxyType(
         {
             "key": partial(
@@ -12685,7 +12688,7 @@ async def test_early_rate_limit_check_uses_the_team_limits_full_auth_would_apply
                 proxy_logging_obj=None,
             ),
             "unreadable_team": partial(
-                user_api_key_cache.async_set_cache, key=f"team_id:{team_id}", value="not a team"
+                user_api_key_cache.async_set_cache, key=AuthObject.team(team_id), value="not a team"
             ),
         }
     )

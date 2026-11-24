@@ -124,7 +124,12 @@ async def process_native_request(
     request_data: dict[str, object],  # mutable-ok: native handler request out-param
     request_format: NativeRequestFormat,
     logging_obj: LiteLLMLoggingObj | None = None,
+    *,
+    protect_cache_control: bool = True,
 ) -> dict[str, object]:  # mutable-ok: returns the handler request out-param
     return await native_request.process_native_request(
-        HeadroomNativePorts(guardrail, logging_obj), request_data, request_format
+        HeadroomNativePorts(guardrail, logging_obj),
+        request_data,
+        request_format,
+        protect_cache_control=protect_cache_control,
     )
