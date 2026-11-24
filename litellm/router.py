@@ -82,7 +82,7 @@ def _router_init(
     cache_kwargs: Mapping[
         str, object
     ] = _DEFAULT_CACHE_KWARGS,  # additional kwargs to pass to RedisCache (see caching.py)
-    caching_groups: list[tuple[object, ...]] | None = None,  # if you want to cache across model groups
+    caching_groups: Sequence[tuple[object, ...]] | None = None,  # if you want to cache across model groups
     client_ttl: int = 3600,  # ttl for cached clients - will re-initialize after this time in seconds
     ## SCHEDULER ##
     polling_interval: float | None = None,

@@ -456,7 +456,7 @@ def _get_cli_sso_flow_or_raise(login_id: str | None, cache: DualCache) -> dict:
 
 
 @with_service_target(CLI_SSO_SESSIONS_TARGET)
-def _set_cli_sso_flow(login_id: str, cache: DualCache, flow: dict) -> None:
+def _set_cli_sso_flow(login_id: str, cache: DualCache, flow: Mapping[str, object]) -> None:
     cache_key: Final = _get_cli_sso_flow_cache_key(login_id)
     redis_cache: Final = cache.redis_cache
     if redis_cache is not None:
@@ -465,7 +465,7 @@ def _set_cli_sso_flow(login_id: str, cache: DualCache, flow: dict) -> None:
         cache.set_cache(key=cache_key, value=flow, ttl=CLI_SSO_SESSION_TTL_SECONDS)
 
 
-def _verify_cli_sso_poll_secret(flow: dict, poll_secret: str | None) -> bool:
+def _verify_cli_sso_poll_secret(flow: Mapping[str, object], poll_secret: str | None) -> bool:
     expected_poll_secret_hash: Final = flow.get("poll_secret_hash")
     if not isinstance(expected_poll_secret_hash, str) or not isinstance(poll_secret, str):
         return False
@@ -1272,17 +1272,18 @@ async def google_login(
 
 
 async def _password_login_redirect(request: Request, return_to: str | None) -> RedirectResponse:
-    from litellm.proxy.mcp_server.byok_oauth_endpoints import get_authenticated_browser_user_id
+    from litellm.proxy.mcp_server.byok_oauth_endpoints import live_browser_session
 
     base_url: Final = get_custom_url(str(request.base_url)).rstrip("/")
-    signed_in: Final = await get_authenticated_browser_user_id(request) is not None
+    session: Final = await live_browser_session(request)
+    signed_in: Final = session is not None and session[0] == session[1]
     ui_base_url: Final = get_ui_base_url(base_url)
     login_url: Final = f"{ui_base_url}/ui/login"
     login_response: Final = RedirectResponse(
         f"{base_url}/login/resume" if signed_in and return_to is not None else login_url,
         status_code=303,
     )
-    if return_to is not None and not signed_in:
+    if return_to is not None and session is None:
         login_response.delete_cookie("token")
         login_response.delete_cookie("token", path=f"{get_server_root_path().rstrip('/')}/ui")
     if persist_return_to_cookie(login_response, return_to, request) and not signed_in and ui_base_url != base_url:
@@ -1596,7 +1597,7 @@ def _handle_generic_sso_error(
     e: Exception,
     generic_authorization_endpoint: str | None,
     generic_token_endpoint: str | None,
-    additional_headers: dict,
+    additional_headers: object,
 ) -> NoReturn:
     """Handle errors from generic SSO verify_and_process. Always re-raises."""
     error_message: Final = str(e)
@@ -3349,7 +3350,7 @@ class SSOAuthenticationHandler:
         if control_plane_url is None:
             return False
 
-        def _origin(url: str) -> tuple:
+        def _origin(url: str) -> tuple[str, str, int]:
             parsed: Final = urlparse(url)
             scheme: Final = (parsed.scheme or "").lower()
             hostname: Final = (parsed.hostname or "").lower()

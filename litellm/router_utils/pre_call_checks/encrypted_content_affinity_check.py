@@ -611,7 +611,7 @@ class EncryptedContentAffinityCheck(CustomLogger):
         messages: list[AllMessageValues] | None,
         request_kwargs: dict | None = None,
         parent_otel_span: Span | None = None,
-    ) -> list[dict]:
+    ) -> list[dict[str, object]]:
         """
         If the request ``input`` contains litellm-encoded item IDs, or its Anthropic
         ``messages`` replay a bridge-tagged thinking block, decode the embedded
@@ -647,8 +647,8 @@ class EncryptedContentAffinityCheck(CustomLogger):
         if "litellm_metadata" in request_kwargs:
             request_kwargs["litellm_metadata"]["encrypted_content_affinity_enabled"] = True
 
-        request_input: Final = request_kwargs.get("input")
-        anthropic_messages: Final = messages or request_kwargs.get("messages")
+        request_input: Final = typed_request_kwargs.get("input")
+        anthropic_messages: Final = messages or typed_request_kwargs.get("messages")
         if self._router_replays_chatgpt_history(model, typed_healthy_deployments):
             return typed_healthy_deployments
         model_id: Final = self._extract_model_id_from_input(
