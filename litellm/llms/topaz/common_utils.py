@@ -19,7 +19,7 @@ class TopazModelInfo(BaseLLMModelInfo):
         litellm_params: object,
         api_key: str | None = None,
         api_base: str | None = None,
-    ) -> dict[str, str]:
+    ) -> dict[str, object]:
         if api_key is None:
             raise ValueError("API key is required for Topaz image variations. Set via `TOPAZ_API_KEY` or `api_key=..`")
         return {
