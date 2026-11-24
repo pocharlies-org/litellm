@@ -362,6 +362,12 @@ def _tool_mapping(entry: object) -> Mapping[str, object] | None:
         return None
 
 
+def _openai_client_tool_search_wire_form(tool: ChatToolParam) -> ChatToolParam:
+    if tool["type"] != "function" or "function" not in tool or tool["function"]["name"] != TOOL_SEARCH_NAME:
+        return tool
+    return ChatCompletionToolParam(type="function", function={**tool["function"], "strict": False})
+
+
 def _tool_mappings(raw_tools: object) -> tuple[Mapping[str, object], ...]:
     try:
         entries: Final = _OBJECT_LIST_ADAPTER.validate_python(raw_tools)
@@ -1564,6 +1570,8 @@ class LiteLLMCompletionResponsesConfig:
         ) = LiteLLMCompletionResponsesConfig.transform_responses_api_tools_to_chat_completion_tools(
             request_tools, preserve_client_tool_search=preserve_client_tool_search
         )
+        if custom_llm_provider == "openai" and has_client_tool_search(request_tools):
+            converted_tools = [_openai_client_tool_search_wire_form(tool) for tool in converted_tools]
         tools: Final = LiteLLMCompletionResponsesConfig._deferral_the_route_honors(
             converted_tools, effective_tools, model=model, custom_llm_provider=custom_llm_provider
         )
