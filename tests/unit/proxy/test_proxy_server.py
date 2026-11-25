@@ -15,6 +15,9 @@ from tests.unit.proxy._prisma import prisma_with_empty_config
 
 import litellm.proxy
 import litellm.proxy.proxy_server
+from litellm.constants import LITELLM_SETTINGS_SAFE_DB_OVERRIDES
+from litellm.proxy.config_resolvers import settings_rules
+from litellm.proxy.ui_crud_endpoints import proxy_setting_endpoints
 
 load_dotenv()
 import io
@@ -267,6 +270,72 @@ async def test_shutdown_commits_spend_a_logging_task_queued_while_the_first_comm
     await litellm.proxy.proxy_server._flush_spend_around_logging_drain_on_shutdown(flush_spend=commit_spend)
 
     assert committed == ["failure row spend"]
+
+
+@pytest.mark.asyncio
+async def test_shutdown_commits_spend_an_agents_row_logs_while_waiting_rows_drain():
+    queued: Final[list[str]] = []
+    committed: Final[list[str]] = []
+
+    async def commit_spend() -> None:
+        committed.extend(queued)
+        queued.clear()
+
+    waiting: Final = ["agents turn spend"]
+
+    async def drain_deferred_rows(timeout: float) -> None:
+        await asyncio.sleep(0.01)
+        queued.extend(waiting)
+        waiting.clear()
+
+    await litellm.proxy.proxy_server._flush_spend_around_logging_drain_on_shutdown(
+        flush_spend=commit_spend, drain_deferred_rows=drain_deferred_rows
+    )
+
+    assert committed == ["agents turn spend"]
+
+
+@pytest.mark.asyncio
+async def test_shutdown_commits_an_agents_row_still_logging_when_the_callback_budget_runs_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from litellm.litellm_core_utils.logging_worker import LoggingWorker
+    from litellm.proxy.shutdown.graceful_shutdown_manager import GracefulShutdownManager
+
+    monkeypatch.setenv("GRACEFUL_SHUTDOWN_TIMEOUT", "10.05")
+    worker: Final = LoggingWorker()
+    queued: Final[list[str]] = []
+    committed: Final[list[str]] = []
+    GracefulShutdownManager.start_shutdown(clock=lambda: 100.0)
+
+    async def commit_spend() -> None:
+        committed.extend(queued)
+        queued.clear()
+
+    async def log_row() -> None:
+        await asyncio.sleep(0.2)
+        queued.append("agents turn spend")
+
+    row: Final = asyncio.create_task(log_row())
+
+    async def drain_deferred_rows(timeout: float) -> None:
+        _ = await asyncio.wait((row,), timeout=timeout)
+
+    async def drain_tasks(timeout: float) -> None:
+        return None
+
+    try:
+        await litellm.proxy.proxy_server._flush_spend_around_logging_drain_on_shutdown(  # pyright: ignore[reportPrivateUsage]  # the shutdown sequence under test
+            commit_spend,
+            worker=worker,
+            clock=lambda: 100.0,
+            drain_tasks=drain_tasks,
+            drain_deferred_rows=drain_deferred_rows,
+        )
+        assert committed == ["agents turn spend"]
+    finally:
+        GracefulShutdownManager.reset()
+        await worker.stop()
 
 
 @pytest.mark.asyncio
@@ -584,15 +653,14 @@ def fake_env_vars(monkeypatch):
 
 @pytest.fixture(scope="function")
 def client_no_auth(fake_env_vars):
-    # Assuming litellm.proxy.proxy_server is an object
-    from litellm.proxy.proxy_server import cleanup_router_config_variables
+    from litellm.proxy import proxy_server
 
-    cleanup_router_config_variables()
+    proxy_server.cleanup_router_config_variables()
     filepath = os.path.dirname(os.path.abspath(__file__))
     config_fp = f"{filepath}/test_configs/test_config_no_auth.yaml"
     # initialize can get run in parallel, it sets specific variables for the fast api app, sinc eit gets run in parallel different tests use the wrong variables
-    asyncio.run(initialize(config=config_fp, debug=True))
-    return TestClient(app)
+    asyncio.run(proxy_server.initialize(config=config_fp, debug=True))
+    return TestClient(proxy_server.app)
 
 
 @mock_patch_acompletion()
@@ -3601,11 +3669,13 @@ def test_live_session_accept_failure_releases_reservations(
 
 def _live_session_dependency(name: str) -> Callable[..., object]:
     from fastapi.routing import APIWebSocketRoute
+
+    from litellm.proxy import proxy_server
     from litellm.proxy.realtime_endpoints.live import router as live_router
 
     session_route: Final = next(
         route
-        for route in (*app.routes, *live_router.routes)
+        for route in (*proxy_server.app.routes, *live_router.routes)
         if isinstance(route, APIWebSocketRoute) and route.path in ("/v1/live/sessions", "/sessions")
     )
     model_authorizer: Final = next(
@@ -3620,9 +3690,11 @@ def _override_live_session_authorizer(
     monkeypatch: pytest.MonkeyPatch,
     authorizer: Callable[[WebSocket, str], Awaitable[UserAPIKeyAuth]],
 ) -> None:
+    from litellm.proxy import proxy_server
+
     model_authorizer: Final = _live_session_dependency("live_session_model_authorizer")
     monkeypatch.setitem(
-        app.dependency_overrides,
+        proxy_server.app.dependency_overrides,
         model_authorizer,
         lambda: authorizer,
     )
@@ -3775,7 +3847,8 @@ def test_realtime_websocket_team_alias_selects_restricted_deployment(
     monkeypatch.setattr("websockets.connect", connect)
 
     is_live_session: Final = route == "/v1/live/sessions"
-    with TestClient(app).websocket_connect(route if is_live_session else f"{route}?model={alias}") as websocket:
+    websocket_path: Final = route if is_live_session else f"{route}?model={alias}"
+    with TestClient(proxy_server.app).websocket_connect(websocket_path) as websocket:
         if is_live_session:
             websocket.send_json({"type": "session.start", "session": {"model": alias}})
         with pytest.raises(WebSocketDisconnect):
@@ -4153,7 +4226,7 @@ def test_live_session_releases_the_upgrade_reservation_before_the_frame_reserves
     monkeypatch.setattr(proxy_server, "_release_realtime_budget_reservation", release_budget)
     monkeypatch.setattr(proxy_server, "_release_realtime_max_parallel_slot", no_op)
     upgrade_authorizer: Final = _live_session_dependency("user_api_key_auth_live_websocket")
-    monkeypatch.setitem(app.dependency_overrides, upgrade_authorizer, upgrade_auth)
+    monkeypatch.setitem(proxy_server.app.dependency_overrides, upgrade_authorizer, upgrade_auth)
     _override_live_session_authorizer(monkeypatch, authorize)
 
     with client_no_auth.websocket_connect(
@@ -4281,7 +4354,7 @@ def test_live_session_direct_model_rejects_unauthorized_delegation(
     async def authorize_upgrade() -> UserAPIKeyAuth:
         return upgrade_auth
 
-    monkeypatch.setitem(app.dependency_overrides, upgrade_authorizer, authorize_upgrade)
+    monkeypatch.setitem(proxy_server.app.dependency_overrides, upgrade_authorizer, authorize_upgrade)
     _override_live_session_authorizer(monkeypatch, AsyncMock(return_value=frame_auth))
     delegation: Final = {"type": "responses", "responses": {"model": "gpt-6-astra"}}
 
@@ -4811,3 +4884,52 @@ async def test_customer_and_app_accounting_use_the_requests_original_budget_wind
     assert tuple(window["reset_at"] for window in windows) == tuple(
         counter.reset_at.isoformat() for counter in counters if counter.reset_at is not None
     )
+
+
+_RUST_DB_SETTINGS_FIXTURE: Final = (
+    Path(__file__).resolve().parents[3] / "litellm/rust/crates/config/generated/db_settings.json"
+)
+
+
+def _rust_db_settings_drift_message(name: str, live: frozenset[str], pinned: frozenset[str]) -> str:
+    return (
+        f"{name} changed, but the Rust gateway keeps its own copy of it. "
+        f"Added in Python: {sorted(live - pinned)}. Removed in Python: {sorted(pinned - live)}. "
+        "From the repository root, regenerate the fixture with "
+        "`uv run python litellm/rust/crates/config/scripts/generate_db_settings_fixtures.py "
+        "> litellm/rust/crates/config/generated/db_settings.json`, update the matching table in "
+        "litellm/rust/crates/config/src/db/settings/keys.rs, and run "
+        "`cargo test -p litellm-config --lib db::settings` from litellm/rust."
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "live", "table"),
+    [
+        (
+            "proxy_server._db_managed_general_settings_keys()",
+            litellm.proxy.proxy_server._db_managed_general_settings_keys(),
+            "managed_general_settings",
+        ),
+        (
+            "LITELLM_SETTINGS_SAFE_DB_OVERRIDES with the DB callback lists and `responses`",
+            frozenset(
+                (
+                    *LITELLM_SETTINGS_SAFE_DB_OVERRIDES,
+                    *litellm.proxy.proxy_server._DB_CONFIG_CALLBACK_EVENT_TYPES,
+                    "responses",
+                )
+            ),
+            "stored_litellm_settings",
+        ),
+        ("settings_rules._UI_SETTINGS_FIELDS", frozenset(settings_rules._UI_SETTINGS_FIELDS), "ui_settings"),
+        (
+            "proxy_setting_endpoints._RUNTIME_GENERAL_SETTINGS_FLAGS",
+            frozenset(proxy_setting_endpoints._RUNTIME_GENERAL_SETTINGS_FLAGS),
+            "ui_settings",
+        ),
+    ],
+)
+def test_rust_gateway_copy_of_db_settings_keys_matches_python(name: str, live: frozenset[str], table: str) -> None:
+    pinned: Final = frozenset(json.loads(_RUST_DB_SETTINGS_FIXTURE.read_text())["tables"][table])
+    assert live == pinned, _rust_db_settings_drift_message(name, live, pinned)

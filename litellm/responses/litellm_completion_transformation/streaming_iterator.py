@@ -190,7 +190,7 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         request_input: str | ResponseInputParam,
         responses_api_request: ResponsesAPIOptionalRequestParams,
         custom_llm_provider: str | None = None,
-        litellm_metadata: dict | None = None,
+        litellm_metadata: dict[str, object] | None = None,
         tool_call_provider_fields: bool = False,
         compaction_summary: CompactionSummaryStream | None = None,
     ):
@@ -256,7 +256,9 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         effective_tools: Final = LiteLLMCompletionResponsesConfig.effective_tools(request_input, responses_api_request)
         self._custom_tool_names: frozenset[str] = extract_custom_tool_names(effective_tools)
         self._client_tool_search = has_client_tool_search(effective_tools)
-        self._namespace_tool_names = LiteLLMCompletionResponsesConfig.namespace_tool_name_map(effective_tools)
+        self._namespace_tool_names = LiteLLMCompletionResponsesConfig.namespace_tool_name_map(
+            effective_tools, request_input
+        )
         self._web_search_calls: dict[str, object] = {}  # mutable-ok: latest call by provider id
         self._queued_web_search_call_ids: set[str] = set()  # mutable-ok: emitted call ids
         self._arrived_web_search_call_ids: tuple[str, ...] = ()
@@ -467,20 +469,10 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
             return None
 
     def _responses_namespace_tool_call_fields(self, fn_name: str) -> tuple[str, str | None]:
-        if fn_name in self._custom_tool_name_set():
-            # A nested custom tool keeps its bare name even when a namespaced function
-            # flattens to the same short name; it is not a namespaced function call.
-            # A flattened custom name still restores its short name + namespace.
-            mapped_custom: Final = self._namespace_tool_names.get(fn_name)
-            if mapped_custom:
-                namespace, tool_name = mapped_custom
-                return tool_name, namespace
-            return fn_name, None
         mapped: Final = self._namespace_tool_names.get(fn_name)
-        if mapped:
-            namespace, tool_name = mapped
-            return tool_name, namespace
-        return fn_name, None
+        if mapped is None:
+            return fn_name, None
+        return mapped.name, mapped.returned_namespace
 
     def _tool_call_item_kwargs(self, call_id: str, fn_name: str, arguments: str, status: str) -> dict[str, str]:
         custom_names: Final = self._custom_tool_name_set()
@@ -1065,7 +1057,7 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         )
         self._pending_response_events.extend(events)
 
-    def _merge_provider_specific_fields(self, src: dict) -> None:
+    def _merge_provider_specific_fields(self, src: Mapping[str, object]) -> None:
         """Merge provider_specific_fields using last-value-wins for lists.
 
         List-valued keys (web_search_results, tool_results,

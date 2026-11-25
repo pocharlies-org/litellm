@@ -120,9 +120,9 @@ class VertexAIPartnerModels(VertexBase):
         api_base: str | None,
         optional_params: dict,
         custom_prompt_dict: dict,
-        headers: dict | None,
+        headers: dict[str, object] | None,
         timeout: float | httpx.Timeout,
-        litellm_params: dict,
+        litellm_params: dict[str, object],
         vertex_project=None,
         vertex_location=None,
         vertex_credentials=None,
@@ -198,7 +198,9 @@ class VertexAIPartnerModels(VertexBase):
                 optional_params["extra_body"] = {  # rebind-ok: a copy, so a shared deployment extra_body stays intact
                     key: value for key, value in extra_body.items() if key != "labels"
                 }
-            vertex_labels_headers: Final = {} if labels_header is None else {VERTEX_LABELS_HEADER: labels_header}
+            vertex_labels_headers: Final[dict[str, object]] = (
+                {} if labels_header is None else {VERTEX_LABELS_HEADER: labels_header}
+            )
 
             if "codestral" in model or "mistral" in model:
                 model = model.split("@")[0]

@@ -55,6 +55,8 @@ from litellm.litellm_core_utils.core_helpers import (
     as_object_list,
     as_str_mapping,
     attribute_or_none,
+    dict_from_pairs,
+    float_of,
     has_attributes,
     int_of,
     iter_items,
@@ -352,12 +354,12 @@ class _BudgetRowSoftBudgetCreate(TypedDict):
     updated_by: ReadOnly[str]
 
 
-class _GenerateKeyHelperPayload(TypedDict, total=False):
+class GenerateKeyHelperPayload(TypedDict, total=False):
     duration: ReadOnly[str | None]
-    models: ReadOnly[list[object]]  # mutable-ok: legacy JSON persistence contract
-    aliases: ReadOnly[dict[object, object]]  # mutable-ok: legacy JSON persistence contract
-    config: ReadOnly[dict[object, object]]  # mutable-ok: legacy JSON persistence contract
-    spend: ReadOnly[float]
+    models: ReadOnly[list[object] | None]  # mutable-ok: legacy JSON persistence contract
+    aliases: ReadOnly[Mapping[object, object] | None]
+    config: ReadOnly[Mapping[object, object] | None]
+    spend: ReadOnly[float | None]
     key_max_budget: ReadOnly[float | None]
     key_budget_duration: ReadOnly[str | None]
     budget_id: ReadOnly[str | float | None]
@@ -374,24 +376,24 @@ class _GenerateKeyHelperPayload(TypedDict, total=False):
     user_email: ReadOnly[str | None]
     user_role: ReadOnly[str | None]
     max_parallel_requests: ReadOnly[int | None]
-    metadata: ReadOnly[dict[object, object] | None]  # mutable-ok: legacy JSON persistence contract
+    metadata: ReadOnly[Mapping[object, object] | None]
     tpm_limit: ReadOnly[int | None]
     rpm_limit: ReadOnly[int | None]
     tpd_limit: ReadOnly[int | None]
     query_type: ReadOnly[Literal["insert_data", "update_data"]]
-    update_key_values: ReadOnly[dict[object, object] | None]  # mutable-ok: legacy JSON persistence contract
+    update_key_values: ReadOnly[Mapping[str, object] | None]
     key_alias: ReadOnly[str | None]
     allowed_cache_controls: ReadOnly[list[object] | None]  # mutable-ok: legacy JSON persistence contract
-    permissions: ReadOnly[dict[object, object] | None]  # mutable-ok: legacy JSON persistence contract
-    model_max_budget: ReadOnly[dict[object, object] | None]  # mutable-ok: legacy JSON persistence contract
-    budget_fallbacks: ReadOnly[dict[object, object] | None]  # mutable-ok: legacy JSON persistence contract
-    model_rpm_limit: ReadOnly[dict[object, object] | None]  # mutable-ok: legacy JSON persistence contract
-    model_tpm_limit: ReadOnly[dict[object, object] | None]  # mutable-ok: legacy JSON persistence contract
-    mcp_rpm_limit: ReadOnly[dict[str, object] | None]  # mutable-ok: legacy JSON persistence contract
-    tag_rpm_limit: ReadOnly[dict[str, object] | None]  # mutable-ok: legacy JSON persistence contract
-    guardrails: ReadOnly[list[object] | None]  # mutable-ok: legacy JSON persistence contract
-    policies: ReadOnly[list[object] | None]  # mutable-ok: legacy JSON persistence contract
-    prompts: ReadOnly[list[object] | None]  # mutable-ok: legacy JSON persistence contract
+    permissions: ReadOnly[Mapping[object, object] | None]
+    model_max_budget: ReadOnly[Mapping[object, object] | None]
+    budget_fallbacks: ReadOnly[Mapping[str, object] | None]
+    model_rpm_limit: ReadOnly[Mapping[object, object] | None]
+    model_tpm_limit: ReadOnly[Mapping[object, object] | None]
+    mcp_rpm_limit: ReadOnly[Mapping[str, int] | None]
+    tag_rpm_limit: ReadOnly[Mapping[str, int] | None]
+    guardrails: ReadOnly[Sequence[str] | None]
+    policies: ReadOnly[Sequence[str] | None]
+    prompts: ReadOnly[Sequence[str] | None]
     teams: ReadOnly[list[object] | None]  # mutable-ok: legacy JSON persistence contract
     organization_id: ReadOnly[str | None]
     project_id: ReadOnly[str | None]
@@ -408,6 +410,11 @@ class _GenerateKeyHelperPayload(TypedDict, total=False):
     router_settings: ReadOnly[dict[str, object] | None]  # mutable-ok: legacy JSON persistence contract
     access_group_ids: ReadOnly[list[str] | None]  # mutable-ok: legacy JSON persistence contract
     budget_limits: ReadOnly[list[object] | None]  # mutable-ok: legacy JSON persistence contract
+
+
+GENERATE_KEY_HELPER_PAYLOAD_ADAPTER: Final[TypeAdapter[GenerateKeyHelperPayload]] = TypeAdapter(
+    GenerateKeyHelperPayload
+)
 
 
 class _KeyRowDumpable(Protocol):
@@ -1188,16 +1195,37 @@ def _configured_default_allowed_routes() -> tuple[str, ...] | None:
     return string_routes if len(string_routes) == len(routes) else None
 
 
+_TEAM_SERVICE_ACCOUNT_DEFAULT_EXTRA_ROUTES: Final = frozenset(
+    {
+        "/key/spend/report",
+        "/key/info",
+        "/key/health",
+        "/model/info",
+        "/v1/model/info",
+        "/v2/model/info",
+        "/model_group/info",
+    }
+)
+
+
 def _default_allowed_routes_for(request: GenerateKeyRequest, key_routes: object) -> tuple[str, ...] | None:
     configured_routes: Final = _configured_default_allowed_routes()
-    if configured_routes is None or _creates_team_service_account(request):
+    if configured_routes is None:
         return None
     if "key_type" not in request.model_fields_set or request.key_type is None:
-        return None if key_routes else configured_routes
+        return None if key_routes or _creates_team_service_account(request) else configured_routes
     match request.key_type:
         case LiteLLMKeyType.LLM_API:
             llm_api_routes: Final = _KEY_TYPE_PRESET_ROUTES[LiteLLMKeyType.LLM_API]
-            return configured_routes if all(route in configured_routes for route in llm_api_routes) else None
+            if not all(route in configured_routes for route in llm_api_routes):
+                return None
+            if _creates_team_service_account(request):
+                return tuple(
+                    route
+                    for route in configured_routes
+                    if route in llm_api_routes or route in _TEAM_SERVICE_ACCOUNT_DEFAULT_EXTRA_ROUTES
+                )
+            return configured_routes
         case _:
             return None
 
@@ -1252,7 +1280,7 @@ def _validate_caller_can_change_key_ownership(
 
 
 def _check_allowed_routes_caller_permission(
-    allowed_routes: list | None,
+    allowed_routes: Sequence[object] | None,
     user_api_key_dict: UserAPIKeyAuth,
     *,
     allowed_routes_was_provided: bool = False,
@@ -1975,11 +2003,7 @@ async def _common_key_generation_helper(
         else None
     )
 
-    call_payload: Final = (
-        cast(  # cast-ok: validated GenerateKeyRequest fields with budget renames and server-written IDs
-            _GenerateKeyHelperPayload, data_json
-        )
-    )
+    call_payload: Final = GENERATE_KEY_HELPER_PAYLOAD_ADAPTER.validate_python(data_json, extra="forbid")
     _validate_key_alias_format(key_alias=call_payload.get("key_alias"))
 
     # Reject custom key values if disabled by admin
@@ -3701,7 +3725,7 @@ async def _process_single_key_update(
     user_api_key_cache: UserApiKeyCache,
     proxy_logging_obj: ProxyLogging,
     llm_router: Router | None,
-    user_custom_key_update: Callable | None = None,
+    user_custom_key_update: Callable[..., Awaitable[Mapping[str, object]]] | None = None,
     existing_key_row: LiteLLM_VerificationToken | None = None,
     user_custom_key_policy: Callable[..., Awaitable[Mapping[str, object]]] | None = None,
 ) -> dict[str, object]:
@@ -5652,14 +5676,11 @@ def _check_model_access_group(models: list[str] | None, llm_router: Router | Non
     return True
 
 
-_NO_METADATA: Final[Mapping[str, object]] = MappingProxyType({})
-
-
 def metadata_json_with_limits(
-    metadata: Mapping[str, object] | None,
+    metadata: Mapping[str, object] | Mapping[object, object] | None,
     *,
-    model_rpm_limit: Mapping[str, object] | None,
-    model_tpm_limit: Mapping[str, object] | None,
+    model_rpm_limit: Mapping[str, object] | Mapping[object, object] | None,
+    model_tpm_limit: Mapping[str, object] | Mapping[object, object] | None,
     mcp_rpm_limit: Mapping[str, int] | None,
     tag_rpm_limit: Mapping[str, int] | None,
     guardrails: Sequence[str] | None,
@@ -5683,17 +5704,17 @@ def metadata_json_with_limits(
     )
     if metadata is None and not limits:
         return json.dumps(None)
-    merged: Final = {**(metadata or _NO_METADATA), **dict(limits)}
+    merged: Final = {key: value for key, value in (*(() if metadata is None else metadata.items()), *limits)}
     return json.dumps(encrypt_callback_vars(merged, logging_references_approved=logging_references_approved))
 
 
 async def generate_key_helper_fn(
     request_type: Literal["user", "key"],  # identifies if this request is from /user/new or /key/generate
     duration: str | None = None,
-    models: list = [],
-    aliases: dict = {},
-    config: dict = {},
-    spend: float = 0.0,
+    models: list[object] | None = [],
+    aliases: Mapping[str, object] | Mapping[object, object] | None = {},
+    config: Mapping[str, object] | Mapping[object, object] | None = {},
+    spend: float | None = 0.0,
     key_max_budget: float | None = None,  # key_max_budget is used to Budget Per key
     key_budget_duration: str | None = None,
     budget_id: str | float | None = None,  # budget id <-> LiteLLM_BudgetTable
@@ -5711,24 +5732,24 @@ async def generate_key_helper_fn(
     user_email: str | None = None,
     user_role: str | None = None,
     max_parallel_requests: int | None = None,
-    metadata: dict | None = {},
+    metadata: Mapping[str, object] | Mapping[object, object] | None = {},
     tpm_limit: int | None = None,
     rpm_limit: int | None = None,
     tpd_limit: int | None = None,
     query_type: Literal["insert_data", "update_data"] = "insert_data",
-    update_key_values: dict | None = None,
+    update_key_values: Mapping[str, object] | None = None,
     key_alias: str | None = None,
     allowed_cache_controls: list | None = [],
-    permissions: dict | None = {},
-    model_max_budget: dict | None = {},
-    budget_fallbacks: dict | None = None,
-    model_rpm_limit: dict | None = None,
-    model_tpm_limit: dict | None = None,
-    mcp_rpm_limit: dict | None = None,
-    tag_rpm_limit: dict | None = None,
-    guardrails: list | None = None,
-    policies: list | None = None,
-    prompts: list | None = None,
+    permissions: Mapping[str, object] | Mapping[object, object] | None = {},
+    model_max_budget: Mapping[str, object] | Mapping[object, object] | None = {},
+    budget_fallbacks: Mapping[str, object] | None = None,
+    model_rpm_limit: Mapping[str, object] | Mapping[object, object] | None = None,
+    model_tpm_limit: Mapping[str, object] | Mapping[object, object] | None = None,
+    mcp_rpm_limit: Mapping[str, int] | None = None,
+    tag_rpm_limit: Mapping[str, int] | None = None,
+    guardrails: Sequence[str] | None = None,
+    policies: Sequence[str] | None = None,
+    prompts: Sequence[str] | None = None,
     teams: list | None = None,
     organization_id: str | None = None,
     project_id: str | None = None,
@@ -5854,7 +5875,7 @@ async def generate_key_helper_fn(
             # Only when supplied: the SSO and default-key callers reach this with the
             # empty default, and writing that would clear an existing user's budgets.
             user_data["model_max_budget"] = model_max_budget_json
-        key_data: Final = {
+        key_data: Final[dict[str, object]] = {
             "token": token,
             "key_alias": key_alias,
             "expires": expires,
@@ -5929,8 +5950,9 @@ async def generate_key_helper_fn(
                 # If it's not valid JSON/YAML, keep as is or set to empty dict
                 saved_token["router_settings"] = {}
 
-        if saved_token.get("expires", None) is not None and isinstance(saved_token["expires"], datetime):
-            saved_token["expires"] = saved_token["expires"].isoformat()
+        saved_expires: Final = saved_token.get("expires")
+        if isinstance(saved_expires, datetime):
+            saved_token["expires"] = saved_expires.isoformat()
         if prisma_client is not None:
             if table_name is None or table_name == "user":  # do not auto-create users for `/key/generate`
                 ## CREATE USER (If necessary)
@@ -5945,7 +5967,7 @@ async def generate_key_helper_fn(
                     if user_row is None:
                         raise Exception("Failed to create user")
                     ## use default user model list if no key-specific model list provided
-                    if len(user_row.models) > 0 and len(key_data["models"]) == 0:
+                    if user_row.models and models == []:
                         key_data["models"] = user_row.models
                 elif query_type == "update_data":
                     user_row = await prisma_client.update_data(
@@ -6137,7 +6159,7 @@ async def delete_verification_tokens(
     user_api_key_cache: UserApiKeyCache,
     user_api_key_dict: UserAPIKeyAuth,
     litellm_changed_by: str | None = None,
-) -> tuple[dict | None, list[LiteLLM_VerificationToken]]:
+) -> tuple[dict[str, object] | None, list[LiteLLM_VerificationToken]]:
     """
     Helper that deletes the list of tokens from the database
 
@@ -6366,7 +6388,7 @@ async def delete_key_aliases(
     prisma_client: PrismaClient,
     user_api_key_dict: UserAPIKeyAuth,
     litellm_changed_by: str | None = None,
-) -> tuple[dict | None, list[LiteLLM_VerificationToken]]:
+) -> tuple[dict[str, object] | None, list[LiteLLM_VerificationToken]]:
     _keys_being_deleted: Final = await _prisma_table(VerificationTokenRepository(prisma_client)).find_many(
         where={"key_alias": {"in": key_aliases}}
     )
@@ -8811,19 +8833,18 @@ async def _can_user_query_key_info(
     Helper to check if the user has access to the key's info
     """
     if (
-        (
-            user_api_key_dict.user_role == LitellmUserRoles.PROXY_ADMIN.value
-            or user_api_key_dict.user_role == LitellmUserRoles.PROXY_ADMIN_VIEW_ONLY.value
-        )
-        or (user_api_key_dict.impersonated_by is None and user_api_key_dict.api_key == key)
-        or (key_info.user_id and key_info.user_id == user_api_key_dict.user_id)
-        or await TeamMemberPermissionChecks.user_belongs_to_keys_team(
-            user_api_key_dict=user_api_key_dict,
-            existing_key_row=key_info,
-        )
-    ):
+        user_api_key_dict.user_role == LitellmUserRoles.PROXY_ADMIN.value
+        or user_api_key_dict.user_role == LitellmUserRoles.PROXY_ADMIN_VIEW_ONLY.value
+    ) or (user_api_key_dict.impersonated_by is None and user_api_key_dict.api_key == key):
         return True
-    return False
+    if user_api_key_dict.is_team_service_account:
+        return False
+    if key_info.user_id and key_info.user_id == user_api_key_dict.user_id:
+        return True
+    return await TeamMemberPermissionChecks.user_belongs_to_keys_team(
+        user_api_key_dict=user_api_key_dict,
+        existing_key_row=key_info,
+    )
 
 
 async def test_key_logging(
@@ -9008,7 +9029,7 @@ async def _enforce_unique_key_alias(
             )
 
 
-def validate_model_max_budget(model_max_budget: dict | None) -> None:
+def validate_model_max_budget(model_max_budget: Mapping[str, object] | Mapping[object, object] | None) -> None:
     """
     Validate the model_max_budget is GenericBudgetConfigType + enforce user has an enterprise license
 
@@ -9016,26 +9037,23 @@ def validate_model_max_budget(model_max_budget: dict | None) -> None:
         Exception: If model_max_budget is not a valid GenericBudgetConfigType
     """
     try:
-        if model_max_budget is None:
+        if not model_max_budget:
             return
-        if len(model_max_budget) == 0:
-            return
-        if model_max_budget is not None:
-            from litellm.proxy.proxy_server import CommonProxyErrors, premium_user
+        from litellm.proxy.proxy_server import CommonProxyErrors, premium_user
 
-            if premium_user is not True:
-                raise ValueError(
-                    f"You must have an enterprise license to set model_max_budget. {CommonProxyErrors.not_premium_user.value}"
-                )
-            for _model, _budget_info in model_max_budget.items():
-                assert isinstance(_model, str)
-
-                # Normalize to dict (Pydantic may already parse nested values as BudgetConfig)
-                _info = _budget_info.model_dump() if hasattr(_budget_info, "model_dump") else dict(_budget_info)
-                # /CRUD endpoints can pass budget_limit as a string, so we need to convert it to a float
-                if "budget_limit" in _info:
-                    _info["budget_limit"] = float(_info["budget_limit"])
-                BudgetConfig(**_info)
+        if premium_user is not True:
+            raise ValueError(
+                f"You must have an enterprise license to set model_max_budget. {CommonProxyErrors.not_premium_user.value}"
+            )
+        for model, budget_info in model_max_budget.items():
+            assert isinstance(model, str)
+            raw = (
+                budget_info.model_dump()
+                if has_attributes(budget_info, _KeyRowDumpable, "model_dump")
+                else dict_from_pairs(budget_info)
+            )
+            budget_limit = {"budget_limit": float_of(raw["budget_limit"])} if "budget_limit" in raw else {}
+            BudgetConfig.model_validate(dict((*raw.items(), *budget_limit.items())))
     except Exception as e:
         raise ValueError(
             f"Invalid model_max_budget: {e}. Example of valid model_max_budget: https://docs.litellm.ai/docs/proxy/users"

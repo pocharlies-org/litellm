@@ -19,6 +19,7 @@ from litellm.llms.custom_httpx.http_handler import (
     get_async_httpx_client,
     get_httpx_client,
 )
+from litellm.types.llms.openai import AllMessageValues
 from litellm.types.utils import ModelResponse
 from litellm.utils import CustomStreamWrapper
 
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from botocore.awsrequest import HTTPHeaders
 
 _REQUEST_IDENTITY: Final = TypeAdapter(Mapping[str, object])
+_BETA_HEADER_VALUE: Final = TypeAdapter(str | None)
 
 
 def make_sync_call(
@@ -45,7 +47,7 @@ def make_sync_call(
     headers: "HTTPHeaders | Mapping[str, str]",
     data: str,
     model: str,
-    messages: list,
+    messages: list[AllMessageValues],
     logging_obj: LiteLLMLoggingObject,
     json_mode: bool | None = False,
     fake_stream: bool = False,
@@ -122,18 +124,18 @@ class BedrockConverseLLM(BaseAWSLLM):
     async def async_streaming(
         self,
         model: str,
-        messages: list,
+        messages: list[AllMessageValues],
         api_base: str,
         model_response: ModelResponse,
         timeout: float | httpx.Timeout | None,
         encoding: object,
         logging_obj: LiteLLMLoggingObject,
         stream: object,
-        optional_params: dict,
+        optional_params: dict[str, object],
         litellm_params: dict,
         credentials: Credentials | None,
         logger_fn: object = None,
-        headers={},
+        headers: dict[str, object] = {},
         client: AsyncHTTPHandler | None = None,
         fake_stream: bool = False,
         json_mode: bool | None = False,
@@ -197,18 +199,18 @@ class BedrockConverseLLM(BaseAWSLLM):
     async def async_completion(
         self,
         model: str,
-        messages: list,
+        messages: list[AllMessageValues],
         api_base: str,
         model_response: ModelResponse,
         timeout: float | httpx.Timeout | None,
         encoding: object,
         logging_obj: LiteLLMLoggingObject,
         stream: object,
-        optional_params: dict,
+        optional_params: dict[str, object],
         litellm_params: dict,
         credentials: Credentials | None,
         logger_fn: object = None,
-        headers: dict = {},
+        headers: dict[str, object] = {},
         client: AsyncHTTPHandler | None = None,
         api_key: str | None = None,
         skip_pre_call_logging: bool = False,
@@ -296,7 +298,7 @@ class BedrockConverseLLM(BaseAWSLLM):
     def completion(
         self,
         model: str,
-        messages: list,
+        messages: list[AllMessageValues],
         api_base: str | None,
         custom_prompt_dict: Mapping[str, object],
         model_response: ModelResponse,
@@ -305,9 +307,9 @@ class BedrockConverseLLM(BaseAWSLLM):
         optional_params: dict,
         acompletion: bool,
         timeout: float | httpx.Timeout | None,
-        litellm_params: dict,
+        litellm_params: dict[str, object],
         logger_fn: object = None,
-        extra_headers: dict | None = None,
+        extra_headers: dict[str, object] | None = None,
         client: AsyncHTTPHandler | HTTPHandler | None = None,
         api_key: str | None = None,
     ):
@@ -392,12 +394,16 @@ class BedrockConverseLLM(BaseAWSLLM):
         )
 
         ## COMPLETION CALL
-        headers = {"Content-Type": "application/json"}
-        if extra_headers is not None:
-            headers = {"Content-Type": "application/json", **extra_headers}
-
-        # Filter beta headers in HTTP headers before making the request
-        headers = update_headers_with_filtered_beta(headers=headers, provider="bedrock_converse")
+        supplied_headers: Final = extra_headers or {}
+        beta_header: Final = _BETA_HEADER_VALUE.validate_python(supplied_headers.get("anthropic-beta"), strict=True)
+        filtered_beta_header: Final = update_headers_with_filtered_beta(
+            headers={} if beta_header is None else {"anthropic-beta": beta_header}, provider="bedrock_converse"
+        )
+        headers: Final[dict[str, object]] = {
+            "Content-Type": "application/json",
+            **{name: value for name, value in supplied_headers.items() if name != "anthropic-beta"},
+            **filtered_beta_header,
+        }
 
         ### ROUTING (ASYNC, STREAMING, SYNC)
         if acompletion:

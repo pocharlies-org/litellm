@@ -10,11 +10,32 @@ import httpx
 import pytest
 
 import litellm
-from litellm.llms.chatgpt.realtime import ChatGPTRealtime
+from litellm.llms.chatgpt.realtime import ChatGPTRealtime, ChatGPTRealtimeHTTPConfig
 from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
+from litellm.llms.openai.realtime.http_transformation import OpenAIRealtimeHTTPConfig
 from litellm.types.router import GenericLiteLLMParams
 
 pytestmark = pytest.mark.usefixtures("local_model_cost_map")
+
+
+def test_validate_environment_forwards_only_allowed_string_headers_with_oauth(chatgpt_tokens):
+    config: OpenAIRealtimeHTTPConfig = ChatGPTRealtimeHTTPConfig(GenericLiteLLMParams(chatgpt_token_dir=chatgpt_tokens))
+    headers = config.validate_environment(
+        headers={
+            "Authorization": "Bearer caller-token",
+            "X-Session-ID": "test-session",
+            "OpenAI-Beta": False,
+            "X-Unrelated": "ignored",
+        },
+        model="gpt-realtime-1.5",
+        api_key="caller-key",
+    )
+
+    assert headers["Authorization"] == "Bearer test-token-default"
+    assert headers["Content-Type"] == "application/json"
+    assert headers["x-session-id"] == "test-session"
+    assert "openai-beta" not in headers
+    assert "x-unrelated" not in headers
 
 
 @pytest.mark.asyncio
@@ -483,8 +504,6 @@ def test_realtime_unknown_model_keeps_standard_endpoint(chatgpt_tokens, local_mo
 @pytest.mark.parametrize("env_name", ["CHATGPT_API_BASE", "OPENAI_CHATGPT_API_BASE"])
 @pytest.mark.parametrize("api_base", [None, "https://deployment.example/codex"])
 def test_realtime_routes_use_configured_gateway(monkeypatch, env_name, api_base, chatgpt_tokens):
-    from litellm.llms.chatgpt.realtime import ChatGPTRealtimeHTTPConfig
-
     monkeypatch.delenv("CHATGPT_API_BASE", raising=False)
     monkeypatch.delenv("OPENAI_CHATGPT_API_BASE", raising=False)
     monkeypatch.setenv(env_name, "https://gateway.example/codex/")

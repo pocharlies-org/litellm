@@ -194,8 +194,8 @@ class HostedVLLMChatConfig(OpenAIGPTConfig):
 
     def map_openai_params(
         self,
-        non_default_params: dict,
-        optional_params: dict,
+        non_default_params: dict[str, object],
+        optional_params: dict[str, object],
         model: str,
         drop_params: bool,
     ) -> dict:
@@ -237,7 +237,7 @@ class HostedVLLMChatConfig(OpenAIGPTConfig):
         ],  # mutable-ok: framework contract requires mutable request or response containers
         optional_params: dict[str, object],  # mutable-ok: provider request contract
         litellm_params: dict[str, object],  # mutable-ok: provider request contract
-        headers: dict[str, str],  # mutable-ok: framework contract requires mutable request or response containers
+        headers: dict[str, object],  # mutable-ok: framework contract requires mutable request or response containers
     ) -> dict[str, object]:  # mutable-ok: framework contract requires mutable request or response containers
         thinking_disabled: Final = optional_params.pop(_THINKING_DISABLED_MARKER, False) is True
         request_optional_params: Final = (
@@ -264,7 +264,7 @@ class HostedVLLMChatConfig(OpenAIGPTConfig):
         messages: list[AllMessageValues],  # mutable-ok: provider request contract
         optional_params: dict[str, object],  # mutable-ok: provider request contract
         litellm_params: dict[str, object],  # mutable-ok: provider request contract
-        headers: dict[str, str],  # mutable-ok: provider request contract
+        headers: dict[str, object],  # mutable-ok: provider request contract
     ) -> dict[str, object]:  # mutable-ok: provider request contract
         thinking_disabled: Final = optional_params.pop(_THINKING_DISABLED_MARKER, False) is True
         request_optional_params: Final = (

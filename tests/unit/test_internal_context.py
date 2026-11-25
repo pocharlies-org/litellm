@@ -46,6 +46,8 @@ _CACHE_PARAMETER_HELPERS: Final = frozenset(
 # ``redis_cache``, a ``local_only=True`` call, the client / logger / tool-name caches), so no Redis span exists.
 _IN_MEMORY_ONLY_CALLERS: Final = frozenset(
     {
+        # The LazyMCP catalog uses its own worker-local InMemoryCache.
+        "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/mcp.py",
         "litellm/integrations/datadog/datadog_team_handler.py",
         "litellm/integrations/humanloop.py",
         "litellm/integrations/langfuse/langfuse_handler.py",
@@ -59,7 +61,9 @@ _IN_MEMORY_ONLY_CALLERS: Final = frozenset(
         "litellm/litellm_core_utils/specialty_caches/dynamic_logging_cache.py",
         "litellm/litellm_core_utils/specialty_caches/service_trace_id_cache.py",
         "litellm/llms/azure/common_utils.py",
+        "litellm/llms/base_llm/auth/provider_oauth.py",
         "litellm/llms/bedrock/base_aws_llm.py",
+        "litellm/llms/bedrock/model_listing.py",
         "litellm/llms/custom_httpx/http_handler.py",
         "litellm/llms/databricks/common_utils.py",
         "litellm/llms/gigachat/authenticator.py",

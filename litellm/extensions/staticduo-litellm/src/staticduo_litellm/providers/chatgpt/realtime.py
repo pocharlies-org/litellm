@@ -76,13 +76,14 @@ def realtime_call_headers(params: GenericLiteLLMParams) -> dict[str, str]:  # mu
 
 
 def realtime_headers(
-    params: GenericLiteLLMParams, headers: Mapping[str, str], extra_headers: Mapping[str, object] | None = None
+    params: GenericLiteLLMParams, headers: Mapping[str, object], extra_headers: Mapping[str, object] | None = None
 ) -> dict[str, str]:  # mutable-ok: HTTP handler header contract
     forwarded: Final = MappingProxyType(
         {
             key.lower(): value
             for key, value in headers.items()
-            if key.lower() in ("openai-alpha", "openai-beta", "x-session-id", "x-oai-attestation")
+            if isinstance(value, str)
+            and key.lower() in ("openai-alpha", "openai-beta", "x-session-id", "x-oai-attestation")
         }
     )
     return {
@@ -277,10 +278,10 @@ class ChatGPTRealtimeHTTPConfig(OpenAIRealtimeHTTPConfig):
 
     def validate_environment(
         self,
-        headers: Mapping[str, str],
+        headers: Mapping[str, object],
         model: str,
         api_key: str | None = None,
-    ) -> dict[str, str]:  # mutable-ok: HTTP handler header contract
+    ) -> dict[str, object]:  # mutable-ok: HTTP handler header contract
         return {
             **realtime_headers(self._params, headers),
             "Content-Type": "application/json",
