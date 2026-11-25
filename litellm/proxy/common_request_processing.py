@@ -1639,6 +1639,12 @@ def _anthropic_late_failure_frames(exc: Exception) -> tuple[str, ...]:
 
 
 def _responses_late_failure_frames(exc: Exception) -> tuple[str, ...]:
+    from litellm.llms.chatgpt.capacity_retry import CodexCapacityError
+
+    if isinstance(exc, CodexCapacityError):
+        return (ResponsesStreamErrorState().format_error(exc.error_fields),)
+    if isinstance(exc, CodexCapacityProxyException):
+        return (exc.sse_frame(),)
     if isinstance(exc, ModifyResponseException):
         return tuple(chunk.decode() for chunk in OpenAIResponsesHandler().build_block_sse_chunks(exc))
     return _responses_error_frames(sse_error_payload(exc)[1])
@@ -1662,6 +1668,19 @@ ANTHROPIC_LATE_SSE_FRAMING: Final = LateSseFraming(
 RESPONSES_LATE_SSE_FRAMING: Final = LateSseFraming(
     failure=_responses_late_failure_frames, body=_responses_late_body_frames
 )
+
+
+class CodexCapacityProxyException(OverloadedProxyException):
+    def sse_frame(self) -> str:
+        return ResponsesStreamErrorState().format_error(
+            {"type": self.type, "code": "server_is_overloaded", "message": self.message}
+        )
+
+    def as_stream(self) -> StreamingResponse:
+        async def body() -> AsyncGenerator[str, None]:
+            yield self.sse_frame()
+
+        return StreamingResponse(body(), media_type="text/event-stream", headers=_sse_stream_headers(self.headers))
 
 
 @dataclass(frozen=True, slots=True)
@@ -4073,7 +4092,11 @@ class ProxyBaseLLMRequestProcessing:
                 llm_responses: Final = asyncio.gather(*tasks)
                 try:
                     try:
-                        if general_settings.get("cancel_on_disconnect", False):
+                        from litellm.llms.chatgpt.capacity_retry import CodexCapacityRetry
+
+                        if general_settings.get("cancel_on_disconnect", False) or (
+                            route_type == "aresponses" and CodexCapacityRetry.configured() is not None
+                        ):
                             responses = await await_llm_call_cancelling_on_disconnect(request, llm_responses)
                         else:
                             responses = await llm_responses
@@ -5507,6 +5530,14 @@ class ProxyBaseLLMRequestProcessing:
             strip_bug_report_notice(client_message) if isinstance(client_message, str) else error_msg
         )
         provider_specific_fields: Final = relayed_provider_specific_fields(failure)
+        from litellm.llms.chatgpt.capacity_retry import CodexCapacityError
+
+        if isinstance(failure, CodexCapacityError):
+            raise CodexCapacityProxyException(
+                message=redacted_client_message,
+                headers=cast(dict[str, str], safe_headers),  # cast-ok: ProxyException coerces header values
+                provider_specific_fields=None,
+            )
         if self.route_type in _OPENAI_OVERLOAD_ROUTE_TYPES and is_provider_overload(failure):
             raise OverloadedProxyException(
                 message=redacted_client_message,

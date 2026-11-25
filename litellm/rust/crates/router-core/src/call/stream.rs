@@ -311,9 +311,10 @@ impl Router {
         origin: &StreamOrigin,
         failure: &AttemptError,
     ) -> Option<TakeOver<'_>> {
-        if failure
-            .status
-            .is_some_and(|status| !should_retry_status(status))
+        if failure.codex_capacity()
+            || failure
+                .status
+                .is_some_and(|status| !should_retry_status(status))
         {
             return None;
         }

@@ -307,6 +307,15 @@ def provider_error(error: BaseException) -> BaseException:
     return error
 
 
+def codex_capacity_error(error: BaseException | None) -> Exception | None:
+    from litellm.llms.chatgpt.capacity_retry import CodexCapacityError
+
+    current = error  # rebind-ok: unwrap only the router's mid-stream envelope
+    while isinstance(current, MidStreamFallbackError) and current.original_exception is not None:
+        current = current.original_exception
+    return current if isinstance(current, CodexCapacityError) else None
+
+
 def _record_in_background(recording: Coroutine[object, object, object]) -> "asyncio.Task[None]":
     """Run a recording through the core's async cache driver without holding up the stream, as litellm
     schedules its stream logging."""
@@ -585,6 +594,11 @@ def _failure_message(
 def _raise_stream_failure(
     attempt: StreamAttempt, error: Exception, before_content: bool, trigger_message: str | None = None
 ) -> NoReturn:
+    capacity: Final = codex_capacity_error(error)
+    if capacity is not None:
+        if capacity is error:
+            raise error
+        raise capacity from error
     surfaced: Final = provider_error(error)
     message: Final = _failure_message(attempt, error, surfaced, trigger_message) if before_content else None
     if message is not None and hasattr(surfaced, "message"):
@@ -1971,6 +1985,11 @@ def wrap_responses_stream(  # noqa: C901  # one function per Python wrapper it p
             for held_event in held:
                 yield held_event
         except (MidStreamFallbackError, litellm_exceptions.ContextWindowExceededError) as stream_error:
+            capacity: Final = codex_capacity_error(stream_error)
+            if capacity is not None:
+                for held_event in held:
+                    yield held_event
+                raise capacity from stream_error
             # no frame local for the error: its traceback holds this frame, so one would pin the request
             if response_id_exposed:
                 _raise_released_stream_error(
@@ -2118,6 +2137,11 @@ async def _responses_recover_stream_error(
             async for retried_item in _responses_yield_retried(retried, wrapper_ref, attempt.explain_failure):
                 yield retried_item
             return
+        capacity_after_retry: Final = codex_capacity_error(retried)
+        if capacity_after_retry is not None:
+            for held_event in held:
+                yield held_event
+            raise capacity_after_retry
         if retried is not trigger:
             last_error = _stream_pre_content_error(  # rebind-ok: the retry failed again, so its failure is the newest
                 retried if isinstance(retried, Exception) else e, e.model or "", e.llm_provider

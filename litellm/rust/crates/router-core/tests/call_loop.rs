@@ -4270,6 +4270,110 @@ fn queue_rejected() -> AttemptError {
     rejected
 }
 
+fn codex_capacity() -> AttemptError {
+    let mut error = failure(FailureKind::ServiceUnavailable, 503);
+    error.classes = vec![
+        "CodexCapacityError".into(),
+        "ServiceUnavailableError".into(),
+    ];
+    error
+}
+
+#[rstest]
+#[case::weighted_pool(config(), "a")]
+#[case::ordered_pool(tiers(true), "p")]
+#[tokio::test]
+async fn codex_capacity_keeps_the_selected_deployment_without_cooling_it(
+    #[case] models: RouterConfig,
+    #[case] primary_id_prefix: &str,
+) {
+    let host = Arc::new(ScriptedHost::failing("primary", vec![codex_capacity()]));
+    let router = router(
+        models,
+        json!({
+            "num_retries": 3,
+            "enable_weighted_failover": true,
+            "retry_policy": {"ServiceUnavailableErrorRetries": 3},
+            "allowed_fails": 0,
+            "fallbacks": [{"primary": ["backup"]}],
+        }),
+        host.clone(),
+    );
+    let result = router.call(Op::from("aresponses"), request()).await;
+
+    assert!(
+        matches!(result, Err(Error::Attempt { failure, .. }) if failure.is_a("CodexCapacityError"))
+    );
+    let selected = host.selected();
+    assert_eq!((selected.len(), host.retries()), (1, 0));
+    assert!(selected[0].starts_with(primary_id_prefix));
+    let outcomes = router
+        .health()
+        .outcomes_this_minute(&selected[0])
+        .await
+        .unwrap();
+    assert_eq!(outcomes.fails, 0);
+    assert!(
+        router
+            .health()
+            .active_cooldowns(&selected)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn codex_capacity_on_a_fallback_is_returned_before_the_next_hop() {
+    let host = Arc::new(ScriptedHost::scripted(vec![
+        ("primary", vec![server_error()]),
+        ("backup", vec![codex_capacity()]),
+    ]));
+    let router = router(
+        tiers(false),
+        json!({"num_retries": 0, "fallbacks": [{"primary": ["backup", "context"]}]}),
+        host.clone(),
+    );
+    let result = router.call(Op::from("aresponses"), request()).await;
+
+    assert!(
+        matches!(result, Err(Error::Attempt { failure, .. }) if failure.is_a("CodexCapacityError"))
+    );
+    assert_eq!(host.selected(), ["p1", "b1"]);
+}
+
+#[rstest]
+#[case::codex_capacity(codex_capacity(), false, 0)]
+#[case::ordinary_unavailable(failure(FailureKind::ServiceUnavailable, 503), true, 1)]
+#[tokio::test]
+async fn a_stream_capacity_failure_neither_takes_over_nor_counts_toward_cooldown(
+    #[case] failure: AttemptError,
+    #[case] takes_over: bool,
+    #[case] health_failures: u64,
+) {
+    let host = Arc::new(ScriptedHost::default());
+    let router = router(lone(plain()), falling_back(2), host);
+    let taken = router
+        .take_over(request(), origin_on("p1"), failure.clone())
+        .await;
+    assert_eq!(taken.is_some(), takes_over);
+
+    router
+        .report_failure("p1", &failure, FailureReport::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        router
+            .health()
+            .outcomes_this_minute("p1")
+            .await
+            .unwrap()
+            .fails,
+        health_failures,
+    );
+}
+
 fn event_count(host: &ScriptedHost, name: &str) -> usize {
     host.events
         .lock()

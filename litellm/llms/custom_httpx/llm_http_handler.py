@@ -3694,17 +3694,50 @@ class BaseLLMHTTPHandler:
             call_type=CallTypes.responses.value,
         )
 
-        try:
-            if is_stream_request:
-                response = await async_httpx_client.post(
-                    url=api_base,
-                    headers=headers,
-                    timeout=timeout or float(response_api_optional_request_params.get("timeout", 0)),
-                    stream=stream,
-                    logging_obj=logging_obj,
-                    **body_kwargs,
-                )
+        from litellm.llms.chatgpt.capacity_retry import (
+            CODEX_NO_CAPACITY_REPLAY,
+            CapacityResponse,
+            CodexCapacityError,
+            CodexCapacityRetry,
+            has_codex_continuation,
+            recover_codex_capacity,
+        )
 
+        capacity_policy: Final = CodexCapacityRetry.configured() if custom_llm_provider == "chatgpt" else None
+        try:
+            typed_request_params: Final = _JSON_OBJECT.validate_python(response_api_optional_request_params)
+            request_timeout: Final = timeout or _timeout_param(typed_request_params)
+            post: Final = require_attributes(async_httpx_client, _AsyncHttpVerbs, "post").post
+            send: Final = partial(
+                post,
+                url=api_base,
+                headers=headers,
+                timeout=request_timeout,
+                stream=stream,
+                logging_obj=logging_obj,
+                **body_kwargs,
+            )
+            capacity_response: Final = (
+                await recover_codex_capacity(
+                    send,
+                    capacity_policy,
+                    model=model,
+                    stream=stream,
+                    data=_JSON_OBJECT.validate_python(data),
+                    headers=_JSON_OBJECT.validate_python(headers),
+                    timeout=request_timeout,
+                    allow_replay=not (
+                        has_codex_continuation(typed_request_params)
+                        or has_codex_continuation(extra_body or {})
+                        or (litellm_metadata or {}).get(CODEX_NO_CAPACITY_REPLAY) is True
+                    ),
+                )
+                if capacity_policy is not None
+                else CapacityResponse(await send())
+            )
+            response: Final = capacity_response.response
+
+            if is_stream_request:
                 if caller_requested_stream:
                     if fake_stream is True:
                         return replay_as_stream(response=response)
@@ -3722,17 +3755,12 @@ class BaseLLMHTTPHandler:
                             custom_llm_provider=custom_llm_provider,
                             request_data=request_context,
                             call_type=CallTypes.responses.value,
+                            codex_capacity_enabled=capacity_policy is not None,
+                            decoded_events=capacity_response.events,
                         )
                 await response.aread()
-            else:
-                response = await async_httpx_client.post(
-                    url=api_base,
-                    headers=headers,
-                    timeout=timeout or float(response_api_optional_request_params.get("timeout", 0)),
-                    logging_obj=logging_obj,
-                    **body_kwargs,
-                )
-
+        except CodexCapacityError:
+            raise
         except Exception as e:
             raise self._handle_error(
                 e=e,

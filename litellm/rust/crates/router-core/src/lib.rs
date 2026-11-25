@@ -318,7 +318,8 @@ impl Core {
         report: &FailureReport,
     ) -> Result<Option<std::time::Duration>, Error> {
         let health = Health::new(cache, self.clock.clone());
-        if !report.uncounted && !failure.outside_deployment {
+        let counts_failure = !failure.outside_deployment && !failure.codex_capacity();
+        if !report.uncounted && counts_failure {
             health.count_failure(id).await?;
         }
         let Some(deployment) = snapshot.registry.deployment(id) else {
@@ -329,7 +330,7 @@ impl Core {
                 .count_failed_request(&deployment, report.usage_model.as_deref())
                 .await?;
         }
-        if failure.outside_deployment {
+        if !counts_failure {
             return Ok(None);
         }
         // An empty status is no cooldown (`_is_cooldown_required`), unless the deployment's
