@@ -1957,11 +1957,16 @@ async def _client_async_logging_helper(
         )
 
 
-def _get_wrapper_num_retries(kwargs: dict[str, object], exception: Exception) -> tuple[object, dict[str, object]]:
+def _get_wrapper_num_retries(
+    kwargs: dict[str, object], exception: Exception, *, call_type: str | None = None
+) -> tuple[object, dict[str, object]]:
     """
     Get the number of retries from the kwargs and the retry policy.
     Used for the wrapper functions.
     """
+
+    if call_type == CallTypes.aresponses.value and _is_codex_capacity_error(exception):
+        return 0, kwargs
 
     num_retries = kwargs.get("num_retries", None)
     if num_retries is None:
@@ -3057,9 +3062,9 @@ def client(original_function):
 
             retry_call_type: Final = _get_call_type_from_public_name(original_function.__name__)
             num_retries, kwargs = (
-                (0, kwargs)
-                if retry_call_type == CallTypes.aresponses.value and _is_codex_capacity_error(e)
-                else _get_wrapper_num_retries(kwargs=kwargs, exception=e)
+                _get_wrapper_num_retries(  # rebind-ok: reuse the helper's typed view of the same kwargs
+                    kwargs=kwargs, exception=e, call_type=retry_call_type
+                )
             )
             if retry_call_type == CallTypes.acompletion.value:
                 context_window_fallback_dict: Final = kwargs.get("context_window_fallback_dict")

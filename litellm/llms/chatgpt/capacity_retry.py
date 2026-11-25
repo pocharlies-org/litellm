@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from threading import Lock
-from typing import TYPE_CHECKING, Final, Literal, TypeAlias, cast
+from typing import TYPE_CHECKING, Final, Literal, TypeAlias
 
 import anyio
 import httpx
@@ -39,6 +39,7 @@ _EMPTY_LIFECYCLE: Final = frozenset({"response.created", "response.queued", "res
 _MAX_LIFECYCLE_EVENTS: Final = 8
 _MAX_LIFECYCLE_EVENT_CHARS: Final = 32768
 _JSON_OBJECT: Final = TypeAdapter(dict[str, object])
+_OBJECT_SEQUENCE: Final = TypeAdapter(tuple[object, ...])
 _RETRY_UNSAFE_FIELDS: Final = ("store", "previous_response_id", "conversation", "background")
 _CLIENT_TOOLS: Final = frozenset({"function", "custom", "local_shell", "shell", "apply_patch", "tool_search"})
 CODEX_NO_CAPACITY_REPLAY: Final = "_litellm_codex_no_capacity_replay"
@@ -155,7 +156,12 @@ def _record(outcome: _Outcome) -> None:
 
 
 def _obj(value: object) -> Mapping[str, object]:
-    return cast(Mapping[str, object], value) if isinstance(value, Mapping) else {}  # cast-ok: JSON keys are strings
+    if not isinstance(value, Mapping):
+        return {}
+    try:
+        return _JSON_OBJECT.validate_python(value)
+    except ValidationError:
+        return {}
 
 
 def _json_object(raw: str) -> Mapping[str, object]:
@@ -180,14 +186,10 @@ def _is_capacity(error: Mapping[str, object]) -> bool:
         for field in (code, error_type)
     ):
         return False
-    return (
-        code == _CODE
-        or error_type == _CODE
-        or (
-            code in {"", _TYPE}
-            and error_type in {"", "error", "server_error", _TYPE}
-            and _text(error.get("message")).rstrip(".! ") in _CAPACITY_MESSAGES
-        )
+    return _CODE in (code, error_type) or (
+        code in {"", _TYPE}
+        and error_type in {"", "error", "server_error", _TYPE}
+        and _text(error.get("message")).rstrip(".! ") in _CAPACITY_MESSAGES
     )
 
 
@@ -324,7 +326,7 @@ async def _retry_attempt(
 
 
 def _retry_after_seconds(value: str) -> float | None:
-    if not value.isascii() or len(value) > 128 or "\r" in value or "\n" in value:
+    if not value.isascii() or len(value) > 128 or any(char in value for char in "\r\n"):
         return None
     try:
         seconds: Final = float(value)
@@ -352,7 +354,7 @@ def _client_tools_only(tools: object) -> bool:
         return True
     if not isinstance(tools, (list, tuple)):
         return False
-    values: Final = cast(Iterable[object], tools)  # cast-ok: sequence items are inspected independently as object
+    values: Final = _OBJECT_SEQUENCE.validate_python(tools)
     return all(_is_client_tool(tool) for tool in values)
 
 

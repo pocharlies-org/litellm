@@ -285,10 +285,14 @@ async def test_capacity_failure_after_output_does_not_replay(
 async def test_previous_response_id_disables_replay(stream: bool) -> None:
     upstream: Final = Mock(side_effect=[_overloaded(), _completed()])
     async with _client(upstream) as client:
-        with pytest.raises(CodexCapacityError, match=_PUBLIC_CAPACITY_MESSAGE):
+
+        async def request_and_consume() -> None:
             result: Final = await _request(client, stream=stream, previous_response_id="resp_prior")
             assert isinstance(result, BaseResponsesAPIStreamingIterator)
-            await _events(result)
+            _ = await _events(result)
+
+        with pytest.raises(CodexCapacityError, match=_PUBLIC_CAPACITY_MESSAGE):
+            await request_and_consume()
     assert upstream.call_count == 1
     assert json.loads(upstream.call_args.args[0].content)["previous_response_id"] == "resp_prior"
 

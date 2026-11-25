@@ -637,7 +637,8 @@ async def responses_api(
                 version=version,
             )
         except CodexCapacityProxyException as capacity:
-            if data.get("stream") is True:
+            request_data: Final = cast(Mapping[str, object], data)  # cast-ok: read_request_body returns str-keyed data
+            if request_data.get("stream") is True:
                 return capacity.as_stream()
             raise
 

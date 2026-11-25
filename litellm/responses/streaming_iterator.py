@@ -4041,7 +4041,7 @@ class ManagedResponsesWebSocketHandler:
         async def receive() -> str | None:
             try:
                 return await self.websocket.receive_text()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001  # the WebSocket adapter exposes transport-specific disconnect errors
                 verbose_logger.debug("ManagedResponsesWS: client disconnected: %s", exc)
                 return None
 
@@ -4061,9 +4061,8 @@ class ManagedResponsesWebSocketHandler:
                 _ = await asyncio.gather(turn, next_frame, return_exceptions=True)
 
         first: Final = self.first_message
-        message = (
-            await receive() if first is None else await process_turn(first, None)
-        )  # rebind-ok: next WebSocket frame
+        initial: Final = await receive() if first is None else await process_turn(first, None)
+        message = initial  # rebind-ok: next WebSocket frame
         while message is not None:
             message = await process_turn(message, self.turn_admission)
 

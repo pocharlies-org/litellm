@@ -285,7 +285,7 @@ async def _stream_into_polling_state(
             data["stream"] = True
             data.pop("background", None)
             metadata: Final = data.get("litellm_metadata")
-            data["litellm_metadata"] = {
+            data["litellm_metadata"] = {  # rebind-ok: processor and cancellation logging share the owned payload
                 **(metadata if isinstance(metadata, Mapping) else {}),
                 CODEX_NO_CAPACITY_REPLAY: True,
             }
