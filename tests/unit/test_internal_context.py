@@ -46,6 +46,8 @@ _CACHE_PARAMETER_HELPERS: Final = frozenset(
 # ``redis_cache``, a ``local_only=True`` call, the client / logger / tool-name caches), so no Redis span exists.
 _IN_MEMORY_ONLY_CALLERS: Final = frozenset(
     {
+        # The LazyMCP catalog uses its own worker-local InMemoryCache.
+        "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/mcp.py",
         "litellm/integrations/datadog/datadog_team_handler.py",
         "litellm/integrations/humanloop.py",
         "litellm/integrations/langfuse/langfuse_handler.py",

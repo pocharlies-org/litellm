@@ -10853,7 +10853,9 @@ async def test_no_sso_mcp_sign_in_preserves_the_backend_return_path(
     response: Final = await google_login(request=request, return_to=return_to)
 
     assert (response.status_code, response.headers["location"]) == (303, expected_login_url)
-    cookies: Final = SimpleCookie(response.headers["set-cookie"])
+    cookies: Final = SimpleCookie()
+    for cookie in response.headers.getlist("set-cookie"):
+        cookies.load(cookie)
     return_cookie: Final = cookies["litellm_cp_return_to"]
     assert return_cookie["httponly"] and not return_cookie["domain"]
     request.cookies = {"litellm_cp_return_to": return_cookie.value}

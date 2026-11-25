@@ -653,15 +653,14 @@ def fake_env_vars(monkeypatch):
 
 @pytest.fixture(scope="function")
 def client_no_auth(fake_env_vars):
-    # Assuming litellm.proxy.proxy_server is an object
-    from litellm.proxy.proxy_server import cleanup_router_config_variables
+    from litellm.proxy import proxy_server
 
-    cleanup_router_config_variables()
+    proxy_server.cleanup_router_config_variables()
     filepath = os.path.dirname(os.path.abspath(__file__))
     config_fp = f"{filepath}/test_configs/test_config_no_auth.yaml"
     # initialize can get run in parallel, it sets specific variables for the fast api app, sinc eit gets run in parallel different tests use the wrong variables
-    asyncio.run(initialize(config=config_fp, debug=True))
-    return TestClient(app)
+    asyncio.run(proxy_server.initialize(config=config_fp, debug=True))
+    return TestClient(proxy_server.app)
 
 
 @mock_patch_acompletion()
@@ -3670,11 +3669,13 @@ def test_live_session_accept_failure_releases_reservations(
 
 def _live_session_dependency(name: str) -> Callable[..., object]:
     from fastapi.routing import APIWebSocketRoute
+
+    from litellm.proxy import proxy_server
     from litellm.proxy.realtime_endpoints.live import router as live_router
 
     session_route: Final = next(
         route
-        for route in (*app.routes, *live_router.routes)
+        for route in (*proxy_server.app.routes, *live_router.routes)
         if isinstance(route, APIWebSocketRoute) and route.path in ("/v1/live/sessions", "/sessions")
     )
     model_authorizer: Final = next(
@@ -3689,9 +3690,11 @@ def _override_live_session_authorizer(
     monkeypatch: pytest.MonkeyPatch,
     authorizer: Callable[[WebSocket, str], Awaitable[UserAPIKeyAuth]],
 ) -> None:
+    from litellm.proxy import proxy_server
+
     model_authorizer: Final = _live_session_dependency("live_session_model_authorizer")
     monkeypatch.setitem(
-        app.dependency_overrides,
+        proxy_server.app.dependency_overrides,
         model_authorizer,
         lambda: authorizer,
     )
@@ -3844,7 +3847,8 @@ def test_realtime_websocket_team_alias_selects_restricted_deployment(
     monkeypatch.setattr("websockets.connect", connect)
 
     is_live_session: Final = route == "/v1/live/sessions"
-    with TestClient(app).websocket_connect(route if is_live_session else f"{route}?model={alias}") as websocket:
+    websocket_path: Final = route if is_live_session else f"{route}?model={alias}"
+    with TestClient(proxy_server.app).websocket_connect(websocket_path) as websocket:
         if is_live_session:
             websocket.send_json({"type": "session.start", "session": {"model": alias}})
         with pytest.raises(WebSocketDisconnect):
@@ -4222,7 +4226,7 @@ def test_live_session_releases_the_upgrade_reservation_before_the_frame_reserves
     monkeypatch.setattr(proxy_server, "_release_realtime_budget_reservation", release_budget)
     monkeypatch.setattr(proxy_server, "_release_realtime_max_parallel_slot", no_op)
     upgrade_authorizer: Final = _live_session_dependency("user_api_key_auth_live_websocket")
-    monkeypatch.setitem(app.dependency_overrides, upgrade_authorizer, upgrade_auth)
+    monkeypatch.setitem(proxy_server.app.dependency_overrides, upgrade_authorizer, upgrade_auth)
     _override_live_session_authorizer(monkeypatch, authorize)
 
     with client_no_auth.websocket_connect(
@@ -4350,7 +4354,7 @@ def test_live_session_direct_model_rejects_unauthorized_delegation(
     async def authorize_upgrade() -> UserAPIKeyAuth:
         return upgrade_auth
 
-    monkeypatch.setitem(app.dependency_overrides, upgrade_authorizer, authorize_upgrade)
+    monkeypatch.setitem(proxy_server.app.dependency_overrides, upgrade_authorizer, authorize_upgrade)
     _override_live_session_authorizer(monkeypatch, AsyncMock(return_value=frame_auth))
     delegation: Final = {"type": "responses", "responses": {"model": "gpt-6-astra"}}
 
