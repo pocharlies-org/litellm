@@ -81,6 +81,7 @@ from litellm.proxy.management_endpoints.common_utils import (  # noqa: F401  # l
     validate_semantic_cache_metadata,
 )
 from litellm.proxy.management_endpoints.key_management_endpoints import (  # noqa: F401  # legacy module exports
+    GenerateKeyHelperPayload,
     _check_permissions_caller_permission,  # pyright: ignore[reportPrivateUsage,reportUnusedImport]  # backwards-compatible package export
     check_permissions_caller_permission,
     customer_key_actor,
@@ -152,6 +153,15 @@ router: Final = APIRouter()
 _USER_MODEL_BUDGET_ADAPTER: Final = TypeAdapter(dict[str, float | BudgetConfig])
 _USER_CACHE_INVALIDATION_BATCH_SIZE: Final = 50
 _JSON_VALUE_ADAPTER: Final[TypeAdapter[JsonValue]] = TypeAdapter(JsonValue)
+
+
+@with_config(ConfigDict(extra="forbid", hide_input_in_errors=True))
+class _NewUserKeyPayload(GenerateKeyHelperPayload, total=False):
+    table_name: ReadOnly[Literal["key", "user"] | None]
+    rollover_max_budget: ReadOnly[object]
+
+
+_NEW_USER_KEY_PAYLOAD_ADAPTER: Final = TypeAdapter(_NewUserKeyPayload)
 
 
 _LOCK_ALL_USERS_SQL: Final = (
@@ -277,7 +287,7 @@ def _without_rollover_fields(row: Mapping[str, object]) -> Mapping[str, object]:
     return {key: value for key, value in row.items() if key not in {"rollover_max_budget", "rollover_credit"}}
 
 
-def _update_internal_new_user_params(data_json: dict, data: NewUserRequest) -> dict[str, object]:
+def _update_internal_new_user_params(data_json: dict[str, object], data: NewUserRequest) -> dict[str, object]:
     if "user_id" in data_json and data_json["user_id"] is None:
         data_json["user_id"] = str(uuid.uuid4())
 
@@ -292,12 +302,8 @@ def _update_internal_new_user_params(data_json: dict, data: NewUserRequest) -> d
         for key, value in litellm.default_internal_user_params.items():
             if key == "available_teams":
                 continue
-            elif (
-                key not in data_json
-                or data_json[key] is None
-                or key == "models"
-                and isinstance(data_json[key], list)
-                and len(data_json[key]) == 0
+            if (current := data_json.get(key)) is None or (
+                key == "models" and isinstance(current, list) and not current
             ):
                 data_json[key] = value
 
@@ -696,8 +702,7 @@ async def new_user(
             user_api_key_dict=user_api_key_dict,
         )
 
-        data_json = data.json()
-        data_json = _update_internal_new_user_params(data_json, data)
+        data_json: Final = _update_internal_new_user_params(data.model_dump(), data)
         _validate_new_user_rollover(data_json, data.rollover_max_budget)
         # Persist the requested grants as their own row and link it, mirroring key/team creation.
         # generate_key_helper_fn only forwards object_permission_id, so without this the entitlement
@@ -713,9 +718,10 @@ async def new_user(
             teams = check_if_default_team_set()
         organization_ids: Final = cast(list[str] | None, data_json.pop("organizations", None))
 
+        call_payload: Final = _NEW_USER_KEY_PAYLOAD_ADAPTER.validate_python(data_json)
         response: Final = await generate_key_helper_fn(
             request_type="user",
-            **data_json,
+            **call_payload,
             llm_router=None,
             actor=actor,
             key_writer=None,
@@ -726,7 +732,7 @@ async def new_user(
         # Admin UI Logic
         # Add User to Team and Organization
         # if team_id passed add this user to the team
-        _team_id: Final = data_json.get("team_id", None)
+        _team_id: Final = call_payload.get("team_id")
         if _team_id is not None:
             await _add_user_to_team(
                 user_id=cast(str, response.get("user_id")),

@@ -19,7 +19,7 @@ import os
 import sys
 import time
 import traceback
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Container, Coroutine, Iterable, Mapping, Sequence
 from concurrent import futures
 from dataclasses import dataclass
 from functools import partial
@@ -195,7 +195,7 @@ from litellm.types.litellm_params import (
     prompt_template_applied,
 )
 from litellm.types.llms.openai import AllMessageValues
-from litellm.types.router import GenericLiteLLMParams, validate_litellm_params_strictly
+from litellm.types.router import DeploymentTypedDict, GenericLiteLLMParams, validate_litellm_params_strictly
 from litellm.types.utils import (
     AgenticLoopParams,
     BaseUrlRoutingHint,
@@ -5856,6 +5856,24 @@ def _custom_prompt_template(
     return {model: configured} if configured else {}
 
 
+def _completion_headers(configured_headers: object, extra_headers: Mapping[str, object] | None) -> dict[str, object]:
+    headers: dict[str, object] = (
+        {}
+        if configured_headers is None
+        else dict(cast(Mapping[str, object], configured_headers))  # cast-ok: header keys follow the request contract
+    )
+    if extra_headers is not None:
+        headers.update(extra_headers)
+    # Inject proxy auth headers if configured
+    if litellm.proxy_auth is not None:
+        try:
+            proxy_headers: Final = _proxy_auth_headers(litellm.proxy_auth)
+            headers.update(proxy_headers)
+        except Exception as e:
+            verbose_logger.warning("Failed to get proxy auth headers: %s", e)
+    return headers
+
+
 @tracer.wrap()
 @client
 def completion(
@@ -6052,7 +6070,7 @@ def completion(
             **kwargs,
         )
     api_base = kwargs.get("api_base", None)
-    mock_response: Final[MOCK_RESPONSE_TYPE | None] = kwargs.get("mock_response", None)
+    mock_response: Final = cast(MOCK_RESPONSE_TYPE | None, kwargs.get("mock_response"))  # cast-ok: mock response input
     mock_tool_calls: Final = kwargs.get("mock_tool_calls", None)
     mock_timeout: Final = cast(bool | None, kwargs.get("mock_timeout", None))
     force_timeout: Final = kwargs.get("force_timeout", 600)  ## deprecated
@@ -6068,7 +6086,7 @@ def completion(
         ProviderSpecificHeader | Sequence[ProviderSpecificHeader] | None,
         kwargs.get("provider_specific_header", None),
     )
-    headers = kwargs.get("headers", None) or extra_headers
+    configured_headers: Final = kwargs.get("headers") or extra_headers
 
     ensure_alternating_roles: Final = cast(  # cast-ok: read from untyped kwargs
         bool | None, kwargs.get("ensure_alternating_roles", None)
@@ -6079,16 +6097,7 @@ def completion(
     assistant_continue_message: Final = cast(  # cast-ok: read from untyped kwargs
         ChatCompletionAssistantMessage | None, kwargs.get("assistant_continue_message", None)
     )
-    headers = {} if headers is None else dict(headers)
-    if extra_headers is not None:
-        headers.update(extra_headers)
-    # Inject proxy auth headers if configured
-    if litellm.proxy_auth is not None:
-        try:
-            proxy_headers: Final = _proxy_auth_headers(litellm.proxy_auth)
-            headers.update(proxy_headers)
-        except Exception as e:
-            verbose_logger.warning("Failed to get proxy auth headers: %s", e)
+    headers = _completion_headers(configured_headers, extra_headers)
     num_retries: Final = kwargs.get(
         "num_retries", None
     )  ## alt. param for 'max_retries'. Use this to pass retries w/ instructor.
@@ -6196,7 +6205,10 @@ def completion(
     try:
         if base_url is not None:
             api_base = base_url
-        is_router_call: Final = any("model_group" in (kwargs.get(k) or ()) for k in ("metadata", "litellm_metadata"))
+        is_router_call: Final = any(
+            "model_group" in cast(Container[object], kwargs.get(key) or ())  # cast-ok: metadata is a mapping
+            for key in ("metadata", "litellm_metadata")
+        )
         if is_router_call:
             max_retries = 0
         elif num_retries is not None:
@@ -6210,7 +6222,11 @@ def completion(
                 **{**args, "kwargs": {**kwargs, "fallbacks": fallbacks}}
             )
         if model_list is not None:
-            deployments: Final = [m["litellm_params"] for m in model_list if m["model_name"] == model]
+            deployments: Final = [
+                deployment["litellm_params"]
+                for deployment in cast(Sequence[DeploymentTypedDict], model_list)  # cast-ok: batch deployment shape
+                if deployment["model_name"] == model
+            ]
             return litellm.batch_completion_models(  # pyright: ignore[reportReturnType]  # batch path returns a list of responses, outside completion()'s single-response return type
                 deployments=deployments, **args
             )
@@ -6400,7 +6416,7 @@ def completion(
                 custom_llm_provider=custom_llm_provider,
                 base_model=base_model if isinstance(base_model, str) else None,
             )
-            else kwargs.get("allowed_openai_params")
+            else cast(list[str] | None, kwargs.get("allowed_openai_params"))  # cast-ok: existing allowlist input
         )
         optional_param_args: Final = {
             "functions": functions,
@@ -6816,7 +6832,7 @@ def completion(
             client=client,
             custom_llm_provider=custom_llm_provider,
             custom_prompt_dict=custom_prompt_dict,
-            extra_headers=extra_headers,
+            extra_headers=cast(dict[str, object] | None, extra_headers),  # cast-ok: validated caller header mapping
             headers=headers,
             hf_model_name=hf_model_name,
             kwargs=kwargs,

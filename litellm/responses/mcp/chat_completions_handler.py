@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, cast
 
 import anyio
-from pydantic import TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 from typing_extensions import TypedDict, Unpack
 
 from litellm._internal_context import internal_sub_call
@@ -108,7 +108,7 @@ def _add_mcp_metadata_to_response(
 
 async def acompletion_with_mcp(
     model: str,
-    messages: list,
+    messages: Sequence[BaseModel | Mapping[str, object]],
     tools: list | None = None,
     **kwargs: Unpack[_MCPCompletionKwargs],  # kwargs-ok: forwarded verbatim to litellm.acompletion, which owns them
 ) -> ModelResponse | CustomStreamWrapper:
@@ -238,7 +238,7 @@ async def acompletion_with_mcp(
             def __init__(
                 self,
                 stream_wrapper: CustomStreamWrapper,
-                messages: list[object],
+                messages: Sequence[BaseModel | Mapping[str, object]],
                 tool_server_map,
                 user_api_key_auth: "UserAPIKeyAuth | None",
                 mcp_auth_header: str | None,

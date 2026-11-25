@@ -67,6 +67,7 @@ _BEDROCK_INVOKE_GUARDRAIL_HEADERS: Final = frozenset(
     {"x-amzn-bedrock-guardrailidentifier", "x-amzn-bedrock-guardrailversion", "x-amzn-bedrock-trace"}
 )
 _NO_RESPONSE_HEADERS: Final[Mapping[str, str]] = MappingProxyType({})
+_OPTIONAL_ENDPOINT_STRING: Final = TypeAdapter(str | None)
 _TieredResponse = TypeVar("_TieredResponse", bound=BaseModel)
 
 
@@ -609,7 +610,7 @@ class BedrockPassthroughConfig(BaseAWSLLM, BedrockModelInfo, BedrockEventStreamD
         litellm_params: dict[str, object],
     ) -> tuple["URL", str]:
         optional_params: Final = litellm_params.copy()
-        model_id: Final = optional_params.get("model_id", None)
+        model_id: Final = _OPTIONAL_ENDPOINT_STRING.validate_python(optional_params.get("model_id"), strict=True)
 
         aws_region_name: Final = self._get_aws_region_name(
             optional_params=optional_params,
@@ -617,7 +618,9 @@ class BedrockPassthroughConfig(BaseAWSLLM, BedrockModelInfo, BedrockEventStreamD
             model_id=model_id,
         )
 
-        aws_bedrock_runtime_endpoint: Final = optional_params.get("aws_bedrock_runtime_endpoint")
+        aws_bedrock_runtime_endpoint: Final = _OPTIONAL_ENDPOINT_STRING.validate_python(
+            optional_params.get("aws_bedrock_runtime_endpoint"), strict=True
+        )
         endpoint_url, _ = self.get_runtime_endpoint(
             api_base=api_base,
             aws_bedrock_runtime_endpoint=aws_bedrock_runtime_endpoint,

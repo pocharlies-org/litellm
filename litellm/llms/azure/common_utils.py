@@ -66,7 +66,7 @@ class _AzureGatewayClientParams(TypedDict, total=False, extra_items=object):
     api_version: ReadOnly[str]
     base_url: ReadOnly[str]
     max_retries: ReadOnly[int]
-    timeout: ReadOnly[float | httpx.Timeout]
+    timeout: ReadOnly[float | httpx.Timeout | None]
 
 
 class AzureOpenAIError(BaseLLMException):
@@ -1017,7 +1017,7 @@ class BaseAzureLLM(BaseOpenAILLM):
         model: str,
         api_version: str,
         max_retries: int,
-        timeout: float | httpx.Timeout,
+        timeout: float | httpx.Timeout | None,
         litellm_params: dict,
         api_key: str | None,
         azure_ad_token: str | None,

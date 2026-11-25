@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from botocore.awsrequest import HTTPHeaders
 
 _REQUEST_IDENTITY: Final = TypeAdapter(Mapping[str, object])
+_BETA_HEADER_VALUE: Final = TypeAdapter(str | None)
 
 
 def make_sync_call(
@@ -393,12 +394,16 @@ class BedrockConverseLLM(BaseAWSLLM):
         )
 
         ## COMPLETION CALL
-        headers = {"Content-Type": "application/json"}
-        if extra_headers is not None:
-            headers = {"Content-Type": "application/json", **extra_headers}
-
-        # Filter beta headers in HTTP headers before making the request
-        headers = update_headers_with_filtered_beta(headers=headers, provider="bedrock_converse")
+        supplied_headers: Final = extra_headers or {}
+        beta_header: Final = _BETA_HEADER_VALUE.validate_python(supplied_headers.get("anthropic-beta"), strict=True)
+        filtered_beta_header: Final = update_headers_with_filtered_beta(
+            headers={} if beta_header is None else {"anthropic-beta": beta_header}, provider="bedrock_converse"
+        )
+        headers: Final[dict[str, object]] = {
+            "Content-Type": "application/json",
+            **{name: value for name, value in supplied_headers.items() if name != "anthropic-beta"},
+            **filtered_beta_header,
+        }
 
         ### ROUTING (ASYNC, STREAMING, SYNC)
         if acompletion:
