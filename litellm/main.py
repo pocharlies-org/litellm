@@ -7100,6 +7100,12 @@ def _is_not_resent_failure(error: BaseException) -> bool:
     return isinstance(error, Exception) and not is_resent_failure(error)
 
 
+def _should_retry_responses_failure(error: BaseException) -> bool:
+    from litellm.llms.chatgpt.capacity_retry import CodexCapacityError
+
+    return not isinstance(error, CodexCapacityError) and _is_not_resent_failure(error)
+
+
 class _RetryCallState(Protocol):
     kwargs: Mapping[str, object]
 
@@ -7198,14 +7204,14 @@ def responses_with_retries(*args: object, **kwargs):
             wait=tenacity.wait_exponential(multiplier=1, max=10),
             stop=tenacity.stop_after_attempt(num_retries),
             before=_carry_failed_attempt,
-            retry=tenacity.retry_if_exception(_is_not_resent_failure),
+            retry=tenacity.retry_if_exception(_should_retry_responses_failure),
             reraise=True,
         )
     else:
         retryer = tenacity.Retrying(
             stop=tenacity.stop_after_attempt(num_retries),
             before=_carry_failed_attempt,
-            retry=tenacity.retry_if_exception(_is_not_resent_failure),
+            retry=tenacity.retry_if_exception(_should_retry_responses_failure),
             reraise=True,
         )
     return retryer(original_function, *args, **kwargs)
@@ -7232,14 +7238,14 @@ async def aresponses_with_retries(*args: object, **kwargs):
             wait=tenacity.wait_exponential(multiplier=1, max=10),
             stop=tenacity.stop_after_attempt(num_retries),
             before=_carry_failed_attempt,
-            retry=tenacity.retry_if_exception(_is_not_resent_failure),
+            retry=tenacity.retry_if_exception(_should_retry_responses_failure),
             reraise=True,
         )
     else:
         retryer = tenacity.AsyncRetrying(
             stop=tenacity.stop_after_attempt(num_retries),
             before=_carry_failed_attempt,
-            retry=tenacity.retry_if_exception(_is_not_resent_failure),
+            retry=tenacity.retry_if_exception(_should_retry_responses_failure),
             reraise=True,
         )
     return await retryer(original_function, *args, **kwargs)

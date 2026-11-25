@@ -74,6 +74,9 @@ pub struct RetryContext {
 
 /// `should_retry_this_error`, as a predicate: `false` where Python raises the error.
 pub fn should_retry(failure: &AttemptError, ctx: RetryContext) -> bool {
+    if failure.codex_capacity() {
+        return false;
+    }
     if failure.is_a("ContextWindowExceededError") && ctx.has_context_window_fallbacks {
         return false;
     }

@@ -1982,6 +1982,12 @@ def _get_wrapper_num_retries(kwargs: dict[str, object], exception: Exception) ->
     return num_retries, kwargs
 
 
+def _is_codex_capacity_error(exception: Exception) -> bool:
+    from litellm.llms.chatgpt.capacity_retry import CodexCapacityError
+
+    return isinstance(exception, CodexCapacityError)
+
+
 def _get_wrapper_timeout(kwargs: dict[str, object]) -> object:
     from litellm.litellm_core_utils.litellm_logging import Logging
 
@@ -2728,7 +2734,7 @@ def client(original_function):
                     else:
                         kwargs["model"] = context_window_fallback_dict[model]
                     return original_function(*args, **kwargs)
-            elif call_type == CallTypes.responses.value:
+            elif call_type == CallTypes.responses.value and not _is_codex_capacity_error(e):
                 num_retries = kwargs.get("num_retries", None) or litellm.num_retries or None
                 if kwargs.get("retry_policy", None):
                     get_num_retries_from_retry_policy = litellm_utils.get_num_retries_from_retry_policy
@@ -3050,7 +3056,11 @@ def client(original_function):
                     raise e
 
             retry_call_type: Final = _get_call_type_from_public_name(original_function.__name__)
-            num_retries, kwargs = _get_wrapper_num_retries(kwargs=kwargs, exception=e)
+            num_retries, kwargs = (
+                (0, kwargs)
+                if retry_call_type == CallTypes.aresponses.value and _is_codex_capacity_error(e)
+                else _get_wrapper_num_retries(kwargs=kwargs, exception=e)
+            )
             if retry_call_type == CallTypes.acompletion.value:
                 context_window_fallback_dict: Final = kwargs.get("context_window_fallback_dict")
 
@@ -3109,7 +3119,7 @@ def client(original_function):
                             kwargs["retry_strategy"] = "constant_retry"
                         result = await litellm.aresponses_with_retries(*args, **kwargs)
                     except Exception as retry_error:
-                        if is_resent_failure(retry_error):
+                        if _is_codex_capacity_error(retry_error) or is_resent_failure(retry_error):
                             raise
                     else:
                         return result

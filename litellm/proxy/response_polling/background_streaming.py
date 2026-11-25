@@ -23,6 +23,7 @@ from typing_extensions import ReadOnly, TypedDict
 from litellm._logging import verbose_proxy_logger
 from litellm.constants import LITELLM_CLIENT_DISCONNECT_DETAIL, LITELLM_HTTP_STATUS_CLIENT_DISCONNECTED
 from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLoggingObj
+from litellm.llms.chatgpt.capacity_retry import CODEX_NO_CAPACITY_REPLAY
 from litellm.proxy.auth.user_api_key_auth import UserAPIKeyAuth
 from litellm.proxy.common_request_processing import (
     RESPONSES_SSE_FRAMING,
@@ -283,6 +284,11 @@ async def _stream_into_polling_state(
             # Force streaming mode and remove background flag
             data["stream"] = True
             data.pop("background", None)
+            metadata: Final = data.get("litellm_metadata")
+            data["litellm_metadata"] = {
+                **(metadata if isinstance(metadata, Mapping) else {}),
+                CODEX_NO_CAPACITY_REPLAY: True,
+            }
 
             # Create processor
             processor: Final = ProxyBaseLLMRequestProcessing(data=data)

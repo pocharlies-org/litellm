@@ -298,11 +298,11 @@ fn retried_failure(error: &Error) -> Option<Cow<'_, AttemptError>> {
     }
 }
 
-/// The host refused an attempt, or the dynamic queue did, somewhere in the walk: the request ends
-/// with that error, whichever level or fallback hop raised it.
+/// A terminal failure ends the request whichever level or fallback hop raised it.
 fn ends_call(error: &Error) -> bool {
     matches!(error, Error::Refused(_))
-        || retried_failure(error).is_some_and(|failure| failure.queue_rejected())
+        || retried_failure(error)
+            .is_some_and(|failure| failure.queue_rejected() || failure.codex_capacity())
 }
 
 impl<H: RouterHost> Call<'_, H> {
@@ -745,7 +745,7 @@ impl<H: RouterHost> Call<'_, H> {
         request: &RouterRequest,
         error: &Error,
     ) -> bool {
-        if request.disable_fallbacks {
+        if request.disable_fallbacks || ends_call(error) {
             return true;
         }
         // Python decides by the exception alone, so a pick's error falls back like an attempt's:
@@ -753,7 +753,6 @@ impl<H: RouterHost> Call<'_, H> {
         // pick raises (no Python exception stands behind it) has no fallback.
         retried_failure(error).is_none_or(|failure| {
             failure.kind == FailureKind::GuardrailIntervention
-                || failure.queue_rejected()
                 || (!snapshot.settings.fallback_on_unsupported_params
                     && is_bad_request_without_fallback(&failure))
         })

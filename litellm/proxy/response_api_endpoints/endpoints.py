@@ -74,6 +74,7 @@ from litellm.proxy.auth.user_api_key_auth import (
 )
 from litellm.proxy.common_request_processing import (
     RESPONSES_SSE_FRAMING,
+    CodexCapacityProxyException,
     ProxyBaseLLMRequestProcessing,
     cost_headers,
     create_response,
@@ -628,12 +629,17 @@ async def responses_api(
             return await create_response(generator=_blocked_stream(), media_type="text/event-stream", headers={})
         return build_blocked_response(e)
     except Exception as e:
-        raise await processor.handle_llm_api_exception(
-            e=e,
-            user_api_key_dict=user_api_key_dict,
-            proxy_logging_obj=proxy_logging_obj,
-            version=version,
-        )
+        try:
+            raise await processor.handle_llm_api_exception(
+                e=e,
+                user_api_key_dict=user_api_key_dict,
+                proxy_logging_obj=proxy_logging_obj,
+                version=version,
+            )
+        except CodexCapacityProxyException as capacity:
+            if data.get("stream") is True:
+                return capacity.as_stream()
+            raise
 
 
 @router.get(

@@ -524,7 +524,7 @@ impl<'a, C: RouterCache> Health<'a, C> {
         call_cooldown: Option<f64>,
         failure: &AttemptError,
     ) -> Result<Option<Duration>, Error> {
-        if failure.outside_deployment {
+        if failure.outside_deployment || failure.codex_capacity() {
             return Ok(None);
         }
         self.count_failure(&deployment.id).await?;

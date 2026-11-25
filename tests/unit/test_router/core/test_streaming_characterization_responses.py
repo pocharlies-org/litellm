@@ -20,6 +20,7 @@ import pytest
 import litellm
 from litellm.exceptions import MidStreamFallbackError
 from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLogging
+from litellm.llms.chatgpt.capacity_retry import CodexCapacityError
 from litellm.responses.streaming_iterator import BaseResponsesAPIStreamingIterator
 from litellm.router_core import RouterCore
 from litellm.types.llms.openai import (
@@ -189,6 +190,43 @@ async def test_disable_fallbacks_raises_a_mid_stream_error_before_output(
     with pytest.raises(litellm.RateLimitError, match="stream cut"):
         await collect_event_types(stream)
     assert host.deployments_called() == ["a"]
+
+
+@pytest.mark.parametrize("generated_content", ("", "partial text"), ids=("before_output", "after_output"))
+async def test_wrapped_codex_capacity_ends_the_stream_on_its_selected_deployment(
+    make_core: MakeCore, host: ScriptedHost, generated_content: str
+) -> None:
+    capacity: Final = CodexCapacityError(model="d1")
+    events: Final = (Event(CREATED), Event(TEXT_DELTA)) if generated_content else (Event(CREATED),)
+    host.answer("openai/a", responses_stream(*events, error=cut(generated_content, capacity)), fallback_ok())
+    host.answer("openai/b", fallback_ok())
+    core: Final = build(make_core, num_retries=2)
+    stream: Final = await open_stream(core)
+
+    with pytest.raises(CodexCapacityError) as raised:
+        await collect_event_types(stream)
+    assert raised.value is capacity
+    assert host.deployments_called() == ["a"]
+
+
+async def test_codex_capacity_on_a_fallback_surfaces_the_fallbacks_capacity_error(
+    make_core: MakeCore, host: ScriptedHost
+) -> None:
+    capacity: Final = CodexCapacityError(model="d1", retry_after="30")
+    host.answer("openai/a", server_error())
+    host.answer("openai/b", capacity)
+    host.answer("openai/c", fallback_ok())
+    core: Final = build(
+        make_core,
+        model_list=[*GROUPS_AB, deployment("c", "c")],
+        fallbacks=[{"a": ["b", "c"]}],
+    )
+
+    with pytest.raises(CodexCapacityError) as raised:
+        await open_stream(core)
+    assert raised.value.code == "server_is_overloaded"
+    assert raised.value.response.headers["retry-after"] == "30"
+    assert host.deployments_called() == ["a", "b"]
 
 
 async def test_when_the_fallback_fails_the_held_events_are_replayed_before_the_primary_error(
