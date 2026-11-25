@@ -89,6 +89,7 @@ class AnthropicCountTokensHandler(AnthropicCountTokensConfig):
                     optional_params=optional_params,
                     context_management=context_management,
                     drop_params=drop_params,
+                    api_base=api_base,
                 )
             )
 

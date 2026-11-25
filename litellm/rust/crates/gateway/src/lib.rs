@@ -3,13 +3,17 @@ mod boot;
 mod callbacks;
 mod db;
 mod error;
+mod gateway_requests;
 mod health;
 pub mod host;
 mod license;
+mod live;
 pub mod middleware;
+mod periodic;
 mod redis;
 mod resources;
 mod state;
+mod stored;
 #[cfg(test)]
 mod test_support;
 pub use admit::{Admit, Reason, Refused};
@@ -19,9 +23,13 @@ pub use callbacks::{
     parallel_request_limiter::{self, KeyLimiter},
 };
 pub use error::Error;
+pub use gateway_requests::{Category, GatewayRequests};
+pub use live::{Live, Served};
+pub use periodic::PeriodicJob;
 pub use redis::RedisClients;
 pub use resources::Resources;
 pub use state::AppState;
+pub use stored::{Loaded, StoredConfig};
 
 /// The gateway served through the native host.
 pub type Gateway = litellm_gateway_inference::Gateway<host::NativeHost>;
@@ -39,16 +47,20 @@ use litellm_http::{
 };
 use litellm_model_catalog::{BUNDLED_REGISTRY, Catalog};
 use litellm_redis_store::{Remote, active_teams::ActiveTeams};
+use litellm_router_core::registry::DeploymentFilter;
 use litellm_secrets::{OidcResolver, SecretManagerState, SecretResolver};
 
-/// The config at `path`, its `os.environ/` references read from the process environment.
-pub async fn load_config(path: impl AsRef<Path>) -> Result<Config, Error> {
+/// The config at `path`, its `os.environ/` references read from the process environment, with
+/// the config the proxy stores in its database layered in when `store_model_in_db` is on.
+pub async fn load_config(path: impl AsRef<Path>) -> Result<Loaded, Error> {
     let pool = HttpClientPool::new(Arc::new(PublicDnsResolver));
     let lookup = |name: &str| std::env::var(name).ok();
     let settings = HttpSettings::from_layers([HttpSettingsLayer::from_environment(&lookup)]);
     let client = pool.client(&Resolution::from(&settings).config, ClientVariant::Provider)?;
-    let secrets = environment_secrets(Arc::new(ProcessEnvironment), client);
-    Ok(litellm_config_load::load(path, secrets).await?)
+    Box::pin(stored::load(path.as_ref(), || {
+        environment_secrets(Arc::new(ProcessEnvironment), client.clone())
+    }))
+    .await
 }
 
 pub(crate) fn environment_secrets(
@@ -76,17 +88,20 @@ const LICENSE: &str = "LITELLM_LICENSE";
 /// the order the proxy registers them: the config's `callbacks`, of which only the dynamic rate
 /// limiter is built, then the proxy's own key limiter. The keys' limits and the model groups'
 /// capacity are counted in `redis`'s coordination client when there is one, and in this process's
-/// memory otherwise.
+/// memory otherwise. `variables` holds the config's `environment_variables` in front of the
+/// process's, as the limiter reads its window from them on every call.
 pub async fn build_inference(
     config: &Config,
-    environment: &Environment,
+    variables: &Environment,
     resources: &Resources,
     routing: RoutingCache,
     redis: &RedisClients,
 ) -> Result<Inference, Error> {
     let catalog = Catalog::parse(BUNDLED_REGISTRY)?.value;
     let (router, shaping) = boot::router(config, &catalog).await?;
-    let limits = parallel_request_limiter::Settings::read(config, environment);
+    let deployments = router.registry().deployments(&DeploymentFilter::default());
+    let windows = host::ContextWindows::read(&catalog, &deployments).await;
+    let limits = parallel_request_limiter::Settings::read(config, variables);
     let counters = parallel_request_limiter::counters(redis.coordination.clone());
     let key_limiter = KeyLimiter::new(limits, counters.clone(), router.clone());
     let licensed = resources.environment.get(LICENSE).is_some();
@@ -111,7 +126,7 @@ pub async fn build_inference(
         router,
         shaping,
         routing,
-        host::NativeHost::new(Arc::new(callbacks)),
+        host::NativeHost::new(Arc::new(callbacks), Arc::new(windows)),
     )?;
     Ok(Inference {
         gateway: Arc::new(gateway),
@@ -121,8 +136,18 @@ pub async fn build_inference(
 
 pub fn install_crypto_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = process_crypto_provider().install_default();
     }
+}
+
+#[cfg(feature = "fips")]
+fn process_crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::default_fips_provider()
+}
+
+#[cfg(not(feature = "fips"))]
+fn process_crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
 }
 
 pub fn router(state: AppState, config: &Config) -> Router {

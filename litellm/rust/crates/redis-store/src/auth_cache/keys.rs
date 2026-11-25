@@ -117,7 +117,9 @@ impl AuthObject {
             Self::Tag(name) => format!("tag:{name}"),
             Self::TagRegistry => "tag_registry".to_owned(),
             Self::ModelAccessGroup(name) => format!("model_access_group:{name}"),
-            Self::LiveModelAccessGroupLimits(name) => format!("live:model_access_group_limits:{name}"),
+            Self::LiveModelAccessGroupLimits(name) => {
+                format!("live:model_access_group_limits:{name}")
+            }
             Self::ModelAccessGroupRegistry => "model_access_group_registry".to_owned(),
             Self::AccessGroup(id) => format!("access_group_id:{id}"),
             Self::AccessGroupRuleName(name) => format!("access_group_rule_name:{name}"),

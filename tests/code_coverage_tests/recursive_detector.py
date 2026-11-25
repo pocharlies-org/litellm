@@ -116,6 +116,7 @@ IGNORE_FUNCTIONS = [
     "_rewrite_tool",  # extension: rejects nesting at depth 32 with a transport error.
     "merge_discovered_tools",  # extension: rejects namespace merging at depth 32.
     "_schema_rejection",  # cohere v2 response_format schema check: max depth set (_SCHEMA_DEPTH_CHECKED); returns a rejection at the cap.
+    "_without_token_data",  # guardrail fingerprint: max depth set (DEFAULT_MAX_RECURSE_DEPTH); hashes the subtree as is at the cap.
 ]
 
 

@@ -14,7 +14,9 @@ const fetchMessages = async (filePath: string) => {
 
 describe("location-based fetch() rule", () => {
   beforeAll(() => {
-    eslint = new ESLint();
+    eslint = new ESLint({
+      overrideConfig: { languageOptions: { parserOptions: { projectService: false } } },
+    });
   });
 
   it("flags a raw fetch() in a normal source file", async () => {

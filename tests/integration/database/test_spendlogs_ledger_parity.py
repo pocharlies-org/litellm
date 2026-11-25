@@ -376,10 +376,8 @@ async def _assert_legacy_database_parity(
     monkeypatch.setattr(proxy_server, "prisma_client", client)
     monkeypatch.setattr(proxy_server, "disable_spend_logs", False)
     await client.db.connect()
-    database: Final = (
-        await Database.open(client, parity_database, None, writer_connections=1, reader_connections=0)
-        if reset_kind == "team_member"
-        else None
+    database: Final = await Database.open(
+        client, parity_database, None, writer_connections=2, reader_connections=0
     )
     results = []
     try:
@@ -608,10 +606,7 @@ async def _assert_legacy_database_parity(
         if reset_kind == "team_member":
             assert results[-1]["LiteLLM_TeamMembership"][0]["spend"] == cost
     finally:
-        if database is None:
-            await client.db.disconnect()
-        else:
-            await database.aclose()
+        await database.aclose()
 
 
 @pytest.mark.parametrize(

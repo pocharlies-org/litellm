@@ -98,7 +98,14 @@ from litellm.litellm_core_utils.prompt_templates.mid_conversation_system import 
     message_field,
     parts_of,
 )
-from litellm.litellm_core_utils.tool_fields import SentToolNames, chat_member_name, qualified_member_name
+from litellm.litellm_core_utils.tool_fields import (
+    BridgedTool,
+    DeferredTopLevelTool,
+    NamespaceMember,
+    SentToolNames,
+    chat_member_name,
+    qualified_member_name,
+)
 from litellm.llms.anthropic.common_utils import (
     anthropic_server_tool_call_params,
     anthropic_server_tool_calls,
@@ -196,6 +203,7 @@ from .compaction_items import (
 )
 from .custom_tools import (
     convert_custom_tool_to_function_tool,
+    extract_custom_tool_keys,
     extract_custom_tool_names,
     function_chat_tool,
     is_custom_tool_call,
@@ -238,7 +246,7 @@ from .tool_search_results import (
     with_tool_search_outputs,
 )
 
-NamespaceNameMap: TypeAlias = Mapping[str, tuple[str, str]]
+NamespaceNameMap: TypeAlias = Mapping[str, BridgedTool]
 NamespaceTool: TypeAlias = Mapping[str, object]
 ResponseTools: TypeAlias = Sequence[Mapping[str, object]] | None
 ChatToolParam: TypeAlias = ChatCompletionToolParam | OpenAIMcpServerTool | AnthropicToolSearchToolRegex
@@ -1380,23 +1388,21 @@ class LiteLLMCompletionResponsesConfig:
 
     @staticmethod
     def effective_tools(
-        input: str | ResponseInputParam,
+        input: str | ResponseInputParam | None,
         responses_api_request: ResponsesAPIOptionalRequestParams,
     ) -> ResponseTools:
-        _, lifted = LiteLLMCompletionResponsesConfig._lift_additional_tools(input)
+        configured: Final = LiteLLMCompletionResponsesConfig.request_tools(responses_api_request)
+        if input is None:
+            return configured
+        _, raw_lifted = LiteLLMCompletionResponsesConfig._lift_additional_tools(input)
+        lifted: Final = _tool_mappings(raw_lifted)
         if not lifted:
-            return responses_api_request.get("tools")
+            return configured
         if isinstance(input, list) and any(
             isinstance(item, Mapping) and item.get("type") == "tool_search_output" for item in input
         ):
-            return merge_discovered_tools(
-                cast(  # cast-ok: lifted tool definitions extend the SDK Responses input union
-                    Sequence[Mapping[str, object]], (*lifted, *(responses_api_request.get("tools") or ()))
-                )
-            )
-        return cast(  # cast-ok: additional_tools extends the SDK input union with Responses tool definitions
-            ResponseTools, (*(responses_api_request.get("tools") or ()), *lifted)
-        )
+            return merge_discovered_tools((*lifted, *(configured or ())))
+        return (*(configured or ()), *lifted)
 
     @staticmethod
     def _without_malformed_tool_flags_when_dropping_params(tools: ResponseTools, drop_params: object) -> ResponseTools:
@@ -3658,7 +3664,15 @@ class LiteLLMCompletionResponsesConfig:
                 return chat_tool_choice
 
     @staticmethod
-    def namespace_tool_name_map(tools: ResponseTools) -> NamespaceNameMap:
+    def namespace_tool_name_map(
+        tools: ResponseTools, request_input: str | ResponseInputParam | None = None
+    ) -> NamespaceNameMap:
+        """The tool the caller gets back for each name the provider may call.
+
+        This is the one answer the response conversion and the tool permission guardrail both read. Namespaced
+        calls in the history count too, since a resumed turn can replay a call to a tool the client has not
+        listed again yet. A declared custom tool takes precedence over a name reconstructed from history.
+        """
         namespace_entries: Final = LiteLLMCompletionResponsesConfig._namespace_entries(tools)
         top_level_function_names: Final = frozenset(
             str(tool.get("name") or "") for tool in tools or () if tool.get("type") in ("function", "custom")
@@ -3670,33 +3684,63 @@ class LiteLLMCompletionResponsesConfig:
             }
         )
         unambiguous_entries: Final = tuple(
-            (tool_name, (namespace, tool_name))
+            (tool_name, NamespaceMember(namespace, tool_name))
             for namespace, tool_name in namespace_entries
             if tool_name not in top_level_function_names and unqualified_counts[tool_name] == 1
         )
         qualified_entries: Final = tuple(
-            (chat_member_name(namespace, tool_name), (namespace, tool_name))
+            (chat_member_name(namespace, tool_name), NamespaceMember(namespace, tool_name))
             for namespace, tool_name in namespace_entries
         )
         # The OpenAI Agents SDK reserves namespace == name for a deferred top-level tool (agents/_tool_identity.py)
         deferred_top_level_entries: Final = tuple(
-            (name, (name, name)) for name in LiteLLMCompletionResponsesConfig.deferred_top_level_names(tools)
+            (name, DeferredTopLevelTool(name))
+            for name in LiteLLMCompletionResponsesConfig.deferred_top_level_names(tools)
         )
-        return MappingProxyType(dict(unambiguous_entries + qualified_entries + deferred_top_level_entries))
+        history_entries: Final = tuple(
+            (chat_name, NamespaceMember(namespace, tool_name))
+            for namespace, tool_name in LiteLLMCompletionResponsesConfig._history_namespace_calls(request_input)
+            if (chat_name := chat_member_name(namespace, tool_name)) not in top_level_function_names
+        )
+        entries: Final = dict(history_entries + unambiguous_entries + qualified_entries + deferred_top_level_entries)
+        custom_tool_names: Final = extract_custom_tool_names(tools)
+        custom_tool_keys: Final = extract_custom_tool_keys(tools)
+        return MappingProxyType(
+            {
+                sent_name: tool
+                for sent_name, tool in entries.items()
+                if sent_name not in custom_tool_names
+                or (
+                    isinstance(tool, NamespaceMember)
+                    and (None, sent_name) not in custom_tool_keys
+                    and (tool.namespace, tool.name) in custom_tool_keys
+                )
+            }
+        )
+
+    @staticmethod
+    def _history_namespace_calls(request_input: str | ResponseInputParam | None) -> frozenset[tuple[str, str]]:
+        return frozenset(
+            (str(item.get("namespace")), str(item.get("name")))
+            for item in _tool_mappings(request_input)
+            if item.get("type") == "function_call"
+            and item.get("namespace")
+            and item.get("name")
+            and item.get("namespace") != item.get("name")
+        )
 
     @staticmethod
     def _restore_namespace_tool_name(tool_name: str, names: NamespaceNameMap) -> tuple[str, str | None]:
-        mapped = names.get(tool_name)
+        mapped: Final = names.get(tool_name)
         if mapped is None:
             return tool_name, None
-        namespace, restored_tool_name = mapped
-        return restored_tool_name, namespace
+        return mapped.name, mapped.returned_namespace
 
     @staticmethod
     def transform_chat_completion_tools_to_responses_tools(
         chat_completion_response: ModelResponse,
         responses_api_request: ResponsesAPIOptionalRequestParams | None = None,
-        request_input: str | ResponseInputParam = "",
+        request_input: str | ResponseInputParam | None = None,
     ) -> list[
         ResponseFunctionToolCall
         | ResponseFunctionWebSearch
@@ -3728,7 +3772,9 @@ class LiteLLMCompletionResponsesConfig:
             request_input, responses_api_request or {}
         )
         custom_tool_names: Final = extract_custom_tool_names(request_tools)
-        namespace_tool_names: Final = LiteLLMCompletionResponsesConfig.namespace_tool_name_map(request_tools)
+        namespace_tool_names: Final = LiteLLMCompletionResponsesConfig.namespace_tool_name_map(
+            request_tools, request_input
+        )
         tool_search: Final = tool_search_routing(request_tools)
 
         client_tool_search: Final = has_client_tool_search(request_tools)
@@ -4108,7 +4154,7 @@ class LiteLLMCompletionResponsesConfig:
         chat_completion_response: ModelResponse,
         choices: list[Choices],
         responses_api_request: ResponsesAPIOptionalRequestParams | None = None,
-        request_input: str | ResponseInputParam = "",
+        request_input: str | ResponseInputParam | None = None,
     ) -> list[
         GenericResponseOutputItem
         | ResponseReasoningItem
