@@ -5246,17 +5246,17 @@ async def test_aembedding_skips_the_context_window_check_when_token_counting_is_
     assert response.data
 
 
-async def _until_every_count_slot_is_taken() -> None:
-    from litellm.constants import TOKEN_COUNTER_MAX_CONCURRENT_COUNTS
-    from litellm.litellm_core_utils.token_counter import _count_offload_limiter_for_this_loop
-
-    while _count_offload_limiter_for_this_loop().borrowed_tokens < TOKEN_COUNTER_MAX_CONCURRENT_COUNTS:
+async def _until_count_state(predicate: Callable[[], bool]) -> None:
+    while not predicate():
         await asyncio.sleep(0)
 
 
 @pytest.mark.asyncio
-async def test_a_chat_pre_call_count_does_not_wait_behind_long_embedding_batches():
+async def test_a_chat_pre_call_count_does_not_wait_behind_long_embedding_batches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from litellm.constants import TOKEN_COUNTER_MAX_CONCURRENT_COUNTS
+    from litellm.litellm_core_utils.token_counter import _count_offload_limiter_for_this_loop
 
     window: Final = {"max_input_tokens": 10000}
     router: Final = litellm.Router(
@@ -5278,19 +5278,47 @@ async def test_a_chat_pre_call_count_does_not_wait_behind_long_embedding_batches
         ],
         enable_pre_call_checks=True,
     )
-    batches: Final = tuple(
-        asyncio.create_task(
-            router.aembedding(model="embed", input=[f"{batch} {text} " + "word " * 2100 for text in range(76)])
+    initial_count: Final = threading.Event()
+    remaining_count: Final = threading.Event()
+    token_counter: Final = litellm.token_counter
+    # The two inputs exceed the context check's byte shortcut and fall in different offload slices.
+    first_text: Final = "first " + "word " * 8000
+    last_text: Final = "last " + "word " * 8000
+
+    def count_tokens(*args: object, **kwargs: object) -> int:
+        text: Final = kwargs.get("text")
+        if text == first_text:
+            assert initial_count.wait(timeout=90)
+            return 8000
+        if text == last_text:
+            assert remaining_count.wait(timeout=90)
+            return 8000
+        return token_counter(*args, **kwargs)
+
+    monkeypatch.setattr(litellm, "token_counter", count_tokens)
+    limiter: Final = _count_offload_limiter_for_this_loop()
+
+    async def chat_after_counts_start() -> object:
+        await asyncio.wait_for(
+            _until_count_state(lambda: limiter.borrowed_tokens == TOKEN_COUNTER_MAX_CONCURRENT_COUNTS), timeout=30
         )
-        for batch in range(TOKEN_COUNTER_MAX_CONCURRENT_COUNTS)
+        return await router.acompletion(model="chat", messages=[{"role": "user", "content": "hi"}])
+
+    batches: Final = tuple(
+        asyncio.create_task(router.aembedding(model="embed", input=[first_text, last_text]))
+        for _ in range(TOKEN_COUNTER_MAX_CONCURRENT_COUNTS)
     )
-    await asyncio.wait_for(_until_every_count_slot_is_taken(), timeout=30)
-    chat: Final = asyncio.create_task(router.acompletion(model="chat", messages=[{"role": "user", "content": "hi"}]))
+    chat: Final = asyncio.create_task(chat_after_counts_start())
 
-    first_done, _ = await asyncio.wait((chat, *batches), return_when=asyncio.FIRST_COMPLETED)
-    await asyncio.gather(chat, *batches)
-
-    assert first_done == {chat}
+    try:
+        await asyncio.wait_for(_until_count_state(lambda: limiter.statistics().tasks_waiting > 0), timeout=30)
+        initial_count.set()
+        first_done, _ = await asyncio.wait((chat, *batches), timeout=30, return_when=asyncio.FIRST_COMPLETED)
+        assert first_done == {chat}
+    finally:
+        initial_count.set()
+        remaining_count.set()
+        await asyncio.gather(chat, *batches)
 
 
 def test_a_routing_plugin_counts_an_embedding_text_batch_by_its_longest_text():
