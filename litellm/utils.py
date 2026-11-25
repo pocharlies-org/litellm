@@ -3061,10 +3061,8 @@ def client(original_function):
                     raise e
 
             retry_call_type: Final = _get_call_type_from_public_name(original_function.__name__)
-            num_retries, kwargs = (
-                _get_wrapper_num_retries(  # rebind-ok: reuse the helper's typed view of the same kwargs
-                    kwargs=kwargs, exception=e, call_type=retry_call_type
-                )
+            num_retries, kwargs = _get_wrapper_num_retries(  # rebind-ok: preserve the typed kwargs
+                kwargs=kwargs, exception=e, call_type=retry_call_type
             )
             if retry_call_type == CallTypes.acompletion.value:
                 context_window_fallback_dict: Final = kwargs.get("context_window_fallback_dict")
