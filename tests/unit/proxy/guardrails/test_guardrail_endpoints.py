@@ -1721,7 +1721,12 @@ async def test_patch_guardrail_clears_scope_when_logging_only_mode_is_removed(
 
         assert result["guardrail_id"] == stored_guardrail["guardrail_id"]
         persisted_guardrail = mock_guardrail_registry.update_guardrail_in_db.call_args.kwargs["guardrail"]
-        assert persisted_guardrail["litellm_params"].logging_only_scope is None
+        assert persisted_guardrail["litellm_params"] == {
+            "guardrail": "patch_scope_supported_test",
+            "mode": ["pre_call"],
+            "logging_only_scope": None,
+            "default_on": True,
+        }
         callback = handler.guardrail_id_to_custom_guardrail[stored_guardrail["guardrail_id"]]
         assert callback.logging_only_scope is None
         assert callback.should_run_guardrail(data={}, event_type=GuardrailEventHooks.pre_call) is True
@@ -1810,7 +1815,7 @@ async def test_patch_guardrail_with_blank_value_clears_the_stored_value(mocker, 
         await patch_guardrail(stored_guardrail["guardrail_id"], request, user_api_key_dict=MOCK_ADMIN_USER)
 
         persisted_guardrail = mock_guardrail_registry.update_guardrail_in_db.call_args.kwargs["guardrail"]
-        assert persisted_guardrail["litellm_params"].api_base is None
+        assert persisted_guardrail["litellm_params"]["api_base"] is None
     finally:
         handler.delete_in_memory_guardrail(stored_guardrail["guardrail_id"])
 
@@ -1868,8 +1873,8 @@ async def test_patch_guardrail_tolerates_invalid_stored_scope_on_unrelated_updat
 
         assert result["guardrail_id"] == stored_guardrail["guardrail_id"]
         persisted_guardrail = mock_guardrail_registry.update_guardrail_in_db.call_args.kwargs["guardrail"]
-        assert persisted_guardrail["litellm_params"].logging_only_scope is None
-        assert persisted_guardrail["litellm_params"].default_on is False
+        assert persisted_guardrail["litellm_params"]["logging_only_scope"] is None
+        assert persisted_guardrail["litellm_params"]["default_on"] is False
     finally:
         handler.delete_in_memory_guardrail(stored_guardrail["guardrail_id"])
 
@@ -1969,7 +1974,7 @@ async def test_patch_guardrail_clears_continue_flag_when_logging_only_mode_is_re
 
         assert result["guardrail_id"] == stored_guardrail["guardrail_id"]
         persisted_guardrail = mock_guardrail_registry.update_guardrail_in_db.call_args.kwargs["guardrail"]
-        assert persisted_guardrail["litellm_params"].logging_only_continue_on_input_failure is None
+        assert persisted_guardrail["litellm_params"]["logging_only_continue_on_input_failure"] is None
         callback = handler.guardrail_id_to_custom_guardrail[stored_guardrail["guardrail_id"]]
         assert callback.logging_only_continue_on_input_failure is False
     finally:

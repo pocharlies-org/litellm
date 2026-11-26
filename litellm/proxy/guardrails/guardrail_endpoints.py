@@ -1500,7 +1500,10 @@ async def patch_guardrail(
         result: Final = _as_str_object_mapping(
             await GUARDRAIL_REGISTRY.update_guardrail_in_db(
                 guardrail_id=guardrail_id,
-                guardrail=guardrail,
+                guardrail={
+                    **guardrail,
+                    "litellm_params": _as_str_object_mapping(litellm_params.model_dump(exclude_unset=True)),
+                },
                 prisma_client=prisma_client,
             )
         )
