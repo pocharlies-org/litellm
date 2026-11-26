@@ -21,6 +21,7 @@ def test_filter_out_litellm_params():
         "metadata": {"key": "value"},
         "litellm_trace_id": "trace-123",
         "proxy_server_request": {"url": "http://example.com"},
+        "anthropic_native_request_body": {"model": "test-model", "messages": []},
         "secret_fields": {"api_key": "secret"},
         "custom_param": "should_be_kept",
     }
@@ -37,6 +38,7 @@ def test_filter_out_litellm_params():
     assert "metadata" not in filtered
     assert "litellm_trace_id" not in filtered
     assert "proxy_server_request" not in filtered
+    assert "anthropic_native_request_body" not in filtered
     assert "secret_fields" not in filtered
 
 

@@ -15,7 +15,7 @@ from pydantic import TypeAdapter
 
 import litellm
 from litellm.caching.llm_caching_handler import LLMClientCache
-from litellm.integrations.langfuse.langfuse import LangFuseLogger
+from litellm.integrations.langfuse.langfuse import LangFuseLogger, _chat_usage, _extract_cache_read_input_tokens
 from litellm.integrations.langfuse.langfuse_prompt_management import langfuse_client_init
 from litellm.integrations.langfuse.langfuse_sdk import (
     flush_langfuse_tracing,
@@ -64,20 +64,14 @@ def _decode_attribute(value: AnyValue) -> object:
 
 
 def _exported_spans(route: respx.Route) -> tuple[dict[str, object], ...]:
-    exported: Final = tuple(
-        ExportTraceServiceRequest.FromString(call.request.content)
-        for call in route.calls
-    )
+    exported: Final = tuple(ExportTraceServiceRequest.FromString(call.request.content) for call in route.calls)
     return tuple(
         {
             "trace_id": span.trace_id.hex(),
             "span_id": span.span_id.hex(),
             "parent_span_id": span.parent_span_id.hex() or None,
             "name": span.name,
-            "attributes": {
-                attribute.key: _decode_attribute(attribute.value)
-                for attribute in span.attributes
-            },
+            "attributes": {attribute.key: _decode_attribute(attribute.value) for attribute in span.attributes},
         }
         for request in exported
         for resource in request.resource_spans
@@ -91,9 +85,7 @@ def _comparable(span: Mapping[str, object]) -> dict[str, object]:
     return {
         "name": span["name"],
         "parent_span_id": span["parent_span_id"],
-        "attributes": {
-            key: value for key, value in sorted(attributes.items()) if key not in _VOLATILE_ATTRIBUTES
-        },
+        "attributes": {key: value for key, value in sorted(attributes.items()) if key not in _VOLATILE_ATTRIBUTES},
     }
 
 
@@ -117,7 +109,13 @@ def _expected_generation(
         if cost_total is None
         else {**fixture_attributes, "langfuse.observation.cost_details": {"total": cost_total}}
     )
-    expected: Final = {**fixture, "attributes": priced_attributes}
+    expected: Final = {
+        **fixture,
+        "attributes": {
+            **priced_attributes,
+            "langfuse.observation.metadata.used_server_oauth_token": False,
+        },
+    }
     actual: Final = _comparable(generations[0])
     expected_comparable: Final = _comparable(expected)
     assert actual == expected_comparable, json.dumps(
@@ -146,9 +144,7 @@ async def _flush_langfuse() -> None:
 
 
 @pytest.fixture
-def langfuse_export(
-    monkeypatch: pytest.MonkeyPatch, respx_mock: respx.MockRouter
-) -> Iterator[tuple[respx.Route, str]]:
+def langfuse_export(monkeypatch: pytest.MonkeyPatch, respx_mock: respx.MockRouter) -> Iterator[tuple[respx.Route, str]]:
     trace_id: Final = f"litellm-migration-{uuid4()}"
     route: Final = respx_mock.post(_EXPORT_URL).respond(status_code=200)
     monkeypatch.setenv("LANGFUSE_HOST", "https://langfuse.unit")
@@ -169,9 +165,7 @@ def langfuse_export(
     monkeypatch.setattr(litellm_logging, "_in_memory_loggers", [])
     langfuse_client_init.cache_clear()
     yield route, trace_id
-    logger: Final = litellm_logging.in_memory_dynamic_logger_cache.get_cache(
-        credentials={}, service_name="langfuse"
-    )
+    logger: Final = litellm_logging.in_memory_dynamic_logger_cache.get_cache(credentials={}, service_name="langfuse")
     if isinstance(logger, LangFuseLogger):
         logger.stop()
     client_cache.flush_cache()
@@ -495,3 +489,12 @@ async def test_langfuse_e2e_sync(langfuse_export: tuple[respx.Route, str]) -> No
     assert route.call_count == 1
     assert str(route.calls[0].request.url).endswith("/api/public/otel/v1/traces")
     assert _exported_spans(route)
+
+
+def test_langfuse_chat_usage_keeps_cache_token_reads() -> None:
+    usage: Final = litellm.Usage(prompt_tokens=10, completion_tokens=2, total_tokens=12, cache_read_input_tokens=4)
+    assert _chat_usage(usage) is usage
+    assert _extract_cache_read_input_tokens(usage) == 4
+    converted: Final = _chat_usage({"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12})
+    assert isinstance(converted, litellm.Usage)
+    assert converted.get("cache_creation_input_tokens") in (None, 0)

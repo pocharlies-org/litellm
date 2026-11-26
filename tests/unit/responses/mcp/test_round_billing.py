@@ -1,11 +1,19 @@
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Final
 
 import pytest
 
+from litellm.litellm_core_utils.hidden_params import set_hidden_params
+from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.llms.anthropic.chat.transformation import AnthropicConfig
-from litellm.responses.mcp.round_billing import billed_for_every_round, merged_round_usage, summed_cost_breakdown
+from litellm.responses.mcp.round_billing import (
+    billed_for_every_round,
+    billed_for_mcp_rounds,
+    merged_round_usage,
+    summed_cost_breakdown,
+)
 from litellm.types.llms.openai import ResponseAPIUsage, ResponsesAPIResponse
 from litellm.types.utils import CostBreakdown, ModelResponse, Usage
 
@@ -51,7 +59,10 @@ def test_summed_cost_breakdown_adds_each_charge_and_keeps_the_final_round_rates(
     }
 
     summed: Final = summed_cost_breakdown(
-        first=_round("resp_first", 0.003), first_breakdown=first, final=_round("resp_final", 0.009), final_breakdown=final
+        first=_round("resp_first", 0.003),
+        first_breakdown=first,
+        final=_round("resp_final", 0.009),
+        final_breakdown=final,
     )
 
     assert summed is not None
@@ -146,6 +157,60 @@ def test_billed_for_every_round_does_not_rebill_the_final_round_object():
 
     assert billed.hidden_params["response_cost"] == pytest.approx(0.005)
     assert final.hidden_params["response_cost"] == 0.004
+
+
+@pytest.mark.parametrize(("first_cached", "final_cached"), ((False, False), (False, True), (True, False), (True, True)))
+def test_mcp_round_prices_survive_custom_deployment_pricing(first_cached: bool, final_cached: bool) -> None:
+    cached: Final = first_cached and final_cached
+    now: Final = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    prices: Final = {"input_cost_per_token": 0.001, "output_cost_per_token": 0.002}
+    first: Final = ModelResponse(
+        id="first",
+        usage=Usage(prompt_tokens=11, completion_tokens=3, total_tokens=14),
+    )
+    final: Final = ModelResponse(
+        id="final",
+        usage=Usage(
+            prompt_tokens=17, completion_tokens=7, total_tokens=24, completion_tokens_details={"text_tokens": 7}
+        ),
+    )
+    first_cost: Final = (
+        0.0 if first_cached else 11 * prices["input_cost_per_token"] + 3 * prices["output_cost_per_token"]
+    )
+    final_cost: Final = (
+        0.0 if final_cached else 17 * prices["input_cost_per_token"] + 7 * prices["output_cost_per_token"]
+    )
+    set_hidden_params(first, {"response_cost": first_cost, "cache_hit": first_cached})
+    set_hidden_params(final, {"response_cost": final_cost, "cache_hit": final_cached})
+    breakdown: Final = CostBreakdown(total_cost=first_cost + final_cost) if not cached else None
+    billed: Final = billed_for_mcp_rounds(first, None, final, None, breakdown)
+    external: Final = ModelResponse(id="external", usage=_usage_of(billed))
+    set_hidden_params(external, {"response_cost": first_cost + final_cost, "_litellm_mcp_billed_price": {"cost": 1}})
+    logging: Final = Logging(
+        model="gpt-4o",
+        messages=[],
+        stream=False,
+        call_type="acompletion",
+        start_time=now,
+        litellm_call_id="caller",
+        function_id="function",
+    )
+    logging.update_environment_variables(
+        litellm_params={"metadata": {"model_info": prices}},
+        optional_params={},
+        custom_llm_provider="openai",
+    )
+
+    assert logging.response_cost_calculator(external) == pytest.approx(
+        28 * prices["input_cost_per_token"] + 7 * prices["output_cost_per_token"]
+    )
+    assert logging.response_cost_calculator(billed) == pytest.approx(first_cost + final_cost)
+    prepared: Final = logging.prepare_response_cost(billed, now)
+    assert prepared is not None
+    assert prepared.amount == pytest.approx(first_cost + final_cost)
+    assert (prepared.usage.prompt_tokens, prepared.usage.completion_tokens) == (28, 10)
+    assert (prepared.payload["cache_hit"] is True) is cached
+    assert logging.finalized_cost is None
 
 
 @pytest.mark.parametrize(
@@ -297,7 +362,9 @@ def test_billed_chat_usage_sums_every_provider_counter_and_adds_no_field_the_rou
         ),
     )
 
-    billed: Final = _usage_of(billed_for_every_round(first=first, first_breakdown=None, final=final, final_breakdown=None))
+    billed: Final = _usage_of(
+        billed_for_every_round(first=first, first_breakdown=None, final=final, final_breakdown=None)
+    )
     first_usage: Final = _usage_of(first)
     final_usage: Final = _usage_of(final)
 

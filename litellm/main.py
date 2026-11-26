@@ -256,9 +256,11 @@ from .litellm_core_utils.core_helpers import (
     allowed_openai_param_names,
     as_str_mapping,
     drops_unsupported_params,
+    joined,
     keyword_arguments,
     normalize_drop_params,
     safe_deep_copy,
+    subscript,
     without,
 )
 from .litellm_core_utils.fallback_utils import (
@@ -1468,6 +1470,41 @@ def _history_without_unanswered_tool_search_calls(
     if not unanswered_search_call_ids:
         return None
     return chat_messages_without_tool_search_calls(messages, unanswered_search_call_ids)
+
+
+def _normalize_chat_messages_for_provider(
+    messages: Sequence[AllMessageValues],
+    provider_config: BaseConfig | None,
+    *,
+    model: str,
+    custom_llm_provider: str | None,
+    api_base: str | None,
+    model_info: Mapping[str, object] | None,
+    extra_body: object,
+) -> Sequence[object]:
+    if provider_config is None:
+        return messages
+    extra_fields: Final = as_str_mapping(extra_body)
+    merges_vllm_system_messages: Final = (
+        custom_llm_provider in ("hosted_vllm", "hosted_vllm_codex")
+        and extra_fields is not None
+        and extra_fields.get("merge_system_messages") is True
+    )
+    translated_messages: Final = list(
+        messages
+        if merges_vllm_system_messages
+        else provider_config.translate_developer_role_to_system_role(
+            messages=messages,
+            model=model,
+            custom_llm_provider=custom_llm_provider,
+            api_base=api_base,
+            model_info=model_info,
+        )
+    )
+    history: Final = _history_without_unanswered_tool_search_calls(
+        translated_messages, custom_llm_provider, provider_config
+    )
+    return translated_messages if history is None else list(history)
 
 
 def _without_anthropic_only_tool_keys(tool: dict[str, object]) -> dict[str, object]:
@@ -5520,7 +5557,7 @@ def _complete_custom(ctx: CompletionDispatchContext) -> _CompletionDispatchResul
     )
 
     """
-    prompt: Final = " ".join([message["content"] for message in messages])
+    prompt: Final = joined(" ", [subscript(message, "content") for message in messages])
     resp: Final = litellm.module_level_client.post(
         url,
         headers=headers,
@@ -6374,22 +6411,15 @@ def completion(
             provider_config=provider_config,
         )
 
-        if provider_config is not None:
-            translated_messages: Final = list(
-                provider_config.translate_developer_role_to_system_role(
-                    messages=messages,
-                    model=model,
-                    custom_llm_provider=custom_llm_provider,
-                    api_base=api_base,
-                    model_info=deployment_model_info,
-                )
-            )
-            history_for_route: Final = _history_without_unanswered_tool_search_calls(
-                translated_messages, custom_llm_provider, provider_config
-            )
-            messages = (  # rebind-ok: completion() rewrites messages step by step for the provider
-                translated_messages if history_for_route is None else list(history_for_route)
-            )
+        messages = _normalize_chat_messages_for_provider(  # rebind-ok: completion() rewrites messages for the provider
+            messages,
+            provider_config,
+            model=model,
+            custom_llm_provider=custom_llm_provider,
+            api_base=api_base,
+            model_info=deployment_model_info,
+            extra_body=provider_params.get("extra_body"),
+        )
 
         if (
             supports_system_message is not None
@@ -7473,18 +7503,19 @@ def embedding(
         "encoding_format",
     ]
     default_params: Final = [*openai_params, "aembedding", "extra_headers"]
+    request_kwargs: Final = _REQUEST_KWARGS_ADAPTER.validate_python(kwargs)
     non_default_params: Final = filter_out_litellm_params(
-        kwargs, excluding=(*default_params, *DynamicPromptManagementParamLiteral.list_all_params())
+        request_kwargs, excluding=(*default_params, *DynamicPromptManagementParamLiteral.list_all_params())
     )
 
-    litellm_params_dict: Final = get_litellm_params(**kwargs)
+    litellm_params_dict: Final = get_litellm_params(**request_kwargs)
 
     model, custom_llm_provider, dynamic_api_key, api_base = get_llm_provider(
         model=model,
         custom_llm_provider=custom_llm_provider,
         api_base=api_base,
         api_key=api_key,
-        litellm_params=GenericLiteLLMParams(**kwargs),
+        litellm_params=GenericLiteLLMParams(**request_kwargs),
     )
 
     if dynamic_api_key is not None:
@@ -7506,7 +7537,7 @@ def embedding(
     )
 
     logging: Final[LiteLLMLoggingObj] = litellm_logging_obj
-    logging.set_per_call_pricing(per_call_model_info(model, custom_llm_provider, kwargs, "embedding"))
+    logging.set_per_call_pricing(per_call_model_info(model, custom_llm_provider, request_kwargs, "embedding"))
     logging.update_environment_variables(
         model=model,
         user=user,
@@ -9143,7 +9174,7 @@ def transcription(
 
     api_key = dynamic_api_key if dynamic_api_key is not None else api_key
 
-    litellm_params_dict: Final = get_litellm_params(**kwargs)
+    litellm_params_dict: Final = get_litellm_params(**_REQUEST_KWARGS_ADAPTER.validate_python(kwargs))
     configured_base_model: Final = litellm_params_dict.get("base_model")
     pricing_model: Final = (
         configured_base_model.removeprefix(f"{custom_llm_provider}/")
@@ -9495,7 +9526,11 @@ def speech(
     )
     if max_retries is None:
         max_retries = litellm.num_retries or openai.DEFAULT_MAX_RETRIES
-    litellm_params_dict: Final = get_litellm_params(metadata=metadata, api_key=api_key or dynamic_api_key, **kwargs)
+    litellm_params_dict: Final = get_litellm_params(
+        metadata=metadata,
+        api_key=api_key or dynamic_api_key,
+        **_REQUEST_KWARGS_ADAPTER.validate_python(kwargs),
+    )
 
     # Get provider-specific text-to-speech config and map parameters
     text_to_speech_provider_config = ProviderConfigManager.get_provider_text_to_speech_config(

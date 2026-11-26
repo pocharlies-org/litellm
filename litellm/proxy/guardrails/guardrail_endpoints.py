@@ -10,11 +10,12 @@ import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from types import MappingProxyType, UnionType
-from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, TypeVar, Union, cast, get_args, get_origin
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Protocol, TypeVar, Union, cast, get_args, get_origin
 from urllib.parse import ParseResult, ParseResultBytes, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import AfterValidator, BaseModel, BeforeValidator, TypeAdapter, ValidationError
+from typing_extensions import ReadOnly, TypedDict
 
 from litellm._logging import verbose_proxy_logger
 from litellm.constants import DEFAULT_MAX_RECURSE_DEPTH
@@ -77,6 +78,7 @@ from litellm.types.guardrails import (
     LakeraV2GuardrailConfigModel,
     ListGuardrailsResponse,
     LitellmParams,
+    LoggingOnlyScope,
     PatchGuardrailRequest,
     PiiAction,
     PiiEntityCategoryMap,
@@ -464,8 +466,31 @@ async def list_guardrails_v2(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _blank_scope_to_none(value: object) -> object:
+    return None if isinstance(value, str) and not value.strip() else value
+
+
+class _CreateGuardrailScopeParams(TypedDict, total=False):
+    logging_only_scope: ReadOnly[Annotated[LoggingOnlyScope | None, BeforeValidator(_blank_scope_to_none)]]
+
+
+class _CreateGuardrailScope(TypedDict):
+    litellm_params: ReadOnly[_CreateGuardrailScopeParams]
+
+
+_CREATE_GUARDRAIL_SCOPE: Final = TypeAdapter(_CreateGuardrailScope)
+
+
+def _validate_create_guardrail_scope(guardrail: Guardrail) -> Guardrail:
+    params: Final = guardrail["litellm_params"]
+    if isinstance(params, LitellmParams) or "logging_only_scope" not in params:
+        return guardrail
+    validated: Final = _CREATE_GUARDRAIL_SCOPE.validate_python({"litellm_params": params})
+    return {**guardrail, "litellm_params": {**params, **validated["litellm_params"]}}
+
+
 class CreateGuardrailRequest(LiteLLMBaseModel):
-    guardrail: Guardrail
+    guardrail: Annotated[Guardrail, AfterValidator(_validate_create_guardrail_scope)]
 
 
 @router.post(
@@ -1475,19 +1500,27 @@ async def patch_guardrail(
         result: Final = _as_str_object_mapping(
             await GUARDRAIL_REGISTRY.update_guardrail_in_db(
                 guardrail_id=guardrail_id,
-                guardrail=guardrail,
+                guardrail={
+                    **guardrail,
+                    "litellm_params": _as_str_object_mapping(litellm_params.model_dump(exclude_unset=True)),
+                },
                 prisma_client=prisma_client,
             )
         )
 
         guardrail_name = result.get("guardrail_name", "Unknown")
+        changes_logging_only_settings: Final = bool(
+            {"logging_only_scope", "logging_only_continue_on_input_failure"} & set(requested_litellm_params)
+        )
+        changes_tool_description_scan_mode: Final = (
+            bool({"mode", "scan_tool_descriptions_as_text"} & set(requested_litellm_params))
+            and litellm_params.scan_tool_descriptions_as_text is True
+        )
 
         try:
             IN_MEMORY_GUARDRAIL_HANDLER.sync_guardrail_from_db(
                 guardrail=guardrail,
-                reject_invalid_logging_only_scope=bool(
-                    {"logging_only_scope", "logging_only_continue_on_input_failure"} & set(requested_litellm_params)
-                ),
+                reject_invalid_logging_only_scope=changes_logging_only_settings or changes_tool_description_scan_mode,
             )
             verbose_proxy_logger.info(
                 "Immediate sync: Successfully updated guardrail '%s' (ID: %s)", guardrail_name, guardrail_id

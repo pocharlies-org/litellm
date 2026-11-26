@@ -25,6 +25,7 @@ from litellm.integrations.langfuse.langfuse import langfuse_trace_id, langfuse_t
 from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.llms.xai.common_utils import xai_reported_cost_in_usd
 from litellm.proxy.mcp_server import mcp_server_manager
+from litellm.proxy.mcp_server import operations as mcp_operations
 from litellm.proxy.mcp_server.faults.list_outcomes import AggregateToolListing, ServerListOk
 from litellm.proxy.utils import _estimate_dispatched_failure_usage, _failure_fields_to_lift
 from litellm.responses.mcp.litellm_proxy_mcp_handler import LiteLLM_Proxy_MCP_Handler
@@ -1658,26 +1659,16 @@ _DEMO_MCP_SERVER: Final = MCPServer(
 )
 
 
-def _demo_server_named(name: str) -> MCPServer | None:
-    return _DEMO_MCP_SERVER if name == "demo" else None
-
-
 def _served_by_a_recording_mcp_server(monkeypatch: pytest.MonkeyPatch, call_tool: AsyncMock) -> None:
     monkeypatch.setitem(
         sys.modules, "litellm.proxy.proxy_server", SimpleNamespace(proxy_logging_obj=None, prisma_client=None)
     )
-    monkeypatch.setattr(
-        "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
-        SimpleNamespace(
-            catalog=SimpleNamespace(operation=nullcontext),
-            get_registry=MagicMock(return_value={}),
-            call_tool=call_tool,
-            get_mcp_server_from_tool_name=MagicMock(return_value=None),
-            get_mcp_server_by_name=MagicMock(side_effect=_demo_server_named),
-            get_allowed_mcp_servers=AsyncMock(return_value=[_DEMO_MCP_SERVER.server_id]),
-            get_mcp_servers_from_ids=MagicMock(return_value=[_DEMO_MCP_SERVER]),
-        ),
-    )
+    manager: Final = mcp_server_manager.MCPServerManager()
+    manager.registry = {_DEMO_MCP_SERVER.server_id: _DEMO_MCP_SERVER}
+    monkeypatch.setattr(manager, "call_tool", call_tool)
+    monkeypatch.setattr(manager, "get_allowed_mcp_servers", AsyncMock(return_value=[_DEMO_MCP_SERVER.server_id]))
+    monkeypatch.setattr(mcp_server_manager, "global_mcp_server_manager", manager)
+    monkeypatch.setattr(mcp_operations, "global_mcp_server_manager", manager)
 
 
 def _echo_tool_listed() -> AbstractContextManager[object]:

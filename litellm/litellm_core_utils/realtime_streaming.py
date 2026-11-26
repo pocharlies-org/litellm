@@ -27,6 +27,7 @@ from litellm.constants import (
     REALTIME_SESSION_ENDED_ABNORMALLY_KEY,
     REALTIME_SESSION_FAILURE_LOGGED_KEY,
     REALTIME_SESSION_SUCCESS_LOGGED_KEY,
+    REALTIME_TRANSCRIPTION_ADDON_MODELS_KEY,
 )
 from litellm.litellm_core_utils.audio_utils.utils import normalized_audio_duration_seconds
 from litellm.litellm_core_utils.core_helpers import (
@@ -34,10 +35,14 @@ from litellm.litellm_core_utils.core_helpers import (
     decoded_json_object,
     json_contains,
     require_attributes,
+    subscript,
     without,
 )
 from litellm.litellm_core_utils.logging_worker import GLOBAL_LOGGING_WORKER
-from litellm.llms.base_llm.realtime.transcription_protocol import RealtimeTranscriptionProtocolError
+from litellm.llms.base_llm.realtime.transcription_protocol import (
+    SESSION_UPDATE_EVENT_TYPES,
+    RealtimeTranscriptionProtocolError,
+)
 from litellm.llms.base_llm.realtime.transformation import (
     BaseRealtimeConfig,
     RealtimeBackend,
@@ -552,7 +557,7 @@ class RealTimeStreaming:
         self.logging_obj = logging_obj
         self._logging_worker = logging_worker
         self._account_usage = account_usage
-        self.messages: list[OpenAIRealtimeEvents] = []
+        self.messages: list[object] = []
         if account_usage and live_initialization_seconds > 0:
             self.messages.append(
                 {  # mutable-ok: initialization event is appended to the mutable event history
@@ -705,46 +710,68 @@ class RealTimeStreaming:
 
     def _should_store_message(
         self,
-        message_obj: Mapping[str, object],
+        message_obj: object,
     ) -> bool:
-        _msg_type: Final = message_obj["type"] if "type" in message_obj else None
+        _msg_type: Final = subscript(message_obj, "type") if json_contains(message_obj, "type") else None
         if self.logged_real_time_event_types == "*":
             return True
         if isinstance(_msg_type, str) and _msg_type in self.logged_real_time_event_types:
             return True
         return False
 
+    @classmethod
+    def _logged_event_record_type(cls, event_type: object) -> Callable[..., Mapping[str, object]]:
+        if event_type in cls._SESSION_EVENT_TYPES:
+            return OpenAIRealtimeStreamSessionEvents
+        return OpenAIRealtimeStreamResponseBaseObject
+
     def store_message(self, message: str | bytes | dict[str, object] | OpenAIRealtimeEvents):
         """Store message in list"""
         if isinstance(message, bytes):
             message = message.decode("utf-8")
-        message_obj: Final = cast(dict[str, Any], message if isinstance(message, dict) else json.loads(message))
-        self._collect_tool_calls_from_response_done(message_obj)
-        was_finalized: Final = self._is_translation_session and self._translation_usage_finalized
-        if (
-            message_obj.get("type") == "session.closed"
-            and was_finalized
-            and not self._should_store_message(message_obj)
-        ):
+        message_obj: Final = _DECODED_JSON.validate_python(
+            message if isinstance(message, dict) else json.loads(message)
+        )
+        fields: Final = as_str_mapping(message_obj)
+        if fields is not None and self._store_metered_event(fields):
             return
-        if message_obj.get("type") in ("session.closed", "session.usage.updated") and isinstance(
-            message_obj.get("usage"), dict
-        ):
-            event: Final = TypeAdapter(OpenAIRealtimeSessionClosed).validate_python(message_obj)
+        if not self._should_store_message(message_obj):
+            return
+        try:
+            logged_fields: Final = decoded_json_object(message_obj)
+            typed_obj: Final = self._logged_event_record_type(logged_fields.get("type", ""))(**logged_fields)
+        except Exception as e:
+            verbose_logger.debug("Error parsing message for logging: %s", e)
+            self.messages.append(message_obj)
+            return
+        self.messages.append(typed_obj)
+
+    def _store_metered_event(self, message: Mapping[str, object]) -> bool:
+        self._collect_tool_calls_from_response_done(message)
+        event_type: Final = message.get("type")
+        was_finalized: Final = self._is_translation_session and self._translation_usage_finalized
+        if event_type == "session.closed" and was_finalized and not self._should_store_message(message):
+            return True
+        if event_type in ("session.closed", "session.usage.updated") and isinstance(message.get("usage"), dict):
+            event: Final = TypeAdapter(OpenAIRealtimeSessionClosed).validate_python(message)
             if self.logged_real_time_event_types == "*" or (
-                self._is_translation_session and message_obj.get("type") == "session.closed"
+                self._is_translation_session and event_type == "session.closed"
             ):
                 self.messages.append(event)
-                return
+                return True
             event_usage: Final = as_str_mapping(event.get("usage")) or {}
             existing_index: Final = next(
-                (index for index, stored in enumerate(self.messages) if stored.get("type") == event.get("type")),
+                (
+                    index
+                    for index, stored in enumerate(self.messages)
+                    if (stored_fields := as_str_mapping(stored)) is not None and stored_fields.get("type") == event_type
+                ),
                 None,
             )
             if existing_index is None:
                 self.messages.append(event)
             else:
-                existing: Final = self.messages[existing_index]
+                existing: Final = as_str_mapping(self.messages[existing_index]) or {}
                 existing_usage: Final = as_str_mapping(existing.get("usage")) or {}
                 self.messages[existing_index] = TypeAdapter(OpenAIRealtimeSessionClosed).validate_python(
                     {
@@ -760,21 +787,17 @@ class RealTimeStreaming:
                         },
                     }
                 )
-            return
-        if message_obj.get("type") == "response.event" and isinstance(message_obj.get("event"), dict):
-            nested: Final = message_obj["event"]
-            if nested.get("type") in ("response.completed", "response.incomplete", "response.failed"):
-                response: Final = nested.get("response")
-                response_mapping: Final = (
-                    TypeAdapter(Mapping[str, object]).validate_python(response)
-                    if isinstance(response, Mapping)
-                    else None
-                )
+            return True
+        nested: Final = as_str_mapping(message.get("event"))
+        if event_type == "response.event" and nested is not None:
+            nested_type: Final = nested.get("type")
+            if nested_type in ("response.completed", "response.incomplete", "response.failed"):
+                response_mapping: Final = as_str_mapping(nested.get("response"))
                 # Retain billing evidence even when response content is excluded from logging.
                 filtered: Final[OpenAILiveResponseEvent] = {
                     "type": "response.event",
                     "event": {
-                        "type": nested["type"],
+                        "type": nested_type,
                         "response": {
                             **MappingProxyType(
                                 {
@@ -789,23 +812,10 @@ class RealTimeStreaming:
                         else None,
                     },
                 }
-                stored: Final = message_obj if self._should_store_message(message_obj) else filtered
+                stored: Final = message if self._should_store_message(message) else filtered
                 self.messages.append(TypeAdapter(OpenAILiveResponseEvent).validate_python(stored))
-            return
-        if not self._should_store_message(message_obj):
-            return
-        try:
-            event_type: Final = decoded_json_object(message_obj).get("type", "")
-            if event_type in self._SESSION_EVENT_TYPES:
-                typed_obj: OpenAIRealtimeEvents = OpenAIRealtimeStreamSessionEvents(**message_obj)
-            else:
-                # Catch-all base object so unknown/new event names never raise.
-                typed_obj = OpenAIRealtimeStreamResponseBaseObject(**message_obj)
-        except Exception as e:
-            verbose_logger.debug("Error parsing message for logging: %s", e)
-            self.messages.append(message_obj)
-            return
-        self.messages.append(typed_obj)
+            return True
+        return False
 
     def _collect_user_input_from_client_event(self, message: str | dict) -> None:
         """Extract user text content from client WebSocket events for spend logging."""
@@ -890,13 +900,10 @@ class RealTimeStreaming:
             if self._should_store_message(event_obj):
                 return
             self.messages.append(
-                cast(
-                    OpenAIRealtimeEvents,
-                    {
-                        "type": "conversation.item.input_audio_transcription.completed",
-                        "usage": usage,
-                    },
-                )
+                {
+                    "type": "conversation.item.input_audio_transcription.completed",
+                    "usage": usage,
+                }
             )
         except (AttributeError, TypeError):
             pass
@@ -961,6 +968,10 @@ class RealTimeStreaming:
         if self.logging_obj:
             if self._usage_meter is not None:
                 self.logging_obj.model_call_details[REALTIME_METERED_USAGE_KEY] = self._usage_meter.snapshot()
+            if self.provider_config is not None:
+                self.logging_obj.model_call_details[REALTIME_TRANSCRIPTION_ADDON_MODELS_KEY] = (
+                    self.provider_config.transcription_addon_pricing_models()
+                )
             if self.input_messages:
                 self.logging_obj.model_call_details["messages"] = self.input_messages
             if self.session_tools or self.tool_calls:
@@ -1074,10 +1085,10 @@ class RealTimeStreaming:
     def _finalize_translation_usage(self) -> None:
         if not self._is_translation_session or self._translation_usage_finalized:
             return
+        events: Final = (as_str_mapping(event) for event in self.messages)
+        closures: Final = (event for event in events if event is not None and event.get("type") == "session.closed")
         durations: Final = tuple(
-            usage
-            for event in self.messages
-            if event.get("type") == "session.closed" and (usage := as_str_mapping(event.get("usage"))) is not None
+            usage for event in closures if (usage := as_str_mapping(event.get("usage"))) is not None
         )
         has_input: Final = any(
             normalized_audio_duration_seconds(usage.get("input_seconds")) is not None for usage in durations
@@ -1735,28 +1746,31 @@ class RealTimeStreaming:
         await asyncio.sleep(REALTIME_OVER_LIMIT_USAGE_WAIT_SECONDS)
         await self.backend_ws.close()
 
-    async def _dropped_after_token_limit_end(self, frame: object) -> bool:
+    async def _dropped_after_token_limit_end(self, frame: object, *, logged: bool = False) -> bool:
         if not self._ended_over_token_limit:
             return False
         event: Final = as_str_mapping(frame)
         if event is None:
             return True
         if self._turn_limits is not None:
-            await self._count_billed_frame(event, self._turn_limits)
+            await self._count_billed_frame(event, self._turn_limits, logged=logged)
         if self._over_limit_usage_wait is not None and event.get("type") == "response.done":
             await self.backend_ws.close()
         return True
 
-    async def _count_billed_frame(self, event: Mapping[str, object], turn_limits: RealtimeTurnLimits) -> None:
+    async def _count_billed_frame(
+        self, event: Mapping[str, object], turn_limits: RealtimeTurnLimits, *, logged: bool = False
+    ) -> None:
         event_type: Final = event.get("type")
         is_transcription: Final = (
             self._is_transcription_session and event_type == "conversation.item.input_audio_transcription.completed"
         )
         if event_type != "response.done" and not is_transcription:
             return
-        self.store_message(dict(event))
-        if is_transcription:
-            self._capture_transcription_usage(dict(event))
+        if not logged:
+            self.store_message(dict(event))
+            if is_transcription:
+                self._capture_transcription_usage(dict(event))
         await turn_limits.charge(event)
 
     async def _forward_unparsed_backend_frame(self, raw_response: str) -> None:
@@ -2065,8 +2079,11 @@ class RealTimeStreaming:
         self.current_delta_type = returned_object["current_delta_type"]
         self.session_configuration_request = returned_object["session_configuration_request"]
         events: Final = transformed_response if isinstance(transformed_response, list) else [transformed_response]
-        for event in events:
-            if await self._dropped_after_token_limit_end(event) or self._should_drop_event_from_client(event):
+        logged_before_send: Final = self._log_transcriptions_before_sending(events)
+        for index, event in enumerate(events):
+            if await self._dropped_after_token_limit_end(
+                event, logged=index in logged_before_send
+            ) or self._should_drop_event_from_client(event):
                 continue
             if isinstance(event, dict):
                 self._detect_transcription_session_from_backend(event)
@@ -2109,9 +2126,6 @@ class RealTimeStreaming:
             ## GUARDRAIL: run on transcription events in provider_config path too
             if isinstance(event, dict) and event.get("type") == "conversation.item.input_audio_transcription.completed":
                 transcript = event.get("transcript", "")
-                self._collect_user_input_from_backend_event(cast(dict, event))
-                self.store_message(event_str)
-                self._capture_transcription_usage(event)
                 await self._send_event_to_client(event, event_str)
                 if await self._session_ended_by_transcription_limits(event):
                     continue
@@ -2123,6 +2137,23 @@ class RealTimeStreaming:
             self.store_message(event_str)
             await self._charge_finished_turn(event)
             await self._send_event_to_client(event, event_str)
+
+    def _log_transcriptions_before_sending(self, events: Sequence[object]) -> frozenset[int]:
+        if self._ended_over_token_limit:
+            return frozenset()
+        mappings: Final = tuple((index, as_str_mapping(event)) for index, event in enumerate(events))
+        transcriptions: Final = tuple(
+            (index, event)
+            for index, event in mappings
+            if event is not None
+            and event.get("type") == "conversation.item.input_audio_transcription.completed"
+            and not self._should_drop_event_from_client(event)
+        )
+        for _, transcription in transcriptions:
+            self._collect_user_input_from_backend_event(transcription)
+            self.store_message(dict(transcription))
+            self._capture_transcription_usage(transcription)
+        return frozenset(index for index, _ in transcriptions)
 
     async def _complete_deferred_backend_setup(self) -> None:
         if not self._uses_deferred_backend_setup() or self._backend_setup_complete:
@@ -2721,7 +2752,7 @@ class RealTimeStreaming:
                     should_send_setup_before_buffered_messages = (
                         not self._backend_setup_complete
                         and not self._flushing_pending_messages_until_setup
-                        and msg_type == "session.update"
+                        and msg_type in SESSION_UPDATE_EVENT_TYPES
                     )
                     if not should_send_setup_before_buffered_messages:
                         self._buffer_pending_message_until_setup(message)

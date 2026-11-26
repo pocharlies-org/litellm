@@ -306,6 +306,7 @@ INTERNAL_STATE_NAMES: Final = (
     "fallback_model_group",
     "_retry_skipped_deployment_ids",
     "_anthropic_native_identity",
+    "anthropic_native_request_body",
     "proxy_server_request",
     "secret_fields",
     "github_copilot_user_session",

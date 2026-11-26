@@ -255,7 +255,13 @@ class _ConnectHandler(_Handler):
         type(self)(wrapped, self.client_address, self.server)
 
 
-_MITM_HOSTS: Final = ("otlp.nr-data.net", "otlp.eu01.nr-data.net")
+_MITM_HOSTS: Final = (
+    "otlp.nr-data.net",
+    "otlp.eu01.nr-data.net",
+    "ingestion-us.mixpanel.com",
+    "ingestion-eu.mixpanel.com",
+    "ingestion-in.mixpanel.com",
+)
 
 
 def _mitm_context(directory: Path) -> ssl.SSLContext:
@@ -269,6 +275,7 @@ def _mitm_context(directory: Path) -> ssl.SSLContext:
     window: Final = datetime.timedelta(days=2)
     ca_key: Final = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     ca_name: Final = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "otlp-sink test CA")])
+    ca_key_id: Final = x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key())
     ca_cert: Final = (
         x509.CertificateBuilder()
         .subject_name(ca_name)
@@ -278,6 +285,21 @@ def _mitm_context(directory: Path) -> ssl.SSLContext:
         .not_valid_before(now - window)
         .not_valid_after(now + window)
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(ca_key_id, critical=False)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=False,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
         .sign(ca_key, hashes.SHA256())
     )
     leaf_key: Final = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -290,6 +312,7 @@ def _mitm_context(directory: Path) -> ssl.SSLContext:
         .not_valid_before(now - window)
         .not_valid_after(now + window)
         .add_extension(x509.SubjectAlternativeName([x509.DNSName(host) for host in _MITM_HOSTS]), critical=False)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_key_id), critical=False)
         .sign(ca_key, hashes.SHA256())
     )
     ca_pem: Final = directory / "ca.pem"

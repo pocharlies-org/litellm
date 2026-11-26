@@ -8,7 +8,7 @@ from itertools import chain
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Final, Literal, TypeAlias
 
-from pydantic import BeforeValidator, Field
+from pydantic import BeforeValidator, Field, JsonValue
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 if TYPE_CHECKING:
@@ -496,6 +496,7 @@ class ProxyRequestState:
     anthropic_native_identity: "AnthropicNativeIdentity | None" = field(
         default=None, metadata=wire("_anthropic_native_identity")
     )
+    anthropic_native_request_body: Mapping[str, JsonValue] | None = None
     proxy_server_request: Mapping[str, object] | None = None
     secret_fields: "SecretFields | None" = None
     trusted_callback_vars: Mapping[str, str] | None = field(default=None, metadata=wire(TRUSTED_CALLBACK_VARS_FIELD))

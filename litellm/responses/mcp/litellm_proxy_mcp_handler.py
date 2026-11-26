@@ -2,6 +2,7 @@ import traceback
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import chain
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Literal, Optional, TypeAlias, TypedDict, overload
 
@@ -11,6 +12,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from typing_extensions import TypedDict as ExtraItemsTypedDict
 from typing_extensions import Unpack
 
+from litellm._internal_context import nested_tool_call_failure
 from litellm._logging import verbose_logger
 from litellm.constants import MAXIMUM_TRACEBACK_LINES_TO_LOG
 from litellm.litellm_core_utils.allowed_tools_tool_choice import (
@@ -388,11 +390,9 @@ class LiteLLM_Proxy_MCP_Handler:
             List of MCP tools
             List names of allowed MCP servers
         """
-        from litellm.proxy.mcp_server.mcp_server_manager import (
-            global_mcp_server_manager,
-        )
+        from litellm.proxy.mcp_server.auth.user_api_key_auth_mcp import is_mcp_admitted_user_subject
+        from litellm.proxy.mcp_server.operations import _get_allowed_mcp_servers, shared_mcp_listing
         from litellm.proxy.mcp_server.server import (
-            _get_allowed_mcp_servers_from_mcp_server_names,
             _get_tools_from_mcp_servers,
             raise_generic_mcp_access_denial,
         )
@@ -417,57 +417,65 @@ class LiteLLM_Proxy_MCP_Handler:
         resolved_toolset_ids: Final = tuple(value for kind, value in resolutions if kind == "toolset")
         denied_toolset_names: Final = tuple(value for kind, value in resolutions if kind == "denied_toolset")
 
-        # Apply all resolved toolsets at once (union), avoiding permission overwrite.
+        asks_whole_gateway: Final = any(map(names_whole_gateway, mcp_tools_with_litellm_proxy or ()))
+        if denied_toolset_names and not (asks_whole_gateway or resolved_mcp_servers or resolved_toolset_ids):
+            raise_generic_mcp_access_denial(denied_toolset_names)
+
+        async def scope_servers(
+            auth: "UserAPIKeyAuth | None", server_filter: Sequence[str] | None
+        ) -> Sequence[MCPServer]:
+            return await _get_allowed_mcp_servers(
+                user_api_key_auth=auth,
+                mcp_servers=server_filter,
+                client_ip=client_ip,
+            )
+
+        def server_names(servers: Sequence[MCPServer]) -> Sequence[str]:
+            return tuple(dict.fromkeys(server.server_name or server.alias or server.name for server in servers))
+
+        async def list_scope(auth: "UserAPIKeyAuth | None", server_filter: Sequence[str] | None) -> Sequence[MCPTool]:
+            listing: Final = await _get_tools_from_mcp_servers(
+                user_api_key_auth=None if auth is None else auth.model_copy(update={"budget_reservation": None}),
+                mcp_auth_header=mcp_auth_header,
+                mcp_servers=list(server_filter) if server_filter is not None else None,
+                mcp_server_auth_headers=mcp_server_auth_headers,
+                log_list_tools_to_spendlogs=True,
+                list_tools_log_source="responses",
+                litellm_trace_id=litellm_trace_id,
+                request_trace_id=request_trace_id,
+                request_tags=request_tags,
+                raw_headers=raw_headers,
+                client_ip=client_ip,
+            )
+            return listing.tools
+
+        if resolved_toolset_ids and is_mcp_admitted_user_subject(user_api_key_auth) and user_api_key_auth is not None:
+            # Rewriting object_permission does not constrain an admitted user's team sources.
+            scopes: Final = (
+                *(((user_api_key_auth, resolved_mcp_servers),) if resolved_mcp_servers else ()),
+                *(
+                    (user_api_key_auth.model_copy(update={"mcp_toolset_id": toolset_id}), None)
+                    for toolset_id in dict.fromkeys(resolved_toolset_ids)
+                ),
+            )
+            servers: Final = tuple(
+                chain.from_iterable([await scope_servers(auth, server_filter) for auth, server_filter in scopes])
+            )
+            with shared_mcp_listing(servers):
+                listings: Final = [await list_scope(auth, server_filter) for auth, server_filter in scopes]
+            return list(chain.from_iterable(listings)), list(server_names(servers))
+
         if resolved_toolset_ids and user_api_key_auth is not None:
-            user_api_key_auth = await LiteLLM_Proxy_MCP_Handler._apply_toolset_permissions(
+            scoped_auth: Final = await LiteLLM_Proxy_MCP_Handler._apply_toolset_permissions(
                 resolved_toolset_ids=resolved_toolset_ids,
                 resolved_mcp_servers=resolved_mcp_servers,
                 user_api_key_auth=user_api_key_auth,
             )
-
-        # When toolsets were resolved we updated object_permission.mcp_servers to the
-        # full union (toolset server IDs + direct server names).  Passing a name-based
-        # filter here would exclude those toolset server IDs (which are UUIDs, not
-        # names), so use None and let the auth object's mcp_servers do the filtering.
-        asks_whole_gateway: Final = any(map(names_whole_gateway, mcp_tools_with_litellm_proxy or ()))
-        if denied_toolset_names and not (asks_whole_gateway or resolved_mcp_servers or resolved_toolset_ids):
-            raise_generic_mcp_access_denial(denied_toolset_names)
-        effective_server_filter: Final = None if resolved_toolset_ids else (list(resolved_mcp_servers) or None)
-
-        listing: Final = await _get_tools_from_mcp_servers(
-            user_api_key_auth=user_api_key_auth,
-            mcp_auth_header=mcp_auth_header,
-            mcp_servers=effective_server_filter,
-            mcp_server_auth_headers=mcp_server_auth_headers,
-            log_list_tools_to_spendlogs=True,
-            list_tools_log_source="responses",
-            litellm_trace_id=litellm_trace_id,
-            request_trace_id=request_trace_id,
-            request_tags=request_tags,
-            raw_headers=raw_headers,
-            client_ip=client_ip,
-        )
-        tools: Final = listing.tools
-
-        allowed_mcp_server_ids: Final = await global_mcp_server_manager.get_allowed_mcp_servers(user_api_key_auth)
-        allowed_mcp_servers = global_mcp_server_manager.get_mcp_servers_from_ids(allowed_mcp_server_ids)
-
-        allowed_mcp_servers = await _get_allowed_mcp_servers_from_mcp_server_names(
-            mcp_servers=effective_server_filter,
-            allowed_mcp_servers=allowed_mcp_servers,
-        )
-
-        server_names: Final = [
-            server_name
-            for server in allowed_mcp_servers
-            if server is not None
-            for server_name in (
-                getattr(server, "server_name", None) or getattr(server, "alias", None) or getattr(server, "name", None),
-            )
-            if isinstance(server_name, str)
-        ]
-
-        return tools, server_names
+            tools: Final = await list_scope(scoped_auth, None)
+            return list(tools), list(server_names(await scope_servers(scoped_auth, None)))
+        server_filter: Final = None if resolved_toolset_ids else (resolved_mcp_servers or None)
+        direct_tools: Final = await list_scope(user_api_key_auth, server_filter)
+        return list(direct_tools), list(server_names(await scope_servers(user_api_key_auth, server_filter)))
 
     @staticmethod
     def _deduplicate_mcp_tools(
@@ -913,11 +921,13 @@ class LiteLLM_Proxy_MCP_Handler:
 
         from litellm._uuid import uuid
         from litellm.exceptions import BlockedPiiEntityError, GuardrailRaisedException
+        from litellm.proxy.hooks.parallel_request_limiter_v3 import mark_parallel_slot_reused_by_tool_calls
         from litellm.proxy.mcp_server.mcp_server_manager import (
             global_mcp_server_manager,
         )
         from litellm.proxy.proxy_server import proxy_logging_obj
 
+        mark_parallel_slot_reused_by_tool_calls()
         tool_results: Final[list[MCPToolResult]] = []
         tool_call_id: str | None = None
         rules_obj: Final = Rules()
@@ -995,7 +1005,7 @@ class LiteLLM_Proxy_MCP_Handler:
 
                     LiteLLMProxyRequestSetup.add_user_api_key_auth_to_request_metadata(
                         data=logging_request_data,
-                        user_api_key_dict=typed_user_api_key_auth,
+                        user_api_key_dict=typed_user_api_key_auth.model_copy(update={"budget_reservation": None}),
                         _metadata_variable_name="metadata",
                     )
                     user_identifier = getattr(typed_user_api_key_auth, "end_user_id", None) or getattr(
@@ -1376,14 +1386,15 @@ class LiteLLM_Proxy_MCP_Handler:
 
         try:
             traceback_str: Final = traceback.format_exc(limit=MAXIMUM_TRACEBACK_LINES_TO_LOG)
-            await proxy_logging_obj.post_call_failure_hook(
-                request_data=request_data,
-                original_exception=error,
-                user_api_key_dict=user_api_key_auth,
-                route="/responses/mcp/call_tool",
-                traceback_str=traceback_str,
-            )
-        except Exception:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+            with nested_tool_call_failure():
+                await proxy_logging_obj.post_call_failure_hook(
+                    request_data=request_data,
+                    original_exception=error,
+                    user_api_key_dict=user_api_key_auth,
+                    route="/responses/mcp/call_tool",
+                    traceback_str=traceback_str,
+                )
+        except Exception:  # noqa: BLE001  # logging failure must preserve the original tool exception
             verbose_logger.exception("Failed to log MCP tool call failure")
 
     @staticmethod
@@ -1399,6 +1410,8 @@ class LiteLLM_Proxy_MCP_Handler:
         served_tools: Sequence[MCPTool] | None = None,
         tool_choice: object = None,
         gateway: GatewayTools = NO_GATEWAY_TOOLS,
+        *,
+        mcp_execution_auth: "UserAPIKeyAuth | None",
         **kwargs,
     ) -> "MCPEnhancedStreamingIterator":
         """
@@ -1430,8 +1443,7 @@ class LiteLLM_Proxy_MCP_Handler:
             tool_server_map=tool_server_map,
             served_tools=served_tools,
             mcp_tools_with_litellm_proxy=mcp_tools_with_litellm_proxy,
-            user_api_key_auth=kwargs.get("user_api_key_auth")
-            or kwargs.get("litellm_metadata", {}).get("user_api_key_auth"),
+            user_api_key_auth=mcp_execution_auth,
             original_request_params=request_params,
             tool_choice=tool_choice,
             gateway=gateway,

@@ -202,6 +202,33 @@ MOCK_PATCH_REQUEST = PatchGuardrailRequest(
 )
 
 
+def test_create_request_validates_logging_only_scope_at_its_field() -> None:
+    with pytest.raises(ValidationError) as error:
+        CreateGuardrailRequest.model_validate(
+            {"guardrail": {"guardrail_name": "audit", "litellm_params": {"logging_only_scope": "sideways"}}}
+        )
+
+    details: Final = error.value.errors()[0]
+    assert details["type"] == "literal_error"
+    assert details["loc"] == ("guardrail", "litellm_params", "logging_only_scope")
+
+
+def test_create_request_normalizes_blank_scope_and_keeps_provider_params() -> None:
+    request: Final = CreateGuardrailRequest.model_validate(
+        {
+            "guardrail": {
+                "guardrail_name": "audit",
+                "litellm_params": {"logging_only_scope": "", "provider_setting": {"enabled": True}},
+            }
+        }
+    )
+
+    assert request.guardrail["litellm_params"] == {
+        "logging_only_scope": None,
+        "provider_setting": {"enabled": True},
+    }
+
+
 class _PatchScopeSupportedGuardrail(CustomGuardrail):
     async def apply_guardrail(
         self,
@@ -211,6 +238,11 @@ class _PatchScopeSupportedGuardrail(CustomGuardrail):
         logging_obj: object | None = None,
     ) -> GenericGuardrailAPIInputs:
         return inputs
+
+
+class _PatchDescriptionScanGuardrail(_PatchScopeSupportedGuardrail):
+    def supports_scan_tool_descriptions_as_text(self) -> bool:
+        return True
 
 
 class _PatchScopeUnsupportedGuardrail(_PatchScopeSupportedGuardrail):
@@ -1689,10 +1721,76 @@ async def test_patch_guardrail_clears_scope_when_logging_only_mode_is_removed(
 
         assert result["guardrail_id"] == stored_guardrail["guardrail_id"]
         persisted_guardrail = mock_guardrail_registry.update_guardrail_in_db.call_args.kwargs["guardrail"]
-        assert persisted_guardrail["litellm_params"].logging_only_scope is None
+        assert persisted_guardrail["litellm_params"] == {
+            "guardrail": "patch_scope_supported_test",
+            "mode": ["pre_call"],
+            "logging_only_scope": None,
+            "default_on": True,
+        }
         callback = handler.guardrail_id_to_custom_guardrail[stored_guardrail["guardrail_id"]]
         assert callback.logging_only_scope is None
         assert callback.should_run_guardrail(data={}, event_type=GuardrailEventHooks.pre_call) is True
+    finally:
+        handler.delete_in_memory_guardrail(stored_guardrail["guardrail_id"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stored_params", "patch_params"),
+    [
+        (
+            {"mode": "pre_call", "scan_tool_descriptions_as_text": True},
+            BaseLitellmParams(mode="post_call"),
+        ),
+        ({"mode": "post_call"}, BaseLitellmParams(scan_tool_descriptions_as_text=True)),
+    ],
+    ids=["mode_drops_pre_call", "description_scan_added_to_post_call"],
+)
+async def test_patch_guardrail_rejects_description_scan_that_never_runs_with_422(
+    mocker, monkeypatch, mock_guardrail_registry, stored_params: dict[str, object], patch_params: BaseLitellmParams
+):
+    handler, stored_guardrail = _setup_patch_scope_guardrail(
+        mocker,
+        monkeypatch,
+        mock_guardrail_registry,
+        _PatchDescriptionScanGuardrail,
+        "patch_description_scan_test",
+        stored_params,
+    )
+    request = PatchGuardrailRequest(litellm_params=patch_params)
+
+    try:
+        with pytest.raises(HTTPException) as exc_info:
+            await patch_guardrail(stored_guardrail["guardrail_id"], request, user_api_key_dict=MOCK_ADMIN_USER)
+
+        assert exc_info.value.status_code == 422
+        assert "tool descriptions would never be scanned" in str(exc_info.value.detail)
+        assert mock_guardrail_registry.update_guardrail_in_db.call_args.kwargs["guardrail"] == stored_guardrail
+    finally:
+        handler.delete_in_memory_guardrail(stored_guardrail["guardrail_id"])
+
+
+@pytest.mark.asyncio
+async def test_patch_guardrail_keeps_accepting_unrelated_edits_on_a_stored_unscanned_description_setting(
+    mocker, monkeypatch, mock_guardrail_registry
+):
+    handler, stored_guardrail = _setup_patch_scope_guardrail(
+        mocker,
+        monkeypatch,
+        mock_guardrail_registry,
+        _PatchDescriptionScanGuardrail,
+        "patch_description_scan_test",
+        {"mode": "post_call", "scan_tool_descriptions_as_text": True},
+    )
+    request = PatchGuardrailRequest(litellm_params=BaseLitellmParams(default_on=True))
+
+    try:
+        result = await patch_guardrail(stored_guardrail["guardrail_id"], request, user_api_key_dict=MOCK_ADMIN_USER)
+
+        assert result["guardrail_id"] == stored_guardrail["guardrail_id"]
+        callback = handler.guardrail_id_to_custom_guardrail[stored_guardrail["guardrail_id"]]
+        assert callback.default_on is True
+        assert callback.scan_tool_descriptions_as_text is None
     finally:
         handler.delete_in_memory_guardrail(stored_guardrail["guardrail_id"])
 
@@ -1717,7 +1815,7 @@ async def test_patch_guardrail_with_blank_value_clears_the_stored_value(mocker, 
         await patch_guardrail(stored_guardrail["guardrail_id"], request, user_api_key_dict=MOCK_ADMIN_USER)
 
         persisted_guardrail = mock_guardrail_registry.update_guardrail_in_db.call_args.kwargs["guardrail"]
-        assert persisted_guardrail["litellm_params"].api_base is None
+        assert persisted_guardrail["litellm_params"]["api_base"] is None
     finally:
         handler.delete_in_memory_guardrail(stored_guardrail["guardrail_id"])
 
@@ -1775,8 +1873,8 @@ async def test_patch_guardrail_tolerates_invalid_stored_scope_on_unrelated_updat
 
         assert result["guardrail_id"] == stored_guardrail["guardrail_id"]
         persisted_guardrail = mock_guardrail_registry.update_guardrail_in_db.call_args.kwargs["guardrail"]
-        assert persisted_guardrail["litellm_params"].logging_only_scope is None
-        assert persisted_guardrail["litellm_params"].default_on is False
+        assert persisted_guardrail["litellm_params"]["logging_only_scope"] is None
+        assert persisted_guardrail["litellm_params"]["default_on"] is False
     finally:
         handler.delete_in_memory_guardrail(stored_guardrail["guardrail_id"])
 
@@ -1876,7 +1974,7 @@ async def test_patch_guardrail_clears_continue_flag_when_logging_only_mode_is_re
 
         assert result["guardrail_id"] == stored_guardrail["guardrail_id"]
         persisted_guardrail = mock_guardrail_registry.update_guardrail_in_db.call_args.kwargs["guardrail"]
-        assert persisted_guardrail["litellm_params"].logging_only_continue_on_input_failure is None
+        assert persisted_guardrail["litellm_params"]["logging_only_continue_on_input_failure"] is None
         callback = handler.guardrail_id_to_custom_guardrail[stored_guardrail["guardrail_id"]]
         assert callback.logging_only_continue_on_input_failure is False
     finally:

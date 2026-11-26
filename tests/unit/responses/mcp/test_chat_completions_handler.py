@@ -7,7 +7,7 @@ import threading
 import types
 import warnings
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from datetime import datetime
 from types import MappingProxyType, SimpleNamespace
 from typing import Final, cast
@@ -26,6 +26,8 @@ import litellm
 from litellm.integrations.custom_logger import CustomLogger
 from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.litellm_core_utils.logging_worker import GLOBAL_LOGGING_WORKER
+from litellm.proxy.mcp_server import mcp_server_manager
+from litellm.proxy.mcp_server import operations as mcp_operations
 from litellm.proxy.mcp_server.faults.list_outcomes import AggregateToolListing
 from litellm.responses.mcp import chat_completions_handler
 from litellm.responses.mcp.chat_completions_handler import (
@@ -2773,15 +2775,11 @@ _DEMO_MCP_SERVER: Final = MCPServer(
 )
 
 
-def _demo_server_named(name: str) -> MCPServer | None:
-    return _DEMO_MCP_SERVER if name.lower() == "demo" else None
-
-
 def _served_by_a_recording_mcp_server(
     monkeypatch: pytest.MonkeyPatch,
     call_tool: AsyncMock,
     listed: MCPTool = _MCP_ECHO_TOOL,
-    catalog: SimpleNamespace = SimpleNamespace(operation=nullcontext),
+    mcp_server: MCPServer = _DEMO_MCP_SERVER,
 ) -> None:
     monkeypatch.setattr(
         "litellm.proxy.mcp_server.server._get_tools_from_mcp_servers",
@@ -2790,18 +2788,12 @@ def _served_by_a_recording_mcp_server(
     monkeypatch.setitem(
         sys.modules, "litellm.proxy.proxy_server", SimpleNamespace(proxy_logging_obj=None, prisma_client=None)
     )
-    monkeypatch.setattr(
-        "litellm.proxy.mcp_server.mcp_server_manager.global_mcp_server_manager",
-        SimpleNamespace(
-            catalog=catalog,
-            get_registry=MagicMock(return_value={}),
-            call_tool=call_tool,
-            get_mcp_server_from_tool_name=MagicMock(return_value=None),
-            get_mcp_server_by_name=MagicMock(side_effect=_demo_server_named),
-            get_allowed_mcp_servers=AsyncMock(return_value=[_DEMO_MCP_SERVER.server_id]),
-            get_mcp_servers_from_ids=MagicMock(return_value=[_DEMO_MCP_SERVER]),
-        ),
-    )
+    manager: Final = mcp_server_manager.MCPServerManager()
+    manager.config_mcp_servers = {mcp_server.server_id: mcp_server}
+    monkeypatch.setattr(manager, "call_tool", call_tool)
+    monkeypatch.setattr(manager, "get_allowed_mcp_servers", AsyncMock(return_value=[mcp_server.server_id]))
+    monkeypatch.setattr(mcp_server_manager, "global_mcp_server_manager", manager)
+    monkeypatch.setattr(mcp_operations, "global_mcp_server_manager", manager)
 
 
 @pytest.mark.asyncio
@@ -3017,10 +3009,7 @@ async def test_an_mcp_entry_allows_the_tool_the_gateway_resolves_for_its_label_a
         monkeypatch,
         call_tool,
         listed,
-        SimpleNamespace(
-            operation=nullcontext,
-            current=lambda: SimpleNamespace(servers={_DEMO_MCP_SERVER.server_id: _DEMO_IN_AN_ACCESS_GROUP}),
-        ),
+        _DEMO_IN_AN_ACCESS_GROUP,
     )
 
     response, _route = await _call_echo_on_anthropic_under_drop_params(
