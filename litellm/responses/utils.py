@@ -1361,9 +1361,7 @@ class ResponsesAPIRequestUtils:
     ) -> dict[str, str] | None:  # mutable-ok: callers merge per-tool headers into the returned headers
         from litellm.proxy.mcp_server.mcp_server_manager import without_admission_authorization
 
-        raw_headers: Final[Mapping[str, str] | None] = (
-            secret_fields.get("raw_headers") if secret_fields and isinstance(secret_fields, Mapping) else None
-        )
+        raw_headers: Final[Mapping[str, str] | None] = secret_fields.get("raw_headers") if secret_fields else None
         return dict(without_admission_authorization(raw_headers, mcp_auth)) if raw_headers else None
 
     @staticmethod
