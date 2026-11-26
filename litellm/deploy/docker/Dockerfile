@@ -12,6 +12,7 @@ ARG UI_BUILD_IMAGE=node:24.19-alpine3.24@sha256:d32cdf619f63fe0471182d08996dd516
 # Checksum from https://www.pgbouncer.org/downloads/ (the Wolfi repo only carries 1.24.x)
 ARG PGBOUNCER_VERSION=1.26.0
 ARG PGBOUNCER_SHA256=afd25dd61ee6775d37b40629b87ce08736b3e6955f3057bb212e410fbf21c71d
+ARG WOLFI_PYTHON_VERSION=3.13.18_git20261122-r0
 
 FROM $UV_IMAGE AS uvbin
 
@@ -64,6 +65,7 @@ RUN npm run build
 
 # Builder stage
 FROM $LITELLM_BUILD_IMAGE AS builder
+ARG WOLFI_PYTHON_VERSION
 
 ARG TARGETARCH
 
@@ -78,8 +80,8 @@ COPY --from=rust-toolchain /usr/local/rustup /usr/local/rustup
 RUN apk add --no-cache \
     bash \
     gcc \
-    python-3.13=3.13.15-r4 \
-    python-3.13-dev=3.13.15-r4 \
+    python-3.13=${WOLFI_PYTHON_VERSION} \
+    python-3.13-dev=${WOLFI_PYTHON_VERSION} \
     openssl \
     libssl3 \
     openssl-dev \
@@ -203,8 +205,9 @@ RUN mkdir -p /var/lib/litellm/ui /var/lib/litellm/assets && \
     touch /var/lib/litellm/ui/.litellm_ui_ready
 
 FROM $LITELLM_BUILD_IMAGE AS liteadmin-builder
+ARG WOLFI_PYTHON_VERSION
 COPY --from=uvbin /uv /usr/local/bin/uv
-RUN apk add --no-cache python-3.13
+RUN apk add --no-cache python-3.13=${WOLFI_PYTHON_VERSION}
 ADD --checksum=sha256:4fb1847e28e2be30ba76dac94f02c4903291326516a0f4ba772f6ffb8b25d05c \
     https://github.com/BerriAI/litellm-admin-agent/archive/5661c805ce479a0cf11b842ea133cf8d22cd7e34.tar.gz /tmp/liteadmin.tar.gz
 RUN mkdir /tmp/liteadmin && tar xzf /tmp/liteadmin.tar.gz --strip-components=1 -C /tmp/liteadmin && \
@@ -214,6 +217,7 @@ RUN mkdir /tmp/liteadmin && tar xzf /tmp/liteadmin.tar.gz --strip-components=1 -
 
 # Runtime stage
 FROM $LITELLM_RUNTIME_IMAGE AS runtime
+ARG WOLFI_PYTHON_VERSION
 ARG LITELLM_RELEASE_TAG=""
 ENV LITELLM_RELEASE_TAG=${LITELLM_RELEASE_TAG}
 
@@ -224,7 +228,7 @@ USER root
 RUN printf '%s\n' 'https://packages.wolfi.dev/os' > /etc/apk/repositories
 
 RUN for i in 1 2 3; do \
-      apk add --no-cache bash openssl-4.0 '!libssl3' '!libcrypto3' tzdata nodejs python-3.13=3.13.15-r4 libsndfile libatomic libevent nginx && break; \
+      apk add --no-cache bash openssl-4.0 '!libssl3' '!libcrypto3' tzdata nodejs python-3.13=${WOLFI_PYTHON_VERSION} libsndfile libatomic libevent nginx && break; \
       [ "$i" = 3 ] && { echo "apk add failed after 3 retries" >&2; exit 1; }; \
       sleep 5; \
     done
