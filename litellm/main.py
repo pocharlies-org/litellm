@@ -1472,6 +1472,41 @@ def _history_without_unanswered_tool_search_calls(
     return chat_messages_without_tool_search_calls(messages, unanswered_search_call_ids)
 
 
+def _normalize_chat_messages_for_provider(
+    messages: Sequence[AllMessageValues],
+    provider_config: BaseConfig | None,
+    *,
+    model: str,
+    custom_llm_provider: str | None,
+    api_base: str | None,
+    model_info: Mapping[str, object] | None,
+    extra_body: object,
+) -> Sequence[object]:
+    if provider_config is None:
+        return messages
+    extra_fields: Final = as_str_mapping(extra_body)
+    merges_vllm_system_messages: Final = (
+        custom_llm_provider in ("hosted_vllm", "hosted_vllm_codex")
+        and extra_fields is not None
+        and extra_fields.get("merge_system_messages") is True
+    )
+    translated_messages: Final = list(
+        messages
+        if merges_vllm_system_messages
+        else provider_config.translate_developer_role_to_system_role(
+            messages=messages,
+            model=model,
+            custom_llm_provider=custom_llm_provider,
+            api_base=api_base,
+            model_info=model_info,
+        )
+    )
+    history: Final = _history_without_unanswered_tool_search_calls(
+        translated_messages, custom_llm_provider, provider_config
+    )
+    return translated_messages if history is None else list(history)
+
+
 def _without_anthropic_only_tool_keys(tool: dict[str, object]) -> dict[str, object]:
     kept: Final = {key: value for key, value in tool.items() if key not in _ANTHROPIC_ONLY_TOOL_KEYS}
     function: Final = tool.get("function")
@@ -6376,30 +6411,15 @@ def completion(
             provider_config=provider_config,
         )
 
-        if provider_config is not None:
-            extra_body: Final = as_str_mapping(provider_params.get("extra_body"))
-            merges_vllm_system_messages: Final = (
-                custom_llm_provider in ("hosted_vllm", "hosted_vllm_codex")
-                and extra_body is not None
-                and extra_body.get("merge_system_messages") is True
-            )
-            translated_messages: Final = list(
-                messages
-                if merges_vllm_system_messages
-                else provider_config.translate_developer_role_to_system_role(
-                    messages=messages,
-                    model=model,
-                    custom_llm_provider=custom_llm_provider,
-                    api_base=api_base,
-                    model_info=deployment_model_info,
-                )
-            )
-            history_for_route: Final = _history_without_unanswered_tool_search_calls(
-                translated_messages, custom_llm_provider, provider_config
-            )
-            messages = (  # rebind-ok: completion() rewrites messages step by step for the provider
-                translated_messages if history_for_route is None else list(history_for_route)
-            )
+        messages = _normalize_chat_messages_for_provider(  # rebind-ok: completion() rewrites messages for the provider
+            messages,
+            provider_config,
+            model=model,
+            custom_llm_provider=custom_llm_provider,
+            api_base=api_base,
+            model_info=deployment_model_info,
+            extra_body=provider_params.get("extra_body"),
+        )
 
         if (
             supports_system_message is not None
