@@ -163,7 +163,14 @@ class _Bench:
         return _Outcome(completed.returncode, completed.stdout, completed.stderr)
 
     def token_files(self) -> tuple[str, ...]:
-        return tuple(sorted(path.name for path in (*self.chatgpt_dir.iterdir(), *self.copilot_dir.iterdir())))
+        chatgpt_lock: Final = self.chatgpt_dir / "auth.json.lock"
+        return tuple(
+            sorted(
+                path.name
+                for path in (*self.chatgpt_dir.iterdir(), *self.copilot_dir.iterdir())
+                if path != chatgpt_lock
+            )
+        )
 
 
 @pytest.fixture(scope="module")
