@@ -21,6 +21,7 @@ from pydantic import TypeAdapter
 import litellm
 from litellm.constants import BEDROCK_EMBEDDING_PROVIDERS_LITERAL, BEDROCK_INVOKE_PROVIDERS_LITERAL
 from litellm.exceptions import LiteLLMUnknownProvider
+from litellm.litellm_core_utils.prompt_templates.mid_conversation_system import CONVERTED_SYSTEM_NOTE
 from litellm.llms.base_llm.chat.transformation import BaseLLMException
 from litellm.llms.bedrock.base_aws_llm import BaseAWSLLM
 from litellm.llms.bedrock.common_utils import BedrockModelInfo, BedrockRoute
@@ -327,6 +328,62 @@ async def test_internal_params_never_reach_provider_body(
         assert _custom_key(body, provider) == 1
 
 
+@pytest.mark.allow_hosts(["127.0.0.1"])
+@pytest.mark.parametrize("provider", ["hosted_vllm", "hosted_vllm_codex"])
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("merge_system_messages", [False, True])
+async def test_vllm_chat_combines_system_messages_when_requested_for_a_system_first_model(
+    provider_wire_environment: None,
+    provider: str,
+    asynchronous: bool,
+    merge_system_messages: bool,
+) -> None:
+    messages: Final = [
+        {"role": "system", "content": "Base instructions"},
+        {"role": "user", "content": "First turn"},
+        {"role": "system", "content": "Updated instructions"},
+        {"role": "assistant", "content": "Working"},
+    ]
+    with wire_server(_peer("openai")) as wire:
+        parameters: Final = {
+            "model": f"{provider}/wire-model",
+            "api_base": wire.url,
+            "api_key": "synthetic-vllm-key",
+            "messages": messages,
+            "model_info": {"supports_mid_conversation_system": False},
+            **({"extra_body": {"merge_system_messages": True}} if merge_system_messages else {}),
+        }
+        if asynchronous:
+            await litellm.acompletion(**parameters)
+        else:
+            await asyncio.to_thread(litellm.completion, **parameters)
+        requests: Final = wire.drain()
+    assert len(requests) == 1
+    body: Final = json.loads(requests[0].body)
+    assert "merge_system_messages" not in body
+    expected: Final = (
+        [
+            {"role": "system", "content": "Base instructions\n\nUpdated instructions"},
+            messages[1],
+            messages[3],
+        ]
+        if merge_system_messages
+        else [
+            messages[0],
+            messages[1],
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": CONVERTED_SYSTEM_NOTE},
+                    {"type": "text", "text": "Updated instructions"},
+                ],
+            },
+            messages[3],
+        ]
+    )
+    assert body["messages"] == expected
+
+
 WALK_TEXT: Final = "walk every provider"
 UNDECLARED_SENTINEL: Final = "_litellm_undeclared_sentinel"
 
@@ -542,7 +599,8 @@ API_BASE_CHAT_PROVIDERS: Final = (
     "cometapi", "compactifai", "coralbricks", "cortecs", "custom", "custom_openai", "darkbloom", "dashscope",
     "databricks", "databricks_agent", "datarobot", "deepinfra", "deepseek", "docker_model_runner", "edenai",
     "empiriolabs", "empower", "featherless_ai", "fireworks_ai", "friendliai", "galadriel", "gemini", "github",
-    "groq", "helicone", "heroku", "hosted_vllm", "hosted_vllm_codex", "hostinger_router", "huggingface", "hyperbolic",
+    "groq", "helicone", "heroku", "hosted_vllm", "hosted_vllm_codex", "hostinger_router", "huawei_maas", "huggingface",
+    "hyperbolic",
     "inception", "inferenceapis", "kyma", "lambda_ai", "langflow", "langgraph", "lemonade", "libertai", "litellm_proxy",
     "llamafile", "lm_studio", "maritalk", "meta", "meta_llama", "minimax", "mistral", "modelscope", "moonshot",
     "morph", "nadir", "nano-gpt", "nebius", "neosantara", "novita", "nscale", "nvidia_nim", "ollama", "ollama_chat",

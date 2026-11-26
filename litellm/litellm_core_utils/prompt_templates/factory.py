@@ -9,7 +9,6 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
-from functools import partial
 from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Annotated, Final, NamedTuple, Protocol, TypeAlias, TypedDict, TypeVar, cast, overload
@@ -2029,10 +2028,19 @@ def _anthropic_tool_replay_fields(tool_use_id: str, *, native_sdk: bool = False)
     return replay.identifier, MappingProxyType({"caller": replay.caller})
 
 
+def _native_anthropic_tool_replay_id(tool_use_id: str) -> str:
+    original_id, _ = _anthropic_tool_replay_fields(tool_use_id, native_sdk=True)
+    return original_id
+
+
 def sanitize_anthropic_tool_use_id(tool_use_id: str, *, native_sdk: bool = False) -> str:
     """Anthropic requires tool_use_id to match ^[a-zA-Z0-9_-]+$."""
     original_id, _ = _anthropic_tool_replay_fields(tool_use_id, native_sdk=native_sdk)
     return _replace_invalid_tool_use_id_chars(original_id, _ANTHROPIC_TOOL_USE_ID_INVALID_CHARS)
+
+
+def _callers_tool_use_id(tool_use_id: str) -> str:
+    return tool_use_id or _TOOL_USE_ID_FALLBACK
 
 
 def _sanitize_bedrock_tool_use_id(tool_use_id: str) -> str:
@@ -2065,6 +2073,7 @@ def _is_anthropic_document_data_uri(url: str) -> bool:
 def convert_to_anthropic_tool_result(
     message: ChatCompletionToolMessage | ChatCompletionFunctionMessage,
     force_base64: bool = False,
+    rename_tool_use_id: Callable[[str], str] = sanitize_anthropic_tool_use_id,
     *,
     native_sdk: bool = False,
 ) -> AnthropicMessagesToolResultParam:
@@ -2181,8 +2190,8 @@ def convert_to_anthropic_tool_result(
     if message["role"] == "tool":
         tool_message: Final[ChatCompletionToolMessage] = message
         tool_call_id: str = tool_message["tool_call_id"]
-        # Sanitize tool_use_id to match Anthropic's pattern requirement: ^[a-zA-Z0-9_-]+$
-        sanitized_tool_use_id = sanitize_anthropic_tool_use_id(tool_call_id, native_sdk=native_sdk)
+        original_id, _ = _anthropic_tool_replay_fields(tool_call_id, native_sdk=native_sdk)
+        sanitized_tool_use_id = rename_tool_use_id(original_id)
 
         # We can't determine from openai message format whether it's a successful or
         # error call result so default to the successful result template
@@ -2195,8 +2204,8 @@ def convert_to_anthropic_tool_result(
     if message["role"] == "function":
         function_message: Final[ChatCompletionFunctionMessage] = message
         tool_call_id = function_message.get("tool_call_id") or str(uuid.uuid4())
-        # Sanitize tool_use_id to match Anthropic's pattern requirement: ^[a-zA-Z0-9_-]+$
-        sanitized_tool_use_id = sanitize_anthropic_tool_use_id(tool_call_id, native_sdk=native_sdk)
+        original_id, _ = _anthropic_tool_replay_fields(tool_call_id, native_sdk=native_sdk)
+        sanitized_tool_use_id = rename_tool_use_id(original_id)
         anthropic_tool_result = AnthropicMessagesToolResultParam(
             type="tool_result",
             tool_use_id=sanitized_tool_use_id,
@@ -2550,6 +2559,7 @@ def convert_to_anthropic_tool_invoke(
     answered_tool_ids: Container[str] = frozenset(),
     server_tool_call_ids: Container[str] = frozenset(),
     split_tool_use_ids: Mapping[str, tuple[str, ...]] = _NO_SPLIT_TOOL_USE_IDS,
+    rename_tool_use_id: Callable[[str], str] = sanitize_anthropic_tool_use_id,
     *,
     native_sdk: bool = False,
 ) -> list[_AnthropicToolInvokeItem]:
@@ -2648,7 +2658,7 @@ def convert_to_anthropic_tool_invoke(
             _tool_use_params = [
                 AnthropicMessagesToolUseParam(
                     type="tool_use",
-                    id=sanitize_anthropic_tool_use_id(original_id if tool_use_id == tool_id else tool_use_id),
+                    id=rename_tool_use_id(original_id if tool_use_id == tool_id else tool_use_id),
                     name=tool_name,
                     input=tool_input,
                 )
@@ -3551,6 +3561,7 @@ def anthropic_messages_pt(
     model: str,
     llm_provider: str,
     drop_params: bool = False,
+    rewrites_tool_use_ids: bool = True,
     *,
     native_sdk: bool = False,
 ) -> _AnthropicMessageList:
@@ -3581,12 +3592,13 @@ def anthropic_messages_pt(
     messages = messages if native_sdk else [_sanitize_empty_text_content(m) for m in messages]
     replaced_server_tool_answers: Final = server_tool_answers_replaced_by_their_result(messages)
     client_answered_tool_ids: Final = _tool_call_ids_in_tool_messages(messages) - replaced_server_tool_answers
+    rename_tool_use_id: Final = sanitize_anthropic_tool_use_id if rewrites_tool_use_ids else _callers_tool_use_id
     split_tool_use_ids_by_message: Final = _split_tool_use_ids_by_message(
         messages,
         _anthropic_argument_object_count,
-        sanitize_anthropic_tool_use_id,
+        rename_tool_use_id,
         "__concat_",
-        replay_id=partial(sanitize_anthropic_tool_use_id, native_sdk=True) if native_sdk else None,
+        replay_id=_native_anthropic_tool_replay_id if native_sdk else None,
     )
 
     # add role=tool support to allow function call result/error submission
@@ -3719,7 +3731,10 @@ def anthropic_messages_pt(
             ) and message_field(user_message_types_block, "tool_call_id") not in replaced_server_tool_answers:
                 # OpenAI's tool message content will always be a string
                 _tool_result = convert_to_anthropic_tool_result(
-                    user_message_types_block, force_base64=force_base64, native_sdk=native_sdk
+                    user_message_types_block,
+                    force_base64=force_base64,
+                    rename_tool_use_id=rename_tool_use_id,
+                    native_sdk=native_sdk,
                 )
                 user_content.append(_tool_result)
                 user_content.extend(
@@ -3794,6 +3809,7 @@ def anthropic_messages_pt(
                     native_sdk=native_sdk,
                     server_tool_call_ids=_server_tool_call_ids(assistant_content_block),
                     split_tool_use_ids=_split_tool_use_ids_at(split_tool_use_ids_by_message, msg_i),
+                    rename_tool_use_id=rename_tool_use_id,
                 )
                 if assistant_tool_calls is not None
                 else ()
@@ -4206,7 +4222,7 @@ def get_all_tool_calls(messages: Sequence[Mapping[str, object]]) -> list:
 
     Done to handle openai no longer returning tool call 'name' in tool results.
     """
-    tool_calls: Final[list] = []
+    tool_calls: Final[list[object]] = []
     for m in messages:
         if m.get("tool_calls", None) is not None:
             if isinstance(m["tool_calls"], list):
@@ -4272,7 +4288,7 @@ def cohere_messages_pt_v2(
     - message must be at least 1 token long or tool results must be specified.
     - cannot specify tool_results if the last entry in chat history contains a user message
     """
-    tool_calls: Final[list] = get_all_tool_calls(messages=messages)
+    tool_calls: Final[list[object]] = get_all_tool_calls(messages=messages)
 
     ## GET MOST RECENT MESSAGE
     most_recent_message: Final = messages.pop(-1)
@@ -4374,7 +4390,7 @@ def cohere_messages_pt_v2(
 
 
 def cohere_message_pt(messages: list):
-    tool_calls: Final[list] = get_all_tool_calls(messages=messages)
+    tool_calls: Final[list[object]] = get_all_tool_calls(messages=messages)
     prompt = ""
     tool_results: Final = []
     for message in messages:
@@ -4558,7 +4574,7 @@ def azure_text_pt(messages: Sequence[Mapping[str, object]]):
 
 
 ###### AZURE AI #######
-def stringify_json_tool_call_content(messages: list[AllMessageValues]) -> list:
+def stringify_json_tool_call_content(messages: list[AllMessageValues]) -> list[AllMessageValues]:
     """
 
     - Check 'content' in tool role -> convert to dict (if not) -> stringify

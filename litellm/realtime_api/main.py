@@ -22,7 +22,8 @@ from litellm.constants import (
     request_timeout,
 )
 from litellm.exceptions import BadRequestError
-from litellm.litellm_core_utils.core_helpers import as_str_mapping, keyword_arguments
+from litellm.litellm_core_utils.call_kwargs import http_client_of, logging_obj_of, optional_str
+from litellm.litellm_core_utils.core_helpers import as_str_mapping, has_attributes, keyword_arguments, str_param
 from litellm.litellm_core_utils.get_llm_provider_logic import get_llm_provider
 from litellm.llms.base_llm.realtime.http_transformation import BaseRealtimeHTTPConfig
 from litellm.llms.base_llm.realtime.transformation import BaseRealtimeConfig
@@ -371,7 +372,7 @@ async def acreate_realtime_client_secret(
     session: Mapping[str, object] | None = None,
     expires_after: Mapping[str, object] | None = None,
     timeout: float | None = None,
-    **kwargs,
+    **kwargs: object,
 ):
     req: Final = RealtimeClientSecretRequest(
         model=model,
@@ -393,7 +394,7 @@ async def acreate_realtime_client_secret(
         or req.model
         or "gpt-4o-realtime-preview"
     )
-    litellm_logging_obj: Final[LiteLLMLogging] = kwargs.get("litellm_logging_obj")
+    raw_logging_obj: Final = kwargs.get("litellm_logging_obj")
     litellm_params: Final = GenericLiteLLMParams(**kwargs)
 
     model_name, custom_llm_provider, dynamic_api_key, dynamic_api_base = _get_realtime_provider(
@@ -420,6 +421,7 @@ async def acreate_realtime_client_secret(
         resolved_api_key=resolved_api_key,
         extra_headers=caller_extra_headers,
     )
+    litellm_logging_obj: Final = logging_obj_of(raw_logging_obj)
     litellm_logging_obj.update_from_kwargs(
         kwargs=kwargs,
         model=model_name,
@@ -442,7 +444,7 @@ async def acreate_realtime_client_secret(
         provider_config=provider_config,
         model=model_name,
         extra_headers=resolved_extra_headers,
-        client=kwargs.get("client"),
+        client=http_client_of(kwargs.get("client")),
         api_version=litellm_params.api_version,
     )
 
@@ -563,7 +565,7 @@ async def acreate_realtime_transcription_session(
     model: str | None = None,
     transcription_session: Mapping[str, object] | None = None,
     timeout: float | None = None,
-    **kwargs,
+    **kwargs: object,
 ):
     """
     Create an ephemeral transcription session via POST
@@ -581,7 +583,7 @@ async def acreate_realtime_transcription_session(
         ),
     )
     model_name = req.resolved_model() or "gpt-realtime-whisper"
-    litellm_logging_obj: Final[LiteLLMLogging] = kwargs.get("litellm_logging_obj")
+    raw_logging_obj: Final = kwargs.get("litellm_logging_obj")
     litellm_params: Final = GenericLiteLLMParams(**kwargs)
 
     (
@@ -617,6 +619,7 @@ async def acreate_realtime_transcription_session(
         resolved_api_key=resolved_api_key,
         extra_headers=caller_extra_headers,
     )
+    litellm_logging_obj: Final = logging_obj_of(raw_logging_obj)
     litellm_logging_obj.update_from_kwargs(
         kwargs=kwargs,
         model=model_name,
@@ -640,7 +643,7 @@ async def acreate_realtime_transcription_session(
         provider_config=provider_config,
         model=model_name,
         extra_headers=resolved_extra_headers,
-        client=kwargs.get("client"),
+        client=http_client_of(kwargs.get("client")),
         api_version=litellm_params.api_version,
     )
 
@@ -652,10 +655,10 @@ async def arealtime_calls(
     model: str | None = None,
     session: dict[str, object] | None = None,
     timeout: float | None = None,
-    **kwargs,
+    **kwargs: object,
 ):
     model_name = model or "gpt-4o-realtime-preview"
-    litellm_logging_obj: Final[LiteLLMLogging] = kwargs.get("litellm_logging_obj")
+    raw_logging_obj: Final = kwargs.get("litellm_logging_obj")
     litellm_params: Final = GenericLiteLLMParams(**kwargs)
 
     (
@@ -679,14 +682,13 @@ async def arealtime_calls(
     )
     if session is not None:
         session = with_resolved_session_model(session, model_name)
-    supplied_headers: Final = TypeAdapter[dict[str, object] | None](dict[str, object] | None).validate_python(
-        kwargs.get("extra_headers")
-    )
+    supplied_headers: Final = as_str_mapping(kwargs.get("extra_headers"))
     call_headers: Final = (
-        provider_config.get_realtime_calls_extra_headers(supplied_headers)
+        provider_config.get_realtime_calls_extra_headers(None if supplied_headers is None else dict(supplied_headers))
         if provider_config is not None
         else supplied_headers
     )
+    litellm_logging_obj: Final = logging_obj_of(raw_logging_obj)
     litellm_logging_obj.update_from_kwargs(
         kwargs=kwargs,
         model=model_name,
@@ -704,7 +706,7 @@ async def arealtime_calls(
         model=model_name,
         session_config=session,
         extra_headers=call_headers,
-        client=kwargs.get("client"),
+        client=http_client_of(kwargs.get("client")),
         api_version=litellm_params.api_version,
     )
     return (
@@ -793,6 +795,12 @@ async def vertex_access_token_resolver(
         project_id=project_id,
         custom_llm_provider=custom_llm_provider,
     )
+
+
+def _vertex_credentials_of(value: object) -> VERTEX_CREDENTIALS_TYPES | None:
+    if isinstance(value, str):
+        return value
+    return value if has_attributes(value, dict[str, str], "keys") else None
 
 
 async def _resolve_vertex_access_token_bounded(
@@ -1005,7 +1013,7 @@ async def _arealtime(
     realtime_mode: str = "realtime",
     live_attach: LiveAttach | None = None,
     live_client_frame_gate: LiveProviderFrameGate | None = None,
-    **kwargs,
+    **kwargs: object,
 ) -> None:
     """
     Handle the realtime API call.
@@ -1021,11 +1029,14 @@ async def _arealtime(
         headers = {}
     if extra_headers is not None:
         headers.update(extra_headers)
-    litellm_logging_obj: Final[LiteLLMLogging] = kwargs.get("litellm_logging_obj")
+    raw_logging_obj: Final = kwargs.get("litellm_logging_obj")
     user: Final = kwargs.get("user", None)
     litellm_params: Final = GenericLiteLLMParams(**kwargs)
 
-    litellm_params_dict: Final = {**get_litellm_params(**kwargs), CallTypes.arealtime.value: True}
+    litellm_params_dict: Final[dict[str, object]] = {  # mutable-ok: update_from_kwargs pops from it
+        **get_litellm_params(**kwargs),
+        CallTypes.arealtime.value: True,
+    }
 
     model, _custom_llm_provider, dynamic_api_key, dynamic_api_base = _get_realtime_provider(
         model=model,
@@ -1043,6 +1054,7 @@ async def _arealtime(
         if "model" in query_params:
             query_params["model"] = model
 
+    litellm_logging_obj: Final = logging_obj_of(raw_logging_obj)
     litellm_logging_obj.update_from_kwargs(
         kwargs=kwargs,
         model=model,
@@ -1197,17 +1209,17 @@ async def _arealtime(
         )
     elif _custom_llm_provider == "bedrock":
         # Extract AWS parameters from kwargs
-        aws_region_name: Final = kwargs.get("aws_region_name")
-        aws_access_key_id: Final = kwargs.get("aws_access_key_id")
-        aws_secret_access_key: Final = kwargs.get("aws_secret_access_key")
-        aws_session_token: Final = kwargs.get("aws_session_token")
-        aws_role_name: Final = kwargs.get("aws_role_name")
-        aws_session_name: Final = kwargs.get("aws_session_name")
-        aws_profile_name: Final = kwargs.get("aws_profile_name")
-        aws_web_identity_token: Final = kwargs.get("aws_web_identity_token")
-        aws_sts_endpoint: Final = kwargs.get("aws_sts_endpoint")
-        aws_bedrock_runtime_endpoint: Final = kwargs.get("aws_bedrock_runtime_endpoint")
-        aws_external_id: Final = kwargs.get("aws_external_id")
+        aws_region_name: Final = str_param(kwargs, "aws_region_name")
+        aws_access_key_id: Final = str_param(kwargs, "aws_access_key_id")
+        aws_secret_access_key: Final = str_param(kwargs, "aws_secret_access_key")
+        aws_session_token: Final = str_param(kwargs, "aws_session_token")
+        aws_role_name: Final = str_param(kwargs, "aws_role_name")
+        aws_session_name: Final = str_param(kwargs, "aws_session_name")
+        aws_profile_name: Final = str_param(kwargs, "aws_profile_name")
+        aws_web_identity_token: Final = str_param(kwargs, "aws_web_identity_token")
+        aws_sts_endpoint: Final = str_param(kwargs, "aws_sts_endpoint")
+        aws_bedrock_runtime_endpoint: Final = str_param(kwargs, "aws_bedrock_runtime_endpoint")
+        aws_external_id: Final = str_param(kwargs, "aws_external_id")
         aws_session_tags: Final = kwargs.get("aws_session_tags")
 
         await bedrock_realtime.async_realtime(
@@ -1253,18 +1265,18 @@ async def _arealtime(
             litellm_metadata=session_litellm_metadata,
         )
     elif _custom_llm_provider == "vertex_ai":
-        vertex_credentials: Final = (
+        vertex_credentials: Final = _vertex_credentials_of(
             kwargs.get("vertex_credentials")
             or kwargs.get("vertex_ai_credentials")
             or get_secret_str("VERTEXAI_CREDENTIALS")
         )
-        vertex_project: Final = (
+        vertex_project: Final = optional_str(
             kwargs.get("vertex_project")
             or kwargs.get("vertex_ai_project")
             or litellm.vertex_project
             or get_secret_str("VERTEXAI_PROJECT")
         )
-        vertex_location: Final = (
+        vertex_location: Final = optional_str(
             kwargs.get("vertex_location")
             or kwargs.get("vertex_ai_location")
             or litellm.vertex_location
@@ -1459,6 +1471,18 @@ async def realtime_health_check(
         )
     elif custom_llm_provider == "openai":
         url = openai_realtime.construct_url(api_base=openai_api_base, query_params={"model": model})
+    elif custom_llm_provider == "elevenlabs":
+        from ..llms.elevenlabs.realtime.transformation import (
+            elevenlabs_realtime_health_check,
+            realtime_options_from_params,
+        )
+
+        return await elevenlabs_realtime_health_check(
+            model=model,
+            api_base=resolved_api_base,
+            api_key=health_check_api_key,
+            options=realtime_options_from_params(resolved_params),
+        )
     elif custom_llm_provider == "soniox":
         return await soniox_realtime_health_check(
             model=model,
