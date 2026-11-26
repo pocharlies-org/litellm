@@ -18,7 +18,7 @@ from litellm.responses.mcp.parked_stream_dispatch import (
     DeferredStreamRelease,
     parked_success,
 )
-from litellm.responses.mcp.round_billing import billed_for_every_round, merged_chat_usage, summed_cost_breakdown
+from litellm.responses.mcp.round_billing import billed_for_mcp_rounds, merged_chat_usage, summed_cost_breakdown
 from litellm.responses.streaming_iterator import spawn_logging_task
 from litellm.types.utils import ModelResponse, ModelResponseStream, Usage
 
@@ -203,7 +203,10 @@ class ChatStreamRoundBilling:
     def _billed_for_both_rounds(self, first: _PricedRound, final: _PricedRound) -> tuple[ModelResponse, bool]:
         first_breakdown: Final = first.price.cost_breakdown
         final_breakdown: Final = final.price.cost_breakdown
-        rounds: Final = billed_for_every_round(first.response, first_breakdown, final.response, final_breakdown)
+        breakdown: Final = summed_cost_breakdown(first.response, first_breakdown, final.response, final_breakdown)
+        rounds: Final = billed_for_mcp_rounds(
+            first.response, first_breakdown, final.response, final_breakdown, breakdown
+        )
         usage: Final[object] = getattr(rounds, "usage", None)
         charged_usage: Final = (
             usage.model_copy(update=MappingProxyType({"cost": _cost(rounds)})) if isinstance(usage, Usage) else usage
@@ -211,9 +214,7 @@ class ChatStreamRoundBilling:
         billed: Final = rounds.model_copy(update=MappingProxyType({"id": first.response.id, "usage": charged_usage}))
         cache_hit: Final = first.cache_hit and final.cache_hit
         set_hidden_params(billed, {**(get_hidden_params(rounds) or {}), "cache_hit": cache_hit})
-        self._logging_obj.cost_breakdown = summed_cost_breakdown(
-            first.response, first_breakdown, final.response, final_breakdown
-        )
+        self._logging_obj.cost_breakdown = breakdown
         return billed, cache_hit
 
     def _priced(self, assembled: _AssembledRound) -> _PricedRound:

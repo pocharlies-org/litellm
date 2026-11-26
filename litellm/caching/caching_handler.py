@@ -1676,11 +1676,15 @@ class LLMCachingHandler:
             None
         """
         request_kwargs: Final = dict[str, object](kwargs)
+        routed_metadata: Final = as_str_mapping(kwargs.get("litellm_metadata"))
+        logged_params: Final = as_str_mapping(logging_obj.litellm_params) or {}
+        logged_metadata: Final = as_str_mapping(logged_params.get("litellm_metadata")) or {}
         litellm_params: Final = {
             "logger_fn": kwargs.get("logger_fn", None),
             "acompletion": is_async,
             "api_base": kwargs.get("api_base", ""),
             "metadata": kwargs.get("metadata", {}),
+            **({"litellm_metadata": {**logged_metadata, **routed_metadata}} if routed_metadata is not None else {}),
             "model_info": kwargs.get("model_info", {}),
             "proxy_server_request": kwargs.get("proxy_server_request", None),
             "stream_response": kwargs.get("stream_response", {}),

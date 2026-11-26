@@ -804,6 +804,18 @@ class UncachedPrice:
     cost_breakdown: CostBreakdown | None
 
 
+_MCP_BILLED_PRICE: Final = "_litellm_mcp_billed_price"
+
+
+def set_mcp_billed_price(result: object, price: UncachedPrice) -> None:
+    set_hidden_param(result, _MCP_BILLED_PRICE, price)
+
+
+def mcp_billed_price(result: object) -> UncachedPrice | None:
+    price: Final = (get_hidden_params(result) or {}).get(_MCP_BILLED_PRICE)
+    return price if isinstance(price, UncachedPrice) else None
+
+
 @dataclass(frozen=True, slots=True)
 class BilledRoundsSpend:
     usage: Usage
@@ -2863,6 +2875,11 @@ class Logging(LiteLLMLoggingBaseClass):
             else response_result
         )
 
+        mcp_price: Final = None if ignore_stamped_cost else mcp_billed_price(priced_result)
+        if mcp_price is not None:
+            self.cost_breakdown = mcp_price.cost_breakdown
+            return mcp_price.cost
+
         if self.a2a_agent_cost_per_query is not None:
             return self._a2a_agent_response_cost(self.a2a_agent_cost_per_query)
 
@@ -4190,10 +4207,15 @@ class Logging(LiteLLMLoggingBaseClass):
                     logging_result, "_hidden_params", {}
                 )
 
+        mcp_price: Final = mcp_billed_price(logging_result)
         if self.finalized_cost is not None:
             self.model_call_details["response_cost"] = self.finalized_cost.amount
         elif self.model_call_details.get("cache_hit") is True:
             self.model_call_details["response_cost"] = 0.0
+            self._add_failed_attempts_spend(_billed_usage(logging_result))
+        elif mcp_price is not None:
+            self.cost_breakdown = mcp_price.cost_breakdown
+            self.model_call_details["response_cost"] = mcp_price.cost
             self._add_failed_attempts_spend(_billed_usage(logging_result))
         elif self._uses_memory_luna_pricing():
             self.model_call_details["response_cost"] = self._response_cost_calculator(result=logging_result)

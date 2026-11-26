@@ -7,8 +7,15 @@ from typing import Final, TypeVar
 from pydantic import BaseModel, TypeAdapter
 from pydantic_core import to_jsonable_python
 
-from litellm.litellm_core_utils.hidden_params import get_hidden_params, served_from_cache, set_hidden_params
+from litellm.litellm_core_utils.core_helpers import finite_cost
+from litellm.litellm_core_utils.hidden_params import (
+    get_hidden_params,
+    served_from_cache,
+    set_hidden_param,
+    set_hidden_params,
+)
 from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLoggingObj
+from litellm.litellm_core_utils.litellm_logging import UncachedPrice, set_mcp_billed_price
 from litellm.responses.utils import ResponseAPILoggingUtils
 from litellm.types.llms.openai import ResponseAPIUsage, ResponsesAPIResponse
 from litellm.types.utils import CostBreakdown, ModelResponse, Usage
@@ -175,6 +182,21 @@ def billed_for_every_round(
     )
     billed: Final = final.model_copy(update=MappingProxyType({"usage": _usage_of_both_rounds(first, final)}))
     set_hidden_params(billed, {**(get_hidden_params(final) or {}), "response_cost": total_cost})
+    return billed
+
+
+def billed_for_mcp_rounds(
+    first: _Round,
+    first_breakdown: CostBreakdown | None,
+    final: _Round,
+    final_breakdown: CostBreakdown | None,
+    breakdown: CostBreakdown | None,
+) -> _Round:
+    billed: Final = billed_for_every_round(first, first_breakdown, final, final_breakdown)
+    set_hidden_param(billed, "cache_hit", served_from_cache(first) and served_from_cache(final))
+    cost: Final = finite_cost(_response_cost(billed))
+    if cost is not None:
+        set_mcp_billed_price(billed, UncachedPrice(cost, breakdown))
     return billed
 
 

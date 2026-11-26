@@ -25,7 +25,7 @@ from litellm.responses.mcp.litellm_proxy_mcp_handler import (
 )
 from litellm.responses.mcp.request_context import MCPRequestContext, resolve_inference_mcp_auth
 from litellm.responses.mcp.round_billing import (
-    billed_for_every_round,
+    billed_for_mcp_rounds,
     first_round_billed_on_failure,
     summed_cost_breakdown,
 )
@@ -750,16 +750,18 @@ async def acompletion_with_mcp(
         tool_results=tool_results,
     )
     final_round_breakdown: Final = logging_obj.cost_breakdown if isinstance(logging_obj, LiteLLMLoggingObj) else None
-    if isinstance(logging_obj, LiteLLMLoggingObj):
-        logging_obj.cost_breakdown = summed_cost_breakdown(
-            first=initial_response,
-            first_breakdown=first_round_breakdown,
-            final=final_response,
-            final_breakdown=final_round_breakdown,
-        )
-    return billed_for_every_round(
+    breakdown: Final = summed_cost_breakdown(
         first=initial_response,
         first_breakdown=first_round_breakdown,
         final=final_response,
         final_breakdown=final_round_breakdown,
+    )
+    if isinstance(logging_obj, LiteLLMLoggingObj):
+        logging_obj.cost_breakdown = breakdown
+    return billed_for_mcp_rounds(
+        first=initial_response,
+        first_breakdown=first_round_breakdown,
+        final=final_response,
+        final_breakdown=final_round_breakdown,
+        breakdown=breakdown,
     )

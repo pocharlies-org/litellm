@@ -202,6 +202,33 @@ MOCK_PATCH_REQUEST = PatchGuardrailRequest(
 )
 
 
+def test_create_request_validates_logging_only_scope_at_its_field() -> None:
+    with pytest.raises(ValidationError) as error:
+        CreateGuardrailRequest.model_validate(
+            {"guardrail": {"guardrail_name": "audit", "litellm_params": {"logging_only_scope": "sideways"}}}
+        )
+
+    details: Final = error.value.errors()[0]
+    assert details["type"] == "literal_error"
+    assert details["loc"] == ("guardrail", "litellm_params", "logging_only_scope")
+
+
+def test_create_request_normalizes_blank_scope_and_keeps_provider_params() -> None:
+    request: Final = CreateGuardrailRequest.model_validate(
+        {
+            "guardrail": {
+                "guardrail_name": "audit",
+                "litellm_params": {"logging_only_scope": "", "provider_setting": {"enabled": True}},
+            }
+        }
+    )
+
+    assert request.guardrail["litellm_params"] == {
+        "logging_only_scope": None,
+        "provider_setting": {"enabled": True},
+    }
+
+
 class _PatchScopeSupportedGuardrail(CustomGuardrail):
     async def apply_guardrail(
         self,

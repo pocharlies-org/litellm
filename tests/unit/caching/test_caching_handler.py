@@ -43,7 +43,7 @@ from litellm.types.utils import (
     TranscriptionResponse,
     Embedding,
 )
-from litellm.types.llms.openai import ResponsesAPIResponse
+from litellm.types.llms.openai import ResponseAPIUsage, ResponsesAPIResponse
 from collections import Counter, OrderedDict, UserDict
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from datetime import timedelta, datetime
@@ -1122,6 +1122,86 @@ async def test_async_responses_api_caching():
 
     # Verify cache hit flag is set
     assert cached_response.cached_result._hidden_params["cache_hit"] == True
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["unary", "stream"])
+async def test_responses_cache_hit_logs_routed_group_with_proxy_attribution(
+    monkeypatch: pytest.MonkeyPatch, copilot_response_cache: Cache, stream: bool
+) -> None:
+    key_hash: Final = hashlib.sha256(b"proxy-test-key").hexdigest()
+    routed_group: Final = "gemini-routed-group"
+    routed_id: Final = "gemini-deployment"
+    model: Final = "gemini/gemini-2.5-flash"
+    logged: Final = asyncio.Queue[tuple[object, object, object, object, object]]()
+
+    class SpendRecorder(CustomLogger):
+        async def async_log_success_event(
+            self, kwargs: dict[str, object], response_obj: object, start_time: object, end_time: object
+        ) -> None:
+            mapping: Final = TypeAdapter(Mapping[str, object])
+            payload: Final = mapping.validate_python(kwargs["standard_logging_object"])
+            metadata: Final = mapping.validate_python(payload["metadata"])
+            logged.put_nowait(
+                (
+                    payload["model_group"],
+                    payload["model_id"],
+                    metadata["user_api_key_hash"],
+                    payload["cache_hit"],
+                    payload["response_cost"],
+                )
+            )
+
+    monkeypatch.setattr(litellm, "callbacks", [SpendRecorder()])
+    monkeypatch.setattr(litellm, "success_callback", [])
+    monkeypatch.setattr(litellm, "_async_success_callback", [])
+    request: Final = {"model": model, "input": "cached routed response", "stream": stream, "caching": True}
+    logging_obj, _ = litellm.utils.function_setup(
+        original_function="aresponses",
+        rules_obj=litellm.utils.Rules(),
+        start_time=datetime(2026, 1, 1),
+        litellm_call_id=str(uuid.uuid4()),
+        **{**request, "litellm_metadata": {"user_api_key": key_hash, "model_group": "pre-routing-group"}},
+    )
+    response: Final = ResponsesAPIResponse(
+        id="resp_cache_attribution",
+        created_at=0,
+        status="completed",
+        model=model,
+        object="response",
+        usage=ResponseAPIUsage(input_tokens=3, output_tokens=2, total_tokens=5),
+        output=[
+            {
+                "type": "message",
+                "id": "msg_cache_attribution",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": "cached answer", "annotations": []}],
+            }
+        ],
+    )
+    routed_request: Final = {
+        **request,
+        "litellm_metadata": {"model_group": routed_group, "model_info": {"id": routed_id}},
+    }
+    await copilot_response_cache.async_add_cache(response, **routed_request)
+
+    replay: Final = await aresponses(
+        **routed_request,
+        litellm_call_id=logging_obj.litellm_call_id,
+        litellm_logging_obj=logging_obj,
+    )
+    if stream:
+        assert isinstance(replay, CachedResponsesAPIStreamingIterator)
+        async for _ in replay:
+            pass
+    else:
+        assert isinstance(replay, ResponsesAPIResponse)
+        assert replay.id == response.id
+    await drain_logging_tasks()
+    await GLOBAL_LOGGING_WORKER.flush()
+
+    assert logged.get_nowait() == (routed_group, routed_id, key_hash, True, 0)
+    assert logged.empty()
 
 
 @pytest.mark.asyncio

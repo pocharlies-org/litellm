@@ -5,7 +5,13 @@ from datetime import datetime
 from typing import Final, TypeAlias
 
 from litellm.litellm_core_utils.hidden_params import get_hidden_params, served_from_cache
-from litellm.litellm_core_utils.litellm_logging import BilledRoundsDispatch, BilledRoundsSpend, UncachedPrice
+from litellm.litellm_core_utils.litellm_logging import (
+    BilledRoundsDispatch,
+    BilledRoundsSpend,
+    UncachedPrice,
+    mcp_billed_price,
+    set_mcp_billed_price,
+)
 from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLoggingObj
 from litellm.responses.mcp.parked_stream_dispatch import (
     DISPATCH_RELEASE,
@@ -14,7 +20,7 @@ from litellm.responses.mcp.parked_stream_dispatch import (
     parked_success,
     success_dispatcher,
 )
-from litellm.responses.mcp.round_billing import billed_for_every_round, merged_chat_usage, summed_cost_breakdown
+from litellm.responses.mcp.round_billing import billed_for_mcp_rounds, merged_chat_usage, summed_cost_breakdown
 from litellm.responses.streaming_iterator import BaseResponsesAPIStreamingIterator, spawn_logging_task
 from litellm.responses.utils import ResponseAPILoggingUtils
 from litellm.types.llms.openai import ResponsesAPIResponse, ResponsesAPIStreamingResponse
@@ -126,7 +132,8 @@ class _BilledRounds:
     def with_round(
         self, priced: ResponsesAPIResponse, breakdown: CostBreakdown | None, chat_usage: Usage | None
     ) -> "_BilledRounds":
-        merged: Final = billed_for_every_round(self.response, self.breakdown, priced, breakdown)
+        combined_breakdown: Final = summed_cost_breakdown(self.response, self.breakdown, priced, breakdown)
+        merged: Final = billed_for_mcp_rounds(self.response, self.breakdown, priced, breakdown, combined_breakdown)
         total: Final = merged.hidden_params.get("response_cost")
         charged: Final = merged.model_copy(
             update={"usage": None if merged.usage is None else merged.usage.model_copy(update={"cost": total})}
@@ -137,7 +144,7 @@ class _BilledRounds:
         }
         return _BilledRounds(
             charged,
-            summed_cost_breakdown(self.response, self.breakdown, priced, breakdown),
+            combined_breakdown,
             _usage_of_bridged_rounds(self.chat_usage, chat_usage, total),
             self.rounds + 1,
         )
@@ -162,7 +169,10 @@ class _BilledRounds:
         logged.hidden_params = {
             **(get_hidden_params(assembled) or {}),
             "response_cost": self.stamped_cost,
+            "cache_hit": served_from_cache(self.response),
         }
+        if (price := mcp_billed_price(self.response)) is not None:
+            set_mcp_billed_price(logged, price)
         return _RoundRow(
             logged,
             served_from_cache(self.response),
