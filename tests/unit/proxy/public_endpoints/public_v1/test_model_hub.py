@@ -9,8 +9,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 import litellm
+from litellm.proxy import proxy_server
 from litellm.proxy._types import LiteLLMRoutes
-from litellm.proxy.proxy_server import app, proxy_config
+from litellm.proxy.proxy_server import app
 from litellm.types.router import DeploymentTypedDict, ModelGroupInfo
 from tests._master_key import MASTER_KEY
 from tests.unit.proxy.router_entry_point_stubs import route_entry_points_to_stubs
@@ -522,7 +523,7 @@ PASS_THROUGH_TARGET = "https://nlp.internal.example/v1"
 def _configure_pass_throughs(monkeypatch, *endpoints: Mapping[str, object]) -> None:
     """Pass-through endpoints as the config sync publishes them into the in-memory settings store."""
     monkeypatch.setitem(
-        proxy_config.settings,
+        proxy_server.proxy_config.settings,
         "pass_through_endpoints",
         [{"target": PASS_THROUGH_TARGET, **endpoint} for endpoint in endpoints],
     )
@@ -568,7 +569,7 @@ def test_a_pass_through_endpoint_opted_into_the_hub_is_listed_under_its_display_
 def test_invalid_pass_through_entries_do_not_hide_valid_hub_rows(monkeypatch: pytest.MonkeyPatch, route, invalid):
     _publish(monkeypatch, ())
     monkeypatch.setitem(
-        proxy_config.settings,
+        proxy_server.proxy_config.settings,
         "pass_through_endpoints",
         [
             {"path": "/first", "target": PASS_THROUGH_TARGET, "show_in_model_hub": True},

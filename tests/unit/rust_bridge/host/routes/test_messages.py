@@ -15,6 +15,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from time import sleep
 from types import MappingProxyType
 from typing import Final
 
@@ -2469,10 +2470,15 @@ _TRANSIENT: Final = json.dumps({"error": "temporarily_unavailable", "error_descr
 _JSON: Final = (("content-type", "application/json"),)
 
 
+def _infinite_retry_after_error() -> str:
+    with pytest.raises(OverflowError) as error:
+        sleep(float("inf"))
+    return f"Failed to get Azure AD token: Authentication failed: {error.value}"
+
+
 # The "Authentication failed: ..." texts are azure-identity 1.25.2 and MSAL 1.37.0 wording, checked 2026-11-13:
 # MSAL raises "HTTP Error: <status>" for a 5xx (throttled_http_client.py), azure-core 1.41.0 raises "Invalid HTTP
-# date" for an unparseable Retry-After (pipeline/policies/_utils.py), CPython 3.12.3's time.sleep refuses a wait
-# past its time_t range and json raises its own decode error.
+# date" for an unparseable Retry-After (pipeline/policies/_utils.py) and json raises its own decode error.
 @pytest.mark.parametrize(
     ("status", "headers", "body", "raised", "status_code", "message"),
     [
@@ -2519,7 +2525,7 @@ _JSON: Final = (("content-type", "application/json"),)
             _TRANSIENT.encode(),
             RuntimeError,
             None,
-            "Failed to get Azure AD token: Authentication failed: timestamp out of range for platform time_t",
+            _infinite_retry_after_error(),
             id="retry_after_too_long_to_sleep",
         ),
         pytest.param(

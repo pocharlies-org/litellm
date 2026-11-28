@@ -31,7 +31,8 @@ class BudgetReferenceDatabase:
         self.connection = connection
 
     async def query_raw(self, query: str, *args: object) -> object:
-        row: Final = self.connection.execute(query, args).fetchone()
+        parameters: Final = {str(index): value for index, value in enumerate(args, start=1)}
+        row: Final = self.connection.execute(query, parameters).fetchone()
         return [{"referenced": bool(row[0])}]
 
 

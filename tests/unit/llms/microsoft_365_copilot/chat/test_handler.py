@@ -38,7 +38,7 @@ class _AsyncCaptureTransport(httpx.AsyncBaseTransport):
 
 
 def _secret_fields(assertion: str) -> SecretFields:
-    return SecretFields(raw_headers={"Authorization": f"bEaReR {assertion}"})
+    return SecretFields(raw_headers={"Authorization": f"bEaReR {assertion}"}, mcp_client_ip=None)
 
 
 def _messages() -> list[AllMessageValues]:

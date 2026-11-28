@@ -60,6 +60,8 @@ fn metadata(
         cold_storage_object_key: metadata.cold_storage_object_key,
         team_alias: metadata.team_alias,
         team_id: metadata.team_id,
+        used_server_oauth_token: metadata.used_server_oauth_token,
+        anthropic_auth_profile: metadata.anthropic_auth_profile,
         used_client_oauth_token: metadata.used_client_oauth_token,
         claude_subscription_usage: metadata.claude_subscription_usage,
     }
@@ -400,6 +402,29 @@ mod tests {
 
         assert_eq!(document["metadata"]["claude_subscription_usage"], logged);
         assert_eq!(document["metadata"]["used_client_oauth_token"], json!(true));
+    }
+
+    #[test]
+    fn managed_anthropic_oauth_attribution_is_serialized() {
+        let served = success();
+        let payload = StandardLoggingPayload {
+            metadata: Metadata {
+                used_server_oauth_token: true,
+                anthropic_auth_profile: text("managed"),
+                used_client_oauth_token: Some(false),
+                ..served.metadata
+            },
+            ..served
+        };
+
+        let document = serde_json::to_value(payload).unwrap();
+
+        assert_eq!(document["metadata"]["used_server_oauth_token"], json!(true));
+        assert_eq!(
+            document["metadata"]["anthropic_auth_profile"],
+            json!("managed")
+        );
+        assert_eq!(document["metadata"]["used_client_oauth_token"], json!(false));
     }
 
     #[rstest]

@@ -64,6 +64,37 @@ tests:
           path: metadata.annotations["alb.ingress.kubernetes.io/conditions.litellm-gateway-50"]
           value: '[{"field":"source-ip","sourceIpConfig":{"values":["10.0.0.0/8"]}}]'
 
+  - it: routes Live and tool calls by prefix and guardrail and OAuth endpoints by exact path on alb
+    set:
+      ingress.enabled: true
+    asserts:
+      - equal:
+          path: spec.rules[0].http.paths[?(@.path == "/v1/live")].pathType
+          value: Prefix
+      - equal:
+          path: spec.rules[0].http.paths[?(@.path == "/mcp-rest/tools")].backend.service.port.name
+          value: use-annotation
+      - contains:
+          path: spec.rules[0].http.paths
+          content:
+            path: /guardrails/apply_guardrail
+            pathType: Exact
+            backend:
+              service:
+                name: RELEASE-NAME-litellm-gateway
+                port:
+                  number: 4000
+      - contains:
+          path: spec.rules[0].http.paths
+          content:
+            path: /authorize/complete
+            pathType: Exact
+            backend:
+              service:
+                name: RELEASE-NAME-litellm-gateway
+                port:
+                  number: 4000
+
   - it: renders no dotted Exact or Prefix path for ingress-nginx, whose admission webhook rejects them
     set:
       ingress.enabled: true

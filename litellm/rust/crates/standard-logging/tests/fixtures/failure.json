@@ -53,6 +53,7 @@
     }
   ],
   "metadata": {
+    "anthropic_auth_profile": null,
     "applied_guardrails": null,
     "claude_subscription_usage": null,
     "cold_storage_object_key": null,
@@ -72,6 +73,7 @@
     "team_id": null,
     "usage_object": {},
     "used_client_oauth_token": null,
+    "used_server_oauth_token": false,
     "user_agent": "curl/8.7.1",
     "user_api_key_alias": "ci-key",
     "user_api_key_auth_metadata": {

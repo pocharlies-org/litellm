@@ -209,7 +209,8 @@ class TestSessionCache:
             return Fetched(RECORDED, definitive=True)
 
         shared = tmp_path / "litellm-statusline"
-        shared.mkdir(mode=0o755)
+        shared.mkdir()
+        shared.chmod(0o755)
         credentials = Credentials("http://p", "sk")
         for _ in range(2):
             assert load_session(credentials, SESSION_ID, shared, fetch, now=lambda: 1.0) == RECORDED

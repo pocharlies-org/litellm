@@ -10,6 +10,7 @@ import json
 import linecache
 import logging
 import os
+import random
 import sys
 import threading
 import warnings
@@ -18881,8 +18882,10 @@ async def test_aaarouter_dynamic_cooldown_message_retry_time(sync_mode):
 
 @pytest.mark.parametrize("sync_mode", [True, False])
 @pytest.mark.asyncio()
-@pytest.mark.flaky(retries=6, delay=1)
-async def test_router_weighted_pick(sync_mode: bool) -> None:
+async def test_router_weighted_pick(sync_mode: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    rng: Final = random.Random(42)
+    monkeypatch.setattr(random, "random", rng.random)
+    monkeypatch.setattr(random, "choices", rng.choices)
     router = Router(
         model_list=[
             {

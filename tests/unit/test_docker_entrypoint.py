@@ -71,7 +71,7 @@ def _write_stubs(bin_dir: Path, names: tuple[str, ...]) -> None:
 def test_legacy_production_entrypoint_forwards_to_the_current_dispatcher(tmp_path: Path) -> None:
     wrapper: Final = tmp_path / "prod_entrypoint.sh"
     wrapper.write_text(
-        (REPO_ROOT / "docker" / "prod_entrypoint.sh")
+        DOCKER_ENTRYPOINT.with_name("prod_entrypoint.sh")
         .read_text()
         .replace("/app/docker-entrypoint.sh", str(DOCKER_ENTRYPOINT))
     )

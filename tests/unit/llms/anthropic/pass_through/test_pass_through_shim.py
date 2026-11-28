@@ -4,7 +4,7 @@ from typing import Final
 
 import pytest
 
-OLD_PACKAGE: Final = "litellm.llms.anthropic.messages"
+OLD_PACKAGE: Final = "litellm.llms.anthropic.pass_through"
 NEW_PACKAGE: Final = "litellm.llms.anthropic.messages"
 
 
