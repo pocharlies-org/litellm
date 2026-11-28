@@ -245,7 +245,7 @@ async def test_endpoints_without_a_dispatch_branch_resolve_to_none_without_calli
 
 async def test_sync_create_interaction_is_awaited_and_fails_with_type_error(make_core: MakeCore, host: EndpointHost):
     core: Final = make_core(model_list=[deployment("g", "d1")], num_retries=0)
-    with pytest.raises(TypeError, match="can't be used in 'await' expression|can't be awaited"):
+    with pytest.raises(TypeError, match=r"can't be used in 'await' expression|can't be awaited"):
         await core.create_interaction(model="g", input="x")
     assert [call.op for call in host.calls] == ["interactions.create"]
 

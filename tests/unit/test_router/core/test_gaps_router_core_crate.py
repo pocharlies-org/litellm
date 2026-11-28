@@ -6,6 +6,7 @@ assigned after construction.
 """
 
 import warnings
+from operator import contains
 from typing import Final
 
 import pytest
@@ -89,7 +90,7 @@ async def test_a_known_model_never_reaches_the_default_deployment(make_core: Mak
 
 def _integer_membership_error() -> str:
     with pytest.raises(TypeError) as error:
-        _ = "g" in 3  # pyright: ignore[reportOperatorIssue]  # exercises the malformed policy lookup
+        contains(3, "g")  # pyright: ignore[reportArgumentType]  # exercises the malformed policy lookup
     return str(error.value)
 
 
