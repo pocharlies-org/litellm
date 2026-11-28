@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Final
@@ -305,10 +306,11 @@ LIVE_RESPONSE_FIELDS: Final = ("id", "created")
 LIVE_HEADERS: Final = ("content-md5", "x-amz-content-sha256", "content-disposition")
 LIVE_KEY: Final = re.compile(r"\d{4}-\d\d-\d\d/time-\d\d-\d\d-\d\d-\d{6}_[^/]+\.json$")
 TRACEBACK_FRAME: Final = re.compile(r'^  File "(?P<path>[^"]+)", line \d+, in (?P<function>.+)$')
+THREAD_POOL_RUN_FRAME: Final = "<stdlib>/concurrent/futures/thread.py in run"
 ENVIRONMENT_ROOTS: Final = (
     (re.compile(r"^.*/litellm/"), "litellm/"),
     (re.compile(r"^.*/site-packages/"), "<site-packages>/"),
-    (re.compile(r"^.*/lib/python3\.\d+/"), "<stdlib>/"),
+    (re.compile(r"^.*/lib(?:64)?/python3\.\d+/"), "<stdlib>/"),
 )
 
 
@@ -324,7 +326,10 @@ def _portable_traceback_line(line: str) -> str | None:
 
 
 def _portable_traceback(text: str) -> str:
-    return "\n".join(line for line in map(_portable_traceback_line, text.splitlines()) if line is not None)
+    lines: Final = tuple(line for line in map(_portable_traceback_line, text.splitlines()) if line is not None)
+    return "\n".join(
+        line for previous, line in pairwise((None, *lines)) if previous != line or line != THREAD_POOL_RUN_FRAME
+    )
 
 
 def _with_portable_traceback(body: object) -> object:
@@ -1241,8 +1246,8 @@ async def test_audit_events_flush_at_the_same_batch_size(
 async def test_both_loggers_keep_uploads_that_fail_in_transport(
     golden: Golden, bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
-    monkeypatch.setattr(s3_v2, "S3_UPLOAD_ATTEMPT_TIMEOUT_SECONDS", 0.3)
     if failure == "timeout":
+        monkeypatch.setattr(s3_v2, "S3_UPLOAD_ATTEMPT_TIMEOUT_SECONDS", 0.3)
         bucket.delays.append(("_a\\.json", 1.0))
     else:
         bucket.failures.append(("_a\\.json", 0, ""))
@@ -1262,7 +1267,15 @@ async def test_both_loggers_keep_uploads_that_fail_in_transport(
     python_paths: Final = golden.expected("put-paths")
     assert isinstance(python_paths, list)
     assert [str(path).rsplit("_", 1)[-1] for path in python_paths].count("a.json") == attempts
-    assert [path.rsplit("_", 1)[-1] for path in _put_paths(bucket)].count("a.json") == attempts
+    assert (await _put_names_once_received(bucket, "a.json", attempts)).count("a.json") == attempts
+
+
+async def _put_names_once_received(bucket: FakeBucket, name: str, count: int) -> list[str]:
+    for _ in range(500):
+        if [path.rsplit("_", 1)[-1] for path in _put_paths(bucket)].count(name) >= count:
+            break
+        await asyncio.sleep(0.02)
+    return [path.rsplit("_", 1)[-1] for path in _put_paths(bucket)]
 
 
 _NO_METADATA: Final = object()
@@ -1526,6 +1539,7 @@ RECORDED_TRACEBACK: Final = (
             "    _handle_mock_potential_exceptions(\n",
             True,
         ),
+        (RECORDED_TRACEBACK.replace("/usr/local/lib/python3.13/", "/usr/lib64/python3.12/"), True),
         (
             '  File "/home/runner/work/litellm/litellm/litellm/main.py", line 956, in acompletion\n'
             '  File "/usr/local/lib/python3.13/concurrent/futures/thread.py", line 59, in run\n'
@@ -1544,10 +1558,22 @@ RECORDED_TRACEBACK: Final = (
             False,
         ),
     ],
-    ids=["other-machine-and-python", "other-litellm-file", "other-function", "missing-frame"],
+    ids=["other-machine-and-python", "fedora-lib64", "other-litellm-file", "other-function", "missing-frame"],
 )
 def test_a_recorded_traceback_matches_only_the_same_frames_from_another_environment(other: str, same: bool) -> None:
     assert (_portable_traceback(other) == _portable_traceback(RECORDED_TRACEBACK)) is same
     assert _portable_traceback(RECORDED_TRACEBACK) == (
         "litellm/main.py in acompletion\n<stdlib>/concurrent/futures/thread.py in run\nlitellm/main.py in mock_completion"
     )
+
+
+def test_a_recorded_traceback_matches_a_thread_pool_with_two_run_frames() -> None:
+    python_314: Final = (
+        '  File "/other/litellm/main.py", line 956, in acompletion\n'
+        '  File "/usr/local/lib/python3.14/concurrent/futures/thread.py", line 86, in run\n'
+        '  File "/usr/local/lib/python3.14/concurrent/futures/thread.py", line 73, in run\n'
+        '  File "/other/litellm/main.py", line 1235, in mock_completion\n'
+    )
+    expected: Final = _portable_traceback(RECORDED_TRACEBACK)
+    assert _portable_traceback(python_314) == expected
+    assert _portable_traceback(python_314.replace("in mock_completion", "in completion")) != expected

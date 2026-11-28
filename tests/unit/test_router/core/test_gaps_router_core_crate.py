@@ -6,6 +6,7 @@ assigned after construction.
 """
 
 import warnings
+from operator import contains
 from typing import Final
 
 import pytest
@@ -87,8 +88,14 @@ async def test_a_known_model_never_reaches_the_default_deployment(make_core: Mak
 # --- model_group_retry_policy lookups that raise -----------------------------------------------------
 
 
+def _integer_membership_error() -> str:
+    with pytest.raises(TypeError) as error:
+        contains(3, "g")  # pyright: ignore[reportArgumentType]  # exercises the malformed policy lookup
+    return str(error.value)
+
+
 RAISING_POLICIES: Final = [
-    (3, TypeError, "argument of type 'int' is not iterable"),
+    (3, TypeError, _integer_membership_error()),
     ("g", TypeError, "string indices must be integers"),
     (["g"], TypeError, "list indices must be integers or slices"),
     ({"g": 3}, AttributeError, "'int' object has no attribute 'DefaultRetries'"),

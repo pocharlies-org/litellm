@@ -25,6 +25,8 @@ pub struct Metadata {
     pub cold_storage_object_key: Option<String>,
     pub team_alias: Option<String>,
     pub team_id: Option<String>,
+    pub used_server_oauth_token: bool,
+    pub anthropic_auth_profile: Option<String>,
     pub used_client_oauth_token: Option<bool>,
     pub claude_subscription_usage: Option<ClaudeSubscriptionUsage>,
 }

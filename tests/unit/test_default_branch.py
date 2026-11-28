@@ -116,7 +116,7 @@ def test_explicit_base_works_without_remote_access(
     assert result.stdout.strip() == base_ref
     checked: Final = _make(repo, "lint-format-check-changed", f"BASE_REF={base_ref}")
     assert checked.returncode == 0, checked.stderr
-    assert "No changed litellm Python files" in checked.stdout
+    assert "No changed Python source files to format-check." in checked.stdout
 
 
 def test_format_check_reads_staged_renames(remote_and_clone: tuple[Path, Path]) -> None:

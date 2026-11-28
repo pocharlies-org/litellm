@@ -8,8 +8,9 @@
 //! A step this host does not answer yet declines, which sends the request to Python. A later
 //! change serves more keys by answering one more step.
 
-#[macro_use]
+mod carried;
 mod key;
+mod models;
 mod store;
 
 use std::{convert::Infallible, sync::Arc, time::Duration};
@@ -37,6 +38,7 @@ use litellm_redis_store::auth_cache::KeyEntry;
 use serde_json::Value;
 
 pub use key::Key;
+pub(crate) use models::{allowed_models, layers};
 pub use store::AuthStore;
 
 /// The rows the native host hands the core: a key's, and a core record for each thing a caller
@@ -61,18 +63,28 @@ impl Rows for NativeRows {
 pub struct NativeAuthHost {
     /// Where a virtual key is read from. `None` without a database, where the master key is the
     /// only caller.
-    keys: Option<Arc<AuthStore>>,
+    store: Option<Arc<AuthStore>>,
     /// The hash Python caches the master key's identity under, which is no key row.
     master: Option<KeyHash>,
+    /// Whether a key's own budget is served: `BudgetCheck` reads its spend, which it does only
+    /// with a database, and `general_settings.disable_budget_reservation` is on, so no call holds
+    /// against it.
+    own_budget: bool,
 }
 
 impl NativeAuthHost {
     /// The host the request body check reads stored credentials through, which reads no key.
     pub(crate) fn credential_store() -> Self {
         Self {
-            keys: None,
+            store: None,
             master: None,
+            own_budget: false,
         }
+    }
+
+    /// The store, or `step` declined without a database to read.
+    fn store(&self, step: &'static str) -> Result<&AuthStore, Error> {
+        self.store.as_deref().map_or_else(|| declined(step), Ok)
     }
 }
 
@@ -123,13 +135,19 @@ fn settings(config: &Config, database: bool) -> Settings {
 }
 
 /// Who the inference routes and `admit` authenticate: the callers the core finds over this host
-/// for `config`, the master key and with `keys` a virtual key read from them, taken from the
-/// header an inference client sends its key in.
-pub fn auth(config: &Config, keys: Option<Arc<AuthStore>>) -> Auth<NativeRows> {
-    let settings = settings(config, keys.is_some());
+/// for `config`, the master key and with `store` a virtual key read through it, taken from the
+/// header an inference client sends its key in. `budgets_checked` is whether the budget checks
+/// are registered, which read a counter's spend from the database.
+pub fn auth(
+    config: &Config,
+    store: Option<Arc<AuthStore>>,
+    budgets_checked: bool,
+) -> Auth<NativeRows> {
+    let settings = settings(config, store.is_some());
     let host = NativeAuthHost {
-        keys,
+        store,
         master: master_key(config).map(|key| Token::new(key.clone()).hash()),
+        own_budget: budgets_checked && config.general_settings.disable_budget_reservation,
     };
     let keys = KeyAuthenticator::new(host, settings, Arc::new(SystemClock));
     Auth::new(Arc::new(keys)).with_extractor(Arc::new(BearerOrXApiKey))
@@ -150,7 +168,7 @@ impl AuthHost for NativeAuthHost {
         if self.master.as_ref() == Some(hash) {
             return Ok(None);
         }
-        let Some(store) = &self.keys else {
+        let Some(store) = &self.store else {
             return Ok(None);
         };
         match Box::pin(store.cached(hash)).await {
@@ -162,9 +180,7 @@ impl AuthHost for NativeAuthHost {
     /// The core asks here only after `cached_key` missed, so the cache is not read again. The
     /// store caches the key it found, whoever answers the request.
     async fn db_key(&self, hash: &KeyHash, _: &EndUserRecord) -> Result<Option<Keyed<Key>>, Error> {
-        let Some(store) = &self.keys else {
-            return declined("db_key");
-        };
+        let store = self.store("db_key")?;
         match Box::pin(store.loaded(hash)).await {
             Ok(Some(key)) => keyed(&key),
             Ok(None) => Ok(None),
@@ -378,8 +394,15 @@ impl AuthHost for NativeAuthHost {
         Ok(())
     }
 
+    /// A key's own budget is enforced by `BudgetCheck` at read time, so it is served while the
+    /// check is registered and the budget reservation is disabled.
+    // TODO(#54354): serve it with the reservation on too once the gateway reserves against a budget
+    // before the call, as Python does with it on
     async fn key_budgets(&self, key: &Key, _: Option<&UserRecord>, _: bool) -> Result<(), Error> {
-        match key.budget {
+        match key
+            .budget
+            .or(key.checked_budget.filter(|_| !self.own_budget))
+        {
             Some(column) => declined(column),
             None => Ok(()),
         }
@@ -435,11 +458,13 @@ mod tests {
         routing::get,
     };
     use jiff::Timestamp;
-    use litellm_auth_store::KeyDatabase;
     use litellm_gateway_auth::{Authenticated, Error as Rejected, RequireMasterKey};
     use litellm_gateway_auth_core::Credential;
-    use litellm_redis_store::cache_invalidation::CacheInvalidation;
+    use litellm_redis_store::{
+        cache_invalidation::CacheInvalidation, spend_counters::SpendCounters,
+    };
     use litellm_redis_testing::{RedisServer, eventually};
+    use litellm_repositories::Database;
     use rstest::rstest;
     use serde_json::{Value as Columns, json};
     use tower::ServiceExt;
@@ -483,16 +508,16 @@ mod tests {
     }
 
     /// The store a gateway with no coordination Redis reads `database` through.
-    fn memory_only(database: KeyDatabase) -> Arc<AuthStore> {
+    fn memory_only(database: Database) -> Arc<AuthStore> {
         Arc::new(AuthStore::new(keys::memory_cache(), database))
     }
 
     async fn authenticate(
         config: &Config,
-        keys: Option<KeyDatabase>,
+        keys: Option<Database>,
         header: (&str, &str),
     ) -> Result<Authenticated<NativeRows>, Rejected> {
-        auth(config, keys.map(memory_only))
+        auth(config, keys.map(memory_only), true)
             .authenticate_parts(&parts(header))
             .await
     }
@@ -509,11 +534,11 @@ mod tests {
 
     /// What `token` gets as a bearer from a gateway that reads its keys from `database`.
     async fn presenting(
-        database: KeyDatabase,
+        database: Database,
         token: &str,
     ) -> Result<Authenticated<NativeRows>, Rejected> {
         bearing(
-            &auth(&with_master_key(), Some(memory_only(database))),
+            &auth(&with_master_key(), Some(memory_only(database)), true),
             token,
         )
         .await
@@ -539,7 +564,7 @@ mod tests {
     #[case::with_a_database_that_is_never_read(Some(keys::unreachable()))]
     #[tokio::test]
     async fn the_master_key_is_the_admin_caller_with_and_without_a_database(
-        #[case] keys: Option<KeyDatabase>,
+        #[case] keys: Option<Database>,
         #[values(("authorization", "Bearer sk-master-credential"), ("x-api-key", MASTER_KEY))]
         header: (&str, &str),
     ) {
@@ -607,7 +632,7 @@ mod tests {
         let app = Router::new()
             .route("/protected", get(|| async { StatusCode::NO_CONTENT }))
             .layer(from_extractor_with_state::<RequireMasterKey, _>(auth(
-                &config, None,
+                &config, None, false,
             )));
         let request = Request::get("/protected");
         let request = match authorization {
@@ -655,7 +680,7 @@ mod tests {
                 caller.hash(),
                 caller.role(),
                 key.record.expires,
-                crate::host::allowed_models(&caller),
+                allowed_models(&caller),
             ),
             (
                 Some(&Token::new(VIRTUAL_KEY).hash()),
@@ -702,6 +727,77 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_key_that_holds_anything_else_is_not_native(#[case] columns: Columns) {
         let refused = authenticate_holding(columns).await;
+
+        assert!(
+            matches!(refused, Err(Rejected::NotNative)),
+            "{:?}",
+            refused.err()
+        );
+    }
+
+    #[rstest]
+    #[case::max_budget(json!({"max_budget": 5.0}), true)]
+    #[case::max_budget_spent(json!({"max_budget": 5.0, "spend": 7.0}), true)]
+    #[case::a_reset_schedule(
+        json!({"max_budget": 5.0, "budget_duration": "30d", "budget_reset_at": FAR_FUTURE}),
+        true
+    )]
+    #[case::soft_budget_cooldown(json!({"max_budget": 5.0, "soft_budget_cooldown": true}), false)]
+    #[case::budget_limits(json!({"max_budget": 5.0, "budget_limits": [{"a": 1}]}), false)]
+    #[case::budget_fallbacks(json!({"max_budget": 5.0, "budget_fallbacks": {"a": ["b"]}}), false)]
+    #[case::budget_id(json!({"max_budget": 5.0, "budget_id": "budget"}), false)]
+    #[case::model_max_budget(json!({"max_budget": 5.0, "model_max_budget": {"claude": 1}}), false)]
+    #[case::a_temporary_increase(
+        json!({"max_budget": 5.0, "metadata": {"temp_budget_increase": 5.0, "temp_budget_expiry": FAR_FUTURE}}),
+        false
+    )]
+    #[case::throttle_on_budget_exceeded(
+        json!({"max_budget": 5.0, "rpm_limit": 2, "metadata": {"throttle_on_budget_exceeded": true}}),
+        false
+    )]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_keys_own_budget_is_served_only_while_the_reservation_is_disabled(
+        #[case] columns: Columns,
+        #[case] served_without_reservation: bool,
+        #[values(true, false)] reservation_disabled: bool,
+    ) {
+        let held = holding(columns).await;
+        let config = config(&format!(
+            "  master_key: {MASTER_KEY}\n  disable_budget_reservation: {reservation_disabled}\n"
+        ));
+
+        let authenticated = bearing(
+            &auth(&config, Some(memory_only(held.database())), true),
+            VIRTUAL_KEY,
+        )
+        .await;
+
+        let budget = match authenticated {
+            Ok(caller) => match &caller.credential {
+                Credential::Key { key } => Some(key.budget().max),
+                Credential::MasterKey => panic!("the key authenticated as the master key"),
+            },
+            Err(Rejected::NotNative) => None,
+            Err(other) => panic!("{other:?}"),
+        };
+        assert_eq!(
+            budget,
+            (served_without_reservation && reservation_disabled).then_some(Some(5.0))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_keys_own_budget_is_not_native_while_no_check_reads_its_spend() {
+        let held = holding(json!({"max_budget": 5.0})).await;
+        let config = config(&format!(
+            "  master_key: {MASTER_KEY}\n  disable_budget_reservation: true\n"
+        ));
+
+        let refused = bearing(
+            &auth(&config, Some(memory_only(held.database())), false),
+            VIRTUAL_KEY,
+        )
+        .await;
 
         assert!(
             matches!(refused, Err(Rejected::NotNative)),
@@ -836,8 +932,13 @@ mod tests {
     async fn pod_for(config: &Config, held: &Held) -> Auth<NativeRows> {
         let resources = crate::Resources::build(config).unwrap();
         let clients = crate::redis::connect(config, &resources).await.unwrap();
-        let keys = crate::state::keys(config, &clients, held.repositories());
-        auth(config, Some(Arc::new(keys)))
+        let store = crate::state::auth_store(
+            config,
+            &clients,
+            held.database(),
+            Arc::new(SpendCounters::new(None)),
+        );
+        auth(config, Some(Arc::new(store)), true)
     }
 
     /// One gateway pod as `AppState` builds its auth with `enable_redis_auth_cache` on: its own
@@ -1004,6 +1105,7 @@ mod tests {
         auth(
             &config,
             Some(Arc::new(AuthStore::new(Arc::new(cache), held.database()))),
+            true,
         )
     }
 

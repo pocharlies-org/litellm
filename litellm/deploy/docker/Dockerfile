@@ -292,8 +292,13 @@ USER 65532:65532
 
 RUN nginx -t
 
+# The StaticDuo publisher selects this stage for hosts with private UID 1000 bind mounts.
 USER root
 
 EXPOSE 4000/tcp 4001/tcp 3000/tcp
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
+
+FROM runtime AS runtime-nonroot
+
+USER 65532:65532

@@ -25,8 +25,9 @@ def _fake_node(bin_dir: Path, version: str) -> Path:
     return bin_dir
 
 
-def _run(bin_dirs: list[Path], home: Path) -> subprocess.CompletedProcess[str]:
-    path = os.pathsep.join([*(str(b) for b in bin_dirs), "/usr/bin", "/bin"])
+def _run(bin_dirs: list[Path], home: Path, *, include_system_path: bool = True) -> subprocess.CompletedProcess[str]:
+    system_path = ("/usr/bin", "/bin") if include_system_path else ()
+    path = os.pathsep.join([*(str(b) for b in bin_dirs), *system_path])
     home.mkdir(parents=True, exist_ok=True)
     return subprocess.run(
         [str(SCRIPT), "sh", "-c", "node --version"],
@@ -61,7 +62,15 @@ def test_old_node_without_any_manager_fails_with_instructions(tmp_path):
 
 
 def test_missing_node_without_any_manager_fails_with_instructions(tmp_path):
-    proc = _run([], tmp_path / "home")
+    import shutil
+
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    for command in ("bash", "cat", "dirname", "sed", "tr"):
+        executable = shutil.which(command)
+        assert executable is not None, command
+        (bins / command).symlink_to(executable)
+    proc = _run([bins], tmp_path / "home", include_system_path=False)
     assert proc.returncode == 1
     assert "missing" in proc.stderr
 

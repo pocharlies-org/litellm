@@ -2281,12 +2281,14 @@ def test_invalid_ui_session_token_errors_hide_credentials_and_claims(
     payload: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from litellm.proxy.auth.auth_checks import LITELLM_SESSION_TOKEN_PREFIX
+    from litellm.proxy.auth.auth_utils import is_authentication_failure
     from litellm.proxy.common_utils.encrypt_decrypt_utils import encrypt_bearer_token
 
     monkeypatch.setenv("LITELLM_SALT_KEY", "synthetic-ui-token-key")
     token: Final = encrypt_bearer_token(payload, prefix=LITELLM_SESSION_TOKEN_PREFIX)
     with pytest.raises(Exception, match="Invalid hash key") as captured:
         ExperimentalUIJWTToken.get_key_object_from_ui_hash_key(token)
+    assert is_authentication_failure(captured.value)
     rendered: Final = "".join(traceback.format_exception(captured.value))
     assert token not in rendered
     assert payload not in rendered

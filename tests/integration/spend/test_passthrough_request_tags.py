@@ -660,6 +660,7 @@ def test_renaming_a_subpath_endpoint_moves_both_routes_keeps_stored_fields_and_n
             "include_subpath": True,
             "cost_per_request": 0.0,
             "timeout": None,
+            "preserve_trace_context": False,
             "auth": True,
             "guardrails": None,
             "is_from_config": False,
@@ -731,15 +732,37 @@ def test_renaming_a_subpath_endpoint_moves_both_routes_keeps_stored_fields_and_n
 
 
 def test_configured_endpoint_without_auth_serves_its_subpaths_without_a_key(gateway: Gateway) -> None:
-    pytest.skip("BUG: an auth=false include_subpath pass-through endpoint answers 401 on every subpath request")
     marker: Final = uuid.uuid4().hex
     path: Final = f"/integration-open-subpath-{marker}"
+    protected: Final = path + "-protected"
     with wire_server(_received_reply) as wire, gateway.scenario() as scenario:
+        public: Final = _create_endpoint(
+            gateway,
+            scenario,
+            {"path": path, "target": f"{wire.url}/open", "include_subpath": True, "auth": False, "methods": ["POST"]},
+        )
         _create_endpoint(
-            gateway, scenario, {"path": path, "target": f"{wire.url}/open", "include_subpath": True, "auth": False}
+            gateway,
+            scenario,
+            {"path": path, "target": f"{wire.url}/private", "include_subpath": True, "methods": ["GET"]},
+        )
+        _create_endpoint(
+            gateway, scenario, {"path": protected, "target": f"{wire.url}/private", "include_subpath": True}
         )
         response: Final = gateway.client.post(f"{path}/sub", json={"input": marker})
         assert response.status_code == 200, response.text
+        wrong_method: Final = gateway.client.get(f"{path}/sub")
+        assert wrong_method.status_code == 401, wrong_method.text
+        denied: Final = gateway.client.post(f"{protected}/sub", json={"input": marker})
+        assert denied.status_code == 401, denied.text
+        updated: Final = gateway.request(
+            "POST",
+            f"/config/pass_through_endpoint/{public['id']}",
+            {"path": path, "target": f"{wire.url}/open", "auth": True},
+        )
+        assert updated.status_code == 200, updated.text
+        now_protected: Final = gateway.client.post(f"{path}/sub", json={"input": marker})
+        assert now_protected.status_code == 401, now_protected.text
         assert [(request.method, request.target) for request in wire.drain()] == [("POST", "/open/sub")]
 
 

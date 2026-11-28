@@ -1094,16 +1094,13 @@ def test_deep_tool_arguments_decode_values_and_preserve_no_hit_bytes() -> None:
     assert untouched["messages"][0]["tool_calls"][0]["function"]["arguments"] == clean
 
 
-def test_deep_tool_arguments_parser_limit_keeps_raw_masking_fallback() -> None:
-    arguments = ""
-    for depth in (1000, 2000, 4000, 8000, 16000):
-        candidate = '{"nested":' * depth + '{"value":"secret"}' + "}" * depth
-        try:
-            json.loads(candidate, object_pairs_hook=dict)
-        except RecursionError:
-            arguments = candidate
-            break
-    assert arguments, "JSON decoder did not reach its recursion guard"
+def test_deep_tool_arguments_parser_limit_keeps_raw_masking_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    arguments: Final = '{"nested":{"value":"secret"}}'
+
+    def decoder_recursion_limit(*args: object, **kwargs: object) -> None:
+        raise RecursionError
+
+    monkeypatch.setattr(json, "loads", decoder_recursion_limit)
     data = {"messages": [{"tool_calls": [{"function": {"arguments": arguments}}]}]}
     try:
         visited = walk_user_text(data, lambda text: text.replace("secret", "[MASKED]"))

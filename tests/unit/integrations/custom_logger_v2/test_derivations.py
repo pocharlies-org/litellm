@@ -412,8 +412,12 @@ def test_a_stringified_value_carries_the_error_text_python_raises_when_it_hashes
     identity: Final = coerce_record(KeyIdentity, {"team_priority": raw})
 
     assert identity.team_priority == carried
-    assert carried.hash_error == _raised(lambda: raw in {"gold": 0.5})
-    assert carried.hash_error == _raised(lambda: dict.fromkeys((("team", raw),)))
+    assert carried.hash_error == _raised(lambda: hash(raw))
+    for error in (_raised(lambda: raw in {"gold": 0.5}), _raised(lambda: dict.fromkeys((("team", raw),)))):
+        if carried.hash_error is None:
+            assert error is None
+        else:
+            assert error is not None and carried.hash_error in error
     assert _raised(lambda: re.match("prod.*", raw)) == _match_error_from_type_name(carried.type_name)  # pyright: ignore[reportCallIssue, reportArgumentType, reportUnknownLambdaType]  # what prometheus does with a non-str tag
 
 

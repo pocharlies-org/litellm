@@ -597,8 +597,27 @@ def cost_per_token(
                 response=response,
                 model_info=_layered_ocr_pricing(custom_model_info, requested_model_info_override),
             )
+        prices_decisions: Final = is_decisions_call_type(call_type)
+        decisions_rates: Final[Mapping[str, object]] = (
+            decisions_pricing_fields(requested_model_info_override) if prices_decisions else {}
+        )
+        if prices_decisions:
+            deployment_request_price: Final = decisions_request_price(
+                {
+                    **requested_model_info_override,
+                    "litellm_provider": custom_llm_provider or requested_model_info_override.get("litellm_provider"),
+                },
+                decisions_rates,
+            )
+            if deployment_request_price is not None:
+                return deployment_request_price, 0.0
+        priced_model_info: Final = (
+            effective_deployment_pricing(requested_model_info_override, decisions_rates)
+            if decisions_rates
+            else requested_model_info_override
+        )
         per_second: Final = _per_second_pricing_cost_from_info(
-            requested_model_info_override, response_time_ms, audio_transcription_file_duration
+            priced_model_info, response_time_ms, audio_transcription_file_duration
         )
         if per_second is not None:
             return per_second
@@ -606,7 +625,7 @@ def cost_per_token(
             from litellm.llms.anthropic.cost_calculation import cost_per_token as anthropic_cost_per_token
 
             return anthropic_cost_per_token(
-                model=model, usage=usage_block, service_tier=service_tier, model_info=requested_model_info_override
+                model=model, usage=usage_block, service_tier=service_tier, model_info=priced_model_info
             )
         return generic_cost_per_token(
             model=model,
@@ -615,7 +634,7 @@ def cost_per_token(
             service_tier=service_tier,
             data_residency=data_residency,
             vertex_location=vertex_location,
-            model_info=requested_model_info_override,
+            model_info=priced_model_info,
         )
 
     model_cost_ref: Final = litellm.model_cost

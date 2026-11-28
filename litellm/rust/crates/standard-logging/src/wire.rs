@@ -56,6 +56,8 @@ pub(crate) struct Metadata {
     pub(crate) cold_storage_object_key: Option<String>,
     pub(crate) team_alias: Option<String>,
     pub(crate) team_id: Option<String>,
+    pub(crate) used_server_oauth_token: bool,
+    pub(crate) anthropic_auth_profile: Option<String>,
     pub(crate) used_client_oauth_token: Option<bool>,
     pub(crate) claude_subscription_usage: Option<ClaudeSubscriptionUsage>,
 }

@@ -1,9 +1,11 @@
+from typing import Final
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 
 @pytest.mark.asyncio
@@ -40,10 +42,40 @@ async def test_public_live_http_routes_reach_live_auth_before_generic_passthroug
 
 
 @pytest.mark.parametrize("prefix", ["/live", "/v1/live", "/openai/v1/live"])
-@pytest.mark.parametrize("suffix", ["", "/opaque/attach", "/opaque/fork"])
-def test_public_live_websockets_reach_live_auth_before_legacy_sideband(monkeypatch, prefix, suffix):
-    from starlette.websockets import WebSocketDisconnect
+def test_public_live_session_websocket_authenticates_and_expects_session_start(
+    monkeypatch: pytest.MonkeyPatch, prefix: str
+) -> None:
+    from litellm.proxy import proxy_server
 
+    master_key: Final = "sk-live-route-registration-test-master-key"
+    monkeypatch.setattr(proxy_server, "master_key", master_key)
+    monkeypatch.setattr(proxy_server, "general_settings", {})
+    client: Final = TestClient(proxy_server.app)
+    path: Final = f"{prefix}/sessions"
+
+    with pytest.raises(WebSocketDisconnect) as unauthenticated:
+        with client.websocket_connect(path, headers={"authorization": "Bearer invalid"}):
+            pytest.fail("Live session accepted an invalid key")
+    assert unauthenticated.value.code == 1008
+
+    with client.websocket_connect(path, headers={"authorization": f"Bearer {master_key}"}) as websocket:
+        websocket.send_json({"type": "session.update"})
+        assert websocket.receive_json() == {
+            "type": "error",
+            "error": {
+                "type": "invalid_request_error",
+                "message": "First message must be a session.start JSON object with a non-empty session.model.",
+                "code": "invalid_session_start",
+            },
+        }
+        with pytest.raises(WebSocketDisconnect) as rejected:
+            websocket.receive_text()
+    assert rejected.value.code == 1008
+
+
+@pytest.mark.parametrize("prefix", ["/live", "/v1/live", "/openai/v1/live"])
+@pytest.mark.parametrize("suffix", ["/opaque/attach", "/opaque/fork"])
+def test_public_live_websockets_reach_live_auth_before_legacy_sideband(monkeypatch, prefix, suffix):
     from litellm.proxy import proxy_server
     from litellm.proxy.realtime_endpoints import live
 

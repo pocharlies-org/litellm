@@ -149,6 +149,7 @@ from litellm.litellm_core_utils.core_helpers import (
     single_log_line,
     subscript,
 )
+from litellm.litellm_core_utils.decisions_pricing import is_decisions_call_type
 from litellm.litellm_core_utils.error_normalization import normalize_error
 from litellm.litellm_core_utils.get_litellm_params import get_litellm_params
 from litellm.litellm_core_utils.hidden_params import (
@@ -617,7 +618,9 @@ def registered_model_info(model_id: str) -> ModelInfo:
     return litellm.get_model_info(model=model_id, custom_llm_provider=provider if isinstance(provider, str) else None)
 
 
-def deployment_pricing_model_info(model_id: str | None, deployment_model: str | None) -> ModelInfo | None:
+def deployment_pricing_model_info(
+    model_id: str | None, deployment_model: str | None, *, inherit_token_rates_for_query_pricing: bool = False
+) -> ModelInfo | None:
     """Pricing the router registered under this deployment's model_info.id.
 
     Returns None when the deployment declares no pricing of its own, so the
@@ -660,8 +663,7 @@ def deployment_pricing_model_info(model_id: str | None, deployment_model: str | 
     non_token_pricing: Final = any(
         declared_pricing.get(key) is not None and published.get(key) is None
         for key in (
-            "input_cost_per_query",
-            "output_cost_per_query",
+            *(() if inherit_token_rates_for_query_pricing else ("input_cost_per_query", "output_cost_per_query")),
             "cost_per_second",
             "input_cost_per_second",
             "output_cost_per_second",
@@ -1709,6 +1711,7 @@ class Logging(LiteLLMLoggingBaseClass):
         registered_inherited: Final = deployment_pricing_model_info(
             model_id=self.get_router_model_id(),
             deployment_model=deployment_model,
+            inherit_token_rates_for_query_pricing=is_decisions_call_type(self.call_type),
         )
         catalog_inherited: Final = registered_inherited or _catalog_model_info(deployment_model)
         has_effective_pricing: Final = any(

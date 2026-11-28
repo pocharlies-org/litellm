@@ -23,8 +23,8 @@ DOCKERFILE_PATH = os.path.join(
 
 
 def _runtime_stage(dockerfile_text: str) -> str:
-    """Return the contents of the final `FROM ... AS runtime` build stage."""
-    match = re.search(r"^FROM .*\bAS runtime\b(.*)\Z", dockerfile_text, re.MULTILINE | re.DOTALL)
+    """Return the contents of the shared runtime build stage."""
+    match = re.search(r"^FROM [^\n]+\bAS runtime[ \t]*\n(.*?)(?=^FROM |\Z)", dockerfile_text, re.MULTILINE | re.DOTALL)
     assert match, "Dockerfile has no `FROM ... AS runtime` stage"
     return match.group(1)
 
@@ -42,11 +42,12 @@ def test_runtime_stage_adds_public_wolfi_repo():
     runtime_stage = _runtime_stage(contents)
 
     assert re.search(
-        r"echo\s+[\"']?https://packages\.wolfi\.dev/os[\"']?\s*>>\s*/etc/apk/repositories",
+        r"""^RUN\s+(?:echo\s+|printf\s+["']%s\\n["']\s+)["']?https://packages\.wolfi\.dev/os["']?"""
+        r"\s*>{1,2}\s*/etc/apk/repositories\s*$",
         runtime_stage,
+        re.MULTILINE,
     ), (
-        "Runtime stage must append the public Wolfi apk repo "
-        '(RUN echo "https://packages.wolfi.dev/os" >> /etc/apk/repositories) '
+        "Runtime stage must write the public Wolfi apk repo to /etc/apk/repositories "
         "so `apk add` works without Chainguard enterprise credentials. "
         "See https://github.com/BerriAI/litellm/issues/33518"
     )

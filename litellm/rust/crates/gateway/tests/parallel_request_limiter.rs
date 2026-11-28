@@ -410,15 +410,15 @@ async fn every_answer_of_the_handler_names_the_keys_rpm_limit_and_authentication
     #[case] body: Value,
     #[case] status: StatusCode,
 ) {
-    let Served { app, .. } = served(KeyLimits {
+    let limited = served(KeyLimits {
         rpm: Some(1),
         ..KeyLimits::default()
     })
     .await;
     let unlimited = served(KeyLimits::default()).await;
 
-    let admitted = send(&app, body.clone()).await;
-    let refused = send(&app, body.clone()).await;
+    let admitted = send(&limited.app, body.clone()).await;
+    let refused = send(&limited.app, body.clone()).await;
     let without_a_limit = send(&unlimited.app, body).await;
 
     let named = |response: &Response| response.headers().get("x-litellm-key-rpm-limit").cloned();

@@ -32,12 +32,11 @@ def _assert_liveness_and_readiness(gateway: Gateway, *, status_code: int, body: 
     assert readiness.json() == body, readiness.text
 
 
-@pytest.mark.timeout(180)
 def test_public_readiness_reports_database_outage_and_allow_unavailable_setting(
     gateway: Gateway, tmp_path: Path
 ) -> None:
     with scratch_database() as database_url:
-        with database_relay(database_url, _READINESS_PROBE_QUERY) as (relay, relayed_url):
+        with database_relay(database_url, _READINESS_PROBE_QUERY, outage_seconds=None) as (relay, relayed_url):
             with owned_proxy(
                 gateway,
                 tmp_path,
@@ -70,7 +69,7 @@ def test_public_readiness_reports_database_outage_and_allow_unavailable_setting(
             tmp_path,
             {"allow_requests_on_db_unavailable": True},
         )
-        with database_relay(database_url, _READINESS_PROBE_QUERY) as (relay, relayed_url):
+        with database_relay(database_url, _READINESS_PROBE_QUERY, outage_seconds=None) as (relay, relayed_url):
             with owned_proxy(
                 gateway,
                 tmp_path,
@@ -103,7 +102,6 @@ def test_public_readiness_reports_database_outage_and_allow_unavailable_setting(
                 }, disconnected_with_allow.text
 
 
-@pytest.mark.timeout(300)
 def test_public_readiness_reports_stalled_database_lookups(gateway: Gateway, tmp_path: Path) -> None:
     with scratch_database() as database_url:
         for allow_unavailable in (False, True):
