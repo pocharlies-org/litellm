@@ -32,7 +32,6 @@ def _assert_liveness_and_readiness(gateway: Gateway, *, status_code: int, body: 
     assert readiness.json() == body, readiness.text
 
 
-@pytest.mark.timeout(180)
 def test_public_readiness_reports_database_outage_and_allow_unavailable_setting(
     gateway: Gateway, tmp_path: Path
 ) -> None:
@@ -103,7 +102,6 @@ def test_public_readiness_reports_database_outage_and_allow_unavailable_setting(
                 }, disconnected_with_allow.text
 
 
-@pytest.mark.timeout(300)
 def test_public_readiness_reports_stalled_database_lookups(gateway: Gateway, tmp_path: Path) -> None:
     with scratch_database() as database_url:
         for allow_unavailable in (False, True):
