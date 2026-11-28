@@ -1675,12 +1675,41 @@ def _route_pass_through_endpoints(
     )
 
 
-def pass_through_auth_off(route: str, pass_through_endpoints: Sequence[object] | None) -> bool:
+def pass_through_auth_off(
+    route: str, pass_through_endpoints: Sequence[object] | None, request: Request | None = None
+) -> bool:
     """A configured pass-through endpoint on ``route`` turns auth off. ``auth`` defaults to on: a raw config
     dict without the key must never become an unauthenticated forwarder."""
+    if request is not None and request_dispatched_to_pass_through_endpoint(request):
+        template: Final = get_request_route_template(request)
+        suffix: Final = "/{subpath:path}"
+        if template is not None and template.endswith(suffix):
+            return _public_pass_through_subpath(
+                route, request.method, template.removesuffix(suffix), pass_through_endpoints
+            )
     return any(
         endpoint.get("auth", True) is not True
         for endpoint in _route_pass_through_endpoints(route, pass_through_endpoints)
+    )
+
+
+def _public_pass_through_subpath(
+    route: str, method: str, base: str, pass_through_endpoints: Sequence[object] | None
+) -> bool:
+    from litellm.proxy.pass_through_endpoints.pass_through_endpoints import (  # noqa: PLC0415  # pass-through imports auth
+        InitPassThroughEndpointHelpers,
+    )
+
+    selected: Final = InitPassThroughEndpointHelpers.get_registered_pass_through_route(route, method)
+    return (
+        selected is not None
+        and selected["type"] == "subpath"
+        and selected["path"] == base
+        and selected["auth"] is False
+        and any(
+            endpoint.get("auth") is False and endpoint.get("include_subpath") is True
+            for endpoint in _route_pass_through_endpoints(base, pass_through_endpoints)
+        )
     )
 
 
@@ -2172,7 +2201,7 @@ async def user_api_key_auth_builder(
             route,
             request,
             request_data,
-            pass_through_open=pass_through_auth_off(route, pass_through_endpoints),
+            pass_through_open=pass_through_auth_off(route, pass_through_endpoints, request),
             from_custom_auth=handed_key,
         )
         match RustAuth.plan(auth_request, settings):
@@ -2650,10 +2679,8 @@ async def run_centralized_common_checks(
     # admin-only. The "auth" flag on the endpoint config is the
     # contract; honor it.
     pass_through_endpoints: Final = general_settings.get("pass_through_endpoints", None)
-    if not force_virtual_key_checks and pass_through_endpoints is not None:
-        for endpoint in pass_through_endpoints:
-            if isinstance(endpoint, dict) and endpoint.get("path", "") == route and endpoint.get("auth") is not True:
-                return
+    if not force_virtual_key_checks and pass_through_auth_off(route, pass_through_endpoints, request):
+        return
 
     # No-auth dev mode: master_key unset AND no JWT/OAuth2 auth
     # configured. The builder returns an INTERNAL_USER token for any
