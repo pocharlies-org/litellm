@@ -200,6 +200,7 @@ from .auth_utils import (
     get_model_from_request,
     get_request_route,
     get_request_route_template,
+    mark_authentication_failure,
     request_dispatched_to_pass_through_endpoint,
     request_fallback_model_names,
 )
@@ -4432,7 +4433,9 @@ class ExperimentalUIJWTToken:
         try:
             return UserAPIKeyAuth.model_validate(json.loads(decrypted_token))
         except (ValueError, RecursionError, TypeError, KeyError, AttributeError):
-            raise Exception("Invalid hash key.") from None
+            undecodable: Final = Exception("Invalid hash key.")
+            mark_authentication_failure(undecodable)
+            raise undecodable from None
 
 
 async def load_key_object(
