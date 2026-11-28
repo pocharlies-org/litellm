@@ -51,8 +51,7 @@ async fn provider() -> MockServer {
 pub struct Served {
     pub app: Router,
     pub limiter: Arc<KeyLimiter>,
-    pub upstream: MockServer,
-    _refusing: MockServer,
+    pub upstream: Arc<MockServer>,
 }
 
 /// The gateway over `database`, with `general_settings` set besides its master key and
@@ -62,7 +61,7 @@ pub async fn served(
     general_settings: &str,
     litellm_settings: &str,
 ) -> Served {
-    let upstream = provider().await;
+    let upstream = Arc::new(provider().await);
     let refusing = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(
@@ -94,11 +93,14 @@ pub async fn served(
     };
     let limiter = state.key_limiter.clone();
     Served {
-        // The database lives as long as the routes that read it, whichever fields a test binds.
-        app: litellm_gateway::router(state, &config).layer(Extension(Arc::new(database))),
+        // Keep the database and mock listeners alive for as long as the routes use them.
+        app: litellm_gateway::router(state, &config).layer(Extension(Arc::new((
+            database,
+            upstream.clone(),
+            refusing,
+        )))),
         limiter,
         upstream,
-        _refusing: refusing,
     }
 }
 

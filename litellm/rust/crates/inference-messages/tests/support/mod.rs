@@ -5,7 +5,7 @@
 
 use std::{
     ops::ControlFlow,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use litellm_inference_testing::{http_config, provider_http, resources};
@@ -284,6 +284,11 @@ pub struct TraceCapture(Arc<Mutex<Vec<Value>>>);
 
 impl TraceCapture {
     pub fn logger(&self) -> litellm_tracing::Logger {
+        // Avoid the single-dispatch callsite cache race with tests that run without a subscriber.
+        // https://github.com/tokio-rs/tracing/issues/3611
+        static DORMANT_DISPATCH: OnceLock<tracing::Dispatch> = OnceLock::new();
+        DORMANT_DISPATCH
+            .get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
         litellm_tracing::Logger::new(self.clone())
     }
 
