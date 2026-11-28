@@ -424,7 +424,10 @@ mod tests {
             document["metadata"]["anthropic_auth_profile"],
             json!("managed")
         );
-        assert_eq!(document["metadata"]["used_client_oauth_token"], json!(false));
+        assert_eq!(
+            document["metadata"]["used_client_oauth_token"],
+            json!(false)
+        );
     }
 
     #[rstest]
