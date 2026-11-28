@@ -310,7 +310,7 @@ THREAD_POOL_RUN_FRAME: Final = "<stdlib>/concurrent/futures/thread.py in run"
 ENVIRONMENT_ROOTS: Final = (
     (re.compile(r"^.*/litellm/"), "litellm/"),
     (re.compile(r"^.*/site-packages/"), "<site-packages>/"),
-    (re.compile(r"^.*/lib/python3\.\d+/"), "<stdlib>/"),
+    (re.compile(r"^.*/lib(?:64)?/python3\.\d+/"), "<stdlib>/"),
 )
 
 
@@ -1539,6 +1539,7 @@ RECORDED_TRACEBACK: Final = (
             "    _handle_mock_potential_exceptions(\n",
             True,
         ),
+        (RECORDED_TRACEBACK.replace("/usr/local/lib/python3.13/", "/usr/lib64/python3.12/"), True),
         (
             '  File "/home/runner/work/litellm/litellm/litellm/main.py", line 956, in acompletion\n'
             '  File "/usr/local/lib/python3.13/concurrent/futures/thread.py", line 59, in run\n'
@@ -1557,7 +1558,7 @@ RECORDED_TRACEBACK: Final = (
             False,
         ),
     ],
-    ids=["other-machine-and-python", "other-litellm-file", "other-function", "missing-frame"],
+    ids=["other-machine-and-python", "fedora-lib64", "other-litellm-file", "other-function", "missing-frame"],
 )
 def test_a_recorded_traceback_matches_only_the_same_frames_from_another_environment(other: str, same: bool) -> None:
     assert (_portable_traceback(other) == _portable_traceback(RECORDED_TRACEBACK)) is same
