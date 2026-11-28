@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 import psycopg
 import pytest
 import yaml
+from integration._support.budget import case_timeout_seconds
 from integration._support.client import Gateway, eventually
 from integration._support.database import read_rows
 from integration._support.mcp import paginated_mcp_peer
@@ -51,7 +52,7 @@ def deploy_older_schema(database_url: str, directory: Path, migrations: tuple[st
         check=True,
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=case_timeout_seconds(),
         env={**os.environ, "DATABASE_URL": database_url, "DIRECT_URL": database_url},
     )
 
@@ -70,7 +71,7 @@ def deploy_pending_migrations(database_url: str) -> None:
         [sys.executable, "-I", "-m", "litellm.proxy.prisma_migration"],
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=case_timeout_seconds(),
         cwd=REPO_ROOT,
         env={**os.environ, "DATABASE_URL": database_url, "DIRECT_URL": database_url},
     )

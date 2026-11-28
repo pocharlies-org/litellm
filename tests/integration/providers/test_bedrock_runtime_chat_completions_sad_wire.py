@@ -172,7 +172,6 @@ def test_remote_image_url_on_the_shared_proxy_is_rejected_before_any_fetch(gatew
         assert _routes(wire.drain()) == []
 
 
-@pytest.mark.timeout(180)
 def test_allowlisted_remote_image_is_inlined_for_the_native_route(gateway: Gateway, tmp_path: Path) -> None:
     marker: Final = uuid.uuid4().hex
     missing_marker: Final = uuid.uuid4().hex
