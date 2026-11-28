@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Final
@@ -305,6 +306,7 @@ LIVE_RESPONSE_FIELDS: Final = ("id", "created")
 LIVE_HEADERS: Final = ("content-md5", "x-amz-content-sha256", "content-disposition")
 LIVE_KEY: Final = re.compile(r"\d{4}-\d\d-\d\d/time-\d\d-\d\d-\d\d-\d{6}_[^/]+\.json$")
 TRACEBACK_FRAME: Final = re.compile(r'^  File "(?P<path>[^"]+)", line \d+, in (?P<function>.+)$')
+THREAD_POOL_RUN_FRAME: Final = "<stdlib>/concurrent/futures/thread.py in run"
 ENVIRONMENT_ROOTS: Final = (
     (re.compile(r"^.*/litellm/"), "litellm/"),
     (re.compile(r"^.*/site-packages/"), "<site-packages>/"),
@@ -324,7 +326,10 @@ def _portable_traceback_line(line: str) -> str | None:
 
 
 def _portable_traceback(text: str) -> str:
-    return "\n".join(line for line in map(_portable_traceback_line, text.splitlines()) if line is not None)
+    lines: Final = tuple(line for line in map(_portable_traceback_line, text.splitlines()) if line is not None)
+    return "\n".join(
+        line for previous, line in pairwise((None, *lines)) if previous != line or line != THREAD_POOL_RUN_FRAME
+    )
 
 
 def _with_portable_traceback(body: object) -> object:
@@ -1559,3 +1564,15 @@ def test_a_recorded_traceback_matches_only_the_same_frames_from_another_environm
     assert _portable_traceback(RECORDED_TRACEBACK) == (
         "litellm/main.py in acompletion\n<stdlib>/concurrent/futures/thread.py in run\nlitellm/main.py in mock_completion"
     )
+
+
+def test_a_recorded_traceback_matches_a_thread_pool_with_two_run_frames() -> None:
+    python_314: Final = (
+        '  File "/other/litellm/main.py", line 956, in acompletion\n'
+        '  File "/usr/local/lib/python3.14/concurrent/futures/thread.py", line 86, in run\n'
+        '  File "/usr/local/lib/python3.14/concurrent/futures/thread.py", line 73, in run\n'
+        '  File "/other/litellm/main.py", line 1235, in mock_completion\n'
+    )
+    expected: Final = _portable_traceback(RECORDED_TRACEBACK)
+    assert _portable_traceback(python_314) == expected
+    assert _portable_traceback(python_314.replace("in mock_completion", "in completion")) != expected
