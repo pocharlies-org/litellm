@@ -598,17 +598,19 @@ def cost_per_token(
                 model_info=_layered_ocr_pricing(custom_model_info, requested_model_info_override),
             )
         prices_decisions: Final = is_decisions_call_type(call_type)
-        decisions_rates: Final = decisions_pricing_fields(requested_model_info_override) if prices_decisions else {}
+        decisions_rates: Final[Mapping[str, object]] = (
+            decisions_pricing_fields(requested_model_info_override) if prices_decisions else {}
+        )
         if prices_decisions:
-            request_price: Final = decisions_request_price(
+            deployment_request_price: Final = decisions_request_price(
                 {
                     **requested_model_info_override,
                     "litellm_provider": custom_llm_provider or requested_model_info_override.get("litellm_provider"),
                 },
                 decisions_rates,
             )
-            if request_price is not None:
-                return request_price, 0.0
+            if deployment_request_price is not None:
+                return deployment_request_price, 0.0
         priced_model_info: Final = (
             effective_deployment_pricing(requested_model_info_override, decisions_rates)
             if decisions_rates
