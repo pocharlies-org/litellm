@@ -155,13 +155,13 @@ async def test_a_refused_write_rolls_back_every_related_row(
 
 
 @pytest.mark.asyncio
-async def test_members_join_after_the_team_commits(
+async def test_members_commit_with_the_team(
     refusing_database: psycopg.Connection, team_database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db: Final = refusing_database
     member: Final = {"role": "user", "user_id": "joiner"}
     async with _one_connection_proxy(team_database, monkeypatch):
-        await new_team(
+        created: Final = await new_team(
             NewTeamRequest.model_validate(
                 {**_ALL_OPTIONAL_ROWS, "team_id": "with-member", "members_with_roles": [member]}
             ),
@@ -172,22 +172,26 @@ async def test_members_join_after_the_team_commits(
     assert db.execute("""SELECT team_id FROM "LiteLLM_TeamMembership" WHERE user_id = 'joiner'""").fetchall() == [
         ("with-member",)
     ]
+    assert created["members_with_roles"] == [{"role": "user", "user_id": "joiner", "user_email": None}]
 
 
 @pytest.mark.asyncio
 async def test_a_refused_member_write_leaves_no_team(
     refusing_database: psycopg.Connection, team_database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pytest.skip("BUG: member add runs after the team commit, so a refused member leaves an orphan team")
     db: Final = refusing_database
     async with _one_connection_proxy(team_database, monkeypatch):
+        before: Final = _counts(db)
         with pytest.raises(ProxyException):
             await new_team(
                 NewTeamRequest.model_validate(
                     {
                         **_ALL_OPTIONAL_ROWS,
                         "team_id": "refused-member",
-                        "members_with_roles": [{"role": "user", "user_id": "declined-member"}],
+                        "members_with_roles": [
+                            {"role": "user", "user_id": "rolled-back-member"},
+                            {"role": "user", "user_id": "declined-member"},
+                        ],
                     }
                 ),
                 _REQUEST,
@@ -197,3 +201,16 @@ async def test_a_refused_member_write_leaves_no_team(
     assert db.execute("""SELECT count(*) FROM "LiteLLM_TeamTable" WHERE team_id = 'refused-member'""").fetchone() == (
         0,
     )
+    assert _counts(db) == before
+    assert (
+        db.execute("""SELECT user_id FROM "LiteLLM_TeamMembership" WHERE team_id = 'refused-member'""").fetchall() == []
+    )
+    assert (
+        db.execute(
+            """SELECT user_id FROM "LiteLLM_UserTable" WHERE user_id IN ('rolled-back-member', 'declined-member')"""
+        ).fetchall()
+        == []
+    )
+    assert db.execute(
+        """SELECT assigned_team_ids FROM "LiteLLM_AccessGroupTable" WHERE access_group_id = 'g'"""
+    ).fetchone() == ([],)

@@ -168,12 +168,7 @@ def _not_org_admin() -> AbstractContextManager[object]:
 
 
 def _wire_team_create_tx(prisma_client):
-    """`/team/new` inserts the team and mirrors it onto the access groups in one transaction,
-    so a mocked client has to hand its team table back out of `db.tx()`.
-
-    A `/team/new` carrying members then adds them under the team's advisory lock, and those
-    writes run on that lock's transaction, so `tx()` has to hand back the mocked tables too
-    for the per-table assertions on `prisma_client.db.*` to keep seeing them."""
+    """Expose the mocked tables on the transaction used for the team and its initial members."""
 
     @asynccontextmanager
     async def _tx():
@@ -183,11 +178,12 @@ def _wire_team_create_tx(prisma_client):
             litellm_mcpservertable=prisma_client.db.litellm_mcpservertable,
             litellm_budgettable=prisma_client.db.litellm_budgettable,
             litellm_modeltable=prisma_client.db.litellm_modeltable,
+            litellm_usertable=prisma_client.db.litellm_usertable,
+            litellm_teammembership=prisma_client.db.litellm_teammembership,
             query_raw=AsyncMock(return_value=[]),
         )
 
     prisma_client.db.tx = lambda *_args, **_kwargs: _tx()
-    _wire_member_add_tx(prisma_client)
 
 
 def _wire_member_add_tx(prisma_client):
@@ -977,10 +973,15 @@ async def test_new_team_disable_auto_add_proxy_admin_flag(
     mock_db_client.db.litellm_teamtable.create = AsyncMock(
         return_value=team_create_result
     )
+    mock_db_client.db.litellm_teamtable.update = AsyncMock(return_value=team_create_result)
     _wire_team_create_tx(mock_db_client)
     mock_db_client.db.litellm_teamtable.count = AsyncMock(return_value=0)
-    mock_db_client.db.litellm_usertable = MagicMock()
-    mock_db_client.db.litellm_usertable.update = AsyncMock(return_value=MagicMock())
+    mock_user = LiteLLM_UserTable(user_id="admin-user-1")
+    mock_db_client.db.litellm_usertable.upsert = AsyncMock(return_value=mock_user)
+    mock_db_client.db.litellm_usertable.update_many = AsyncMock()
+    mock_db_client.db.litellm_teammembership.upsert = AsyncMock(
+        return_value=LiteLLM_TeamMembership(user_id=mock_user.user_id, team_id="team-789")
+    )
 
     from fastapi import Request
 
@@ -994,20 +995,18 @@ async def test_new_team_disable_auto_add_proxy_admin_flag(
     with patch(
         "litellm.proxy.proxy_server.general_settings",
         {"disable_auto_add_proxy_admin_to_teams": disable_flag},
-    ), patch(
-        "litellm.proxy.management_endpoints.team_endpoints._add_team_members_to_team",
-        new_callable=AsyncMock,
-    ) as mock_add_members:
+    ):
         await new_team(
             data=NewTeamRequest(team_alias="flag-test-team"),
             http_request=MagicMock(spec=Request),
             user_api_key_dict=admin_auth,
         )
 
-    mock_add_members.assert_called_once()
-    member_add_request = mock_add_members.call_args.kwargs["data"]
-    member_user_ids = [m.user_id for m in member_add_request.member]
-    assert ("admin-user-1" in member_user_ids) is expect_creator_added
+    written_members = [
+        call.kwargs["data"]["create"]["user_id"]
+        for call in mock_db_client.db.litellm_teammembership.upsert.await_args_list
+    ]
+    assert written_members == (["admin-user-1"] if expect_creator_added else [])
 
 
 @pytest.mark.asyncio
@@ -8830,10 +8829,6 @@ async def test_new_team_org_scoped_tpm_rpm_bypasses_user_limit():
             "litellm.proxy.management_endpoints.team_endpoints.get_org_object",
             new=AsyncMock(return_value=mock_org),
         ),
-        patch(
-            "litellm.proxy.management_endpoints.team_endpoints._add_team_members_to_team",
-            new=AsyncMock(),
-        ),
     ):
         mock_license.is_team_count_over_limit.return_value = False
         mock_prisma.db.litellm_teamtable.count = AsyncMock(return_value=0)
@@ -8864,6 +8859,11 @@ async def test_new_team_org_scoped_tpm_rpm_bypasses_user_limit():
             return_value=mock_created_team
         )
         mock_prisma.jsonify_team_object = MagicMock(side_effect=lambda db_data: db_data)
+        mock_prisma.db.litellm_usertable.upsert = AsyncMock(return_value=LiteLLM_UserTable(user_id=org_admin_user.user_id))
+        mock_prisma.db.litellm_usertable.update_many = AsyncMock()
+        mock_prisma.db.litellm_teammembership.upsert = AsyncMock(
+            return_value=LiteLLM_TeamMembership(user_id=org_admin_user.user_id, team_id=mock_created_team.team_id)
+        )
 
         # Should succeed - bypasses user limits since org-scoped
         result = await new_team(
@@ -16984,7 +16984,7 @@ async def test_new_team_and_delete_team_both_drive_the_mirror(
         patch("litellm.proxy.proxy_server.litellm_proxy_admin_name", "admin"),
         patch("litellm.proxy.proxy_server.user_api_key_cache"),
         patch("litellm.proxy.proxy_server.proxy_logging_obj"),
-        patch("litellm.proxy.management_endpoints.team_endpoints._add_team_members_to_team", new_callable=AsyncMock),
+        patch("litellm.proxy.proxy_server.general_settings", {"disable_auto_add_proxy_admin_to_teams": True}),
         patch(
             "litellm.proxy.management_helpers.access_group_team_sync.invalidate_access_group_cache",
             new_callable=AsyncMock,

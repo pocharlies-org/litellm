@@ -36,7 +36,7 @@ from typing import (
 import fastapi
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, ValidationError
-from typing_extensions import ReadOnly, TypedDict, assert_never
+from typing_extensions import LiteralString, ReadOnly, TypedDict, assert_never
 
 import litellm
 from litellm._internal_context import with_service_target
@@ -304,6 +304,8 @@ if TYPE_CHECKING:
     from prisma import Prisma
     from prisma import models as prisma_models
     from prisma import types as prisma_types
+
+    from litellm.proxy.db.prisma_client import PrismaTransaction
 
 router: Final = APIRouter()
 
@@ -2221,12 +2223,11 @@ async def new_team(
                     initialized_windows.append({**w, **get_budget_window_reset_fields(str(w["budget_duration"]))})
                 complete_team_data.budget_limits = initialized_windows
 
-            ## Add Team Member Budget Table
-            members_with_roles: list[Member] = []
-            if complete_team_data.members_with_roles is not None:
-                members_with_roles = complete_team_data.members_with_roles
-                complete_team_data.members_with_roles = []
-
+            team_member_add_request: Final = TeamMemberAddRequest(
+                team_id=complete_team_data.team_id,
+                member=complete_team_data.members_with_roles,
+            )
+            complete_team_data.members_with_roles = []
             complete_team_data_dict: dict[str, object] = complete_team_data.model_dump(exclude_none=True)
 
             # Serialize router_settings to JSON (matching key creation pattern)
@@ -2242,11 +2243,21 @@ async def new_team(
             complete_team_data_dict = prisma_client.jsonify_team_object(db_data=complete_team_data_dict)
             team_creation_data: Final[Mapping[str, object]] = complete_team_data_dict
 
-            team_row: Final = await tx.litellm_teamtable.create(
+            await tx.query_raw(TEAM_ADVISORY_LOCK_SQL, complete_team_data.team_id)
+            created_team: Final = await tx.litellm_teamtable.create(
                 data=team_creation_data,
                 include=_INCLUDE_MODEL_TABLE,
             )
-            affected_access_groups: Final = await reconcile_team_access_group_membership(tx, team_row.team_id)
+            team_row: Final = await _add_initial_team_members(
+                data=team_member_add_request,
+                complete_team_data=complete_team_data,
+                created_team=created_team,
+                prisma_client=prisma_client,
+                user_api_key_dict=user_api_key_dict,
+                litellm_proxy_admin_name=litellm_proxy_admin_name,
+                tx=tx,
+            )
+            affected_access_groups: Final = await reconcile_team_access_group_membership(tx, created_team.team_id)
 
         await invalidate_access_group_caches(affected_access_groups)
         created_member_budget_id: Final = (
@@ -2258,24 +2269,8 @@ async def new_team(
                 user_api_key_cache=user_api_key_cache,
             )
 
-        ## ADD TEAM ID TO USER TABLE ##
-        team_member_add_request: Final = TeamMemberAddRequest(
-            team_id=data.team_id,
-            member=members_with_roles,
-        )
-        await _add_team_members_to_team(
-            data=team_member_add_request,
-            complete_team_data=team_row,
-            prisma_client=prisma_client,
-            user_api_key_dict=user_api_key_dict,
-            litellm_proxy_admin_name=litellm_proxy_admin_name,
-        )
-
         if is_audit_logging_enabled():
-            created_team_snapshot: Final = complete_team_data.model_copy(
-                update={"members_with_roles": list(team_row.members_with_roles)}
-            )
-            _updated_values = created_team_snapshot.json(exclude_none=True)
+            _updated_values = complete_team_data.json(exclude_none=True)
 
             _updated_values = json.dumps(_updated_values, default=str)
 
@@ -3625,11 +3620,15 @@ def _user_tx_db(tx: "Prisma") -> "TableActions[prisma_models.LiteLLM_UserTable]"
     return tx.litellm_usertable  # pyright: ignore[reportReturnType]  # TableActions widens the generated inputs to Mapping, as the repositories do
 
 
-async def _lock_requested_member_rows(tx: "Prisma", members: Sequence[Member]) -> None:
+async def _lock_requested_member_rows(
+    query_raw: Callable[[LiteralString, list[str]], Awaitable[object]],
+    users: "TableActions[prisma_models.LiteLLM_UserTable]",
+    members: Sequence[Member],
+) -> None:
     emails_only: Final = tuple(m.user_email for m in members if m.user_id is None and m.user_email is not None)
-    matched: Final = await find_many_in(_user_tx_db(tx), "user_email", emails_only)
+    matched: Final = await find_many_in(users, "user_email", emails_only)
     named: Final = (m.user_id for m in members if m.user_id is not None)
-    await tx.query_raw(USER_ROWS_LOCK_SQL, sorted({*named, *(row.user_id for row in matched)}))
+    await query_raw(USER_ROWS_LOCK_SQL, sorted({*named, *(row.user_id for row in matched)}))
 
 
 async def _add_team_members_to_team(
@@ -3664,7 +3663,9 @@ async def _add_team_members_to_team(
         if locked_members is None:
             raise HTTPException(status_code=404, detail=gone_detail)
         complete_team_data.members_with_roles = locked_members
-        await _lock_requested_member_rows(tx, (data.member,) if isinstance(data.member, Member) else data.member)
+        await _lock_requested_member_rows(
+            tx.query_raw, _user_tx_db(tx), (data.member,) if isinstance(data.member, Member) else data.member
+        )
 
         updated_users, updated_team_memberships = await _process_team_members(
             data=data,
@@ -3690,6 +3691,44 @@ async def _add_team_members_to_team(
             raise HTTPException(status_code=404, detail=gone_detail)
 
     return updated_team, updated_users, updated_team_memberships
+
+
+async def _add_initial_team_members(
+    data: TeamMemberAddRequest,
+    complete_team_data: LiteLLM_TeamTable,
+    created_team: "prisma_models.LiteLLM_TeamTable",
+    prisma_client: PrismaClient,
+    user_api_key_dict: UserAPIKeyAuth,
+    litellm_proxy_admin_name: str,
+    tx: "PrismaTransaction",
+) -> "prisma_models.LiteLLM_TeamTable":
+    if not data.member:
+        return created_team
+
+    await _lock_requested_member_rows(
+        tx.query_raw, tx.litellm_usertable, (data.member,) if isinstance(data.member, Member) else data.member
+    )
+    updated_users, _ = await _process_team_members(
+        data=data,
+        complete_team_data=complete_team_data,
+        prisma_client=prisma_client,
+        user_api_key_dict=user_api_key_dict,
+        litellm_proxy_admin_name=litellm_proxy_admin_name,
+        tx=tx,
+    )
+    await _update_team_members_list(data=data, complete_team_data=complete_team_data, updated_users=updated_users)
+    updated_team: Final = await tx.litellm_teamtable.update(
+        where={"team_id": data.team_id},
+        data={
+            "members_with_roles": json.dumps([member.model_dump() for member in complete_team_data.members_with_roles])
+        },
+        include=_INCLUDE_MODEL_TABLE,
+    )
+    if updated_team is None:
+        raise HTTPException(
+            status_code=500, detail={"error": f"Could not save initial members for team {data.team_id}"}
+        )
+    return updated_team
 
 
 async def _update_team_member_role(
