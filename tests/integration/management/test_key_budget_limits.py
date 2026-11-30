@@ -22,14 +22,30 @@ A response-body check is deliberately avoided per parent plan's anti-snapshot
 rule.
 """
 
+from collections.abc import Iterator, Mapping
 from typing import Any, Dict, Final
 
 import pytest
+from httpx import Response
+from pydantic import JsonValue
 
-from tests.integration._support.actors import Actor
-from tests.integration._support.actors import create_scratch_org, create_scratch_team
+from tests.integration._support.actors import (
+    Actor,
+    ManagementDatabase,
+    ScratchResources,
+    create_scratch_org,
+    create_scratch_team,
+)
+from tests.integration._support.client import JSON_OBJECT, Gateway, string_value
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+
+@pytest.fixture(scope="module")
+def proxy_admin_key(session_gateway: Gateway) -> Iterator[str]:
+    with session_gateway.scenario() as scenario:
+        user_id: Final = scenario.user(user_role="proxy_admin")
+        yield scenario.key(user_id=user_id)
 
 
 # ---------------------------------------------------------------------------
@@ -88,40 +104,35 @@ _TEAM_RATE_LIMIT_SCENARIOS = [
     ids=[s[0] for s in _TEAM_RATE_LIMIT_SCENARIOS],
 )
 async def test_check_team_key_limits_aggregate(
-    team_tpm,
-    team_rpm,
-    body_extras: Dict[str, Any],
+    team_tpm: int | None,
+    team_rpm: int | None,
+    body_extras: Mapping[str, JsonValue],
     expected_status: int,
-    detail_substring,
-    gateway_client,
-    db,
-    resources,
-    actors,
-):
-    team_id = await create_scratch_team(
+    detail_substring: str | None,
+    gateway: Gateway,
+    db: ManagementDatabase,
+    resources: ScratchResources,
+    proxy_admin_key: str,
+) -> None:
+    team_id: Final = await create_scratch_team(
         db,
         team_id=resources.tag("team"),
         tpm_limit=team_tpm,
         rpm_limit=team_rpm,
     )
-    seeder = actors.keys[Actor.PROXY_ADMIN].cleartext
-    body: Dict[str, Any] = {
+    body: Final[dict[str, JsonValue]] = {
         "key_alias": resources.prefix,
         "team_id": team_id,
         **body_extras,
     }
-    resp = await gateway_client.post(
-        "/key/generate",
-        headers={"Authorization": f"Bearer {seeder}"},
-        json=body,
-    )
+    resp: Final = gateway.request("POST", "/key/generate", body, key=proxy_admin_key)
     assert (
         resp.status_code == expected_status
     ), f"{body!r} → {resp.status_code}: {resp.text}"
     if detail_substring is not None:
         assert detail_substring in resp.text, resp.text
 
-    rows = await db.db.litellm_verificationtoken.find_many(
+    rows: Final = await db.db.litellm_verificationtoken.find_many(
         where={"key_alias": resources.prefix}
     )
     if expected_status == 200:
@@ -188,90 +199,85 @@ _TEAM_MODEL_LIMIT_SCENARIOS = [
     ids=[s[0] for s in _TEAM_MODEL_LIMIT_SCENARIOS],
 )
 async def test_check_team_key_limits_model_specific(
-    team_metadata,
-    body_extras: Dict[str, Any],
+    team_metadata: Mapping[str, JsonValue],
+    body_extras: Mapping[str, JsonValue],
     expected_status: int,
-    detail_substring,
-    gateway_client,
-    db,
-    resources,
-    actors,
-):
-    team_id = await create_scratch_team(
+    detail_substring: str | None,
+    gateway: Gateway,
+    db: ManagementDatabase,
+    resources: ScratchResources,
+    proxy_admin_key: str,
+) -> None:
+    team_id: Final = await create_scratch_team(
         db,
         team_id=resources.tag("team"),
         metadata=team_metadata,
     )
-    seeder = actors.keys[Actor.PROXY_ADMIN].cleartext
-    body: Dict[str, Any] = {
+    body: Final[dict[str, JsonValue]] = {
         "key_alias": resources.prefix,
         "team_id": team_id,
         **body_extras,
     }
-    resp = await gateway_client.post(
-        "/key/generate",
-        headers={"Authorization": f"Bearer {seeder}"},
-        json=body,
-    )
+    resp: Final = gateway.request("POST", "/key/generate", body, key=proxy_admin_key)
     assert (
         resp.status_code == expected_status
     ), f"{body!r} → {resp.status_code}: {resp.text}"
     if detail_substring is not None:
         assert detail_substring in resp.text, resp.text
-    rows = await db.db.litellm_verificationtoken.find_many(
+    rows: Final = await db.db.litellm_verificationtoken.find_many(
         where={"key_alias": resources.prefix}
     )
     assert len(rows) == (1 if expected_status == 200 else 0)
 
 
 async def test_check_team_key_limits_sums_io_allocations_across_the_team_keys_and_excludes_the_updated_key(
-    gateway_client,
-    db,
-    resources,
-    actors,
-):
+    gateway: Gateway,
+    db: ManagementDatabase,
+    resources: ScratchResources,
+    proxy_admin_key: str,
+) -> None:
     team_id: Final = await create_scratch_team(
         db, team_id=resources.tag("team"), metadata={"model_otpm_limit": {"gpt-4": 100}}
     )
-    admin: Final = {"Authorization": f"Bearer {actors.keys[Actor.PROXY_ADMIN].cleartext}"}
-
-    async def generate(alias: str, otpm: int):
-        return await gateway_client.post(
+    def generate(alias: str, otpm: int) -> Response:
+        return gateway.request(
+            "POST",
             "/key/generate",
-            headers=admin,
-            json={
+            {
                 "key_alias": alias,
                 "team_id": team_id,
                 "metadata": {"model_otpm_limit": {"gpt-4": otpm}},
                 "tpm_limit_type": "guaranteed_throughput",
             },
+            key=proxy_admin_key,
         )
 
-    async def update(key: str, otpm: int):
-        return await gateway_client.post(
+    def update(key: str, otpm: int) -> Response:
+        return gateway.request(
+            "POST",
             "/key/update",
-            headers=admin,
-            json={
+            {
                 "key": key,
                 "metadata": {"model_otpm_limit": {"gpt-4": otpm}},
                 "tpm_limit_type": "guaranteed_throughput",
             },
+            key=proxy_admin_key,
         )
 
-    first: Final = await generate(resources.tag("first"), 60)
+    first: Final = generate(resources.tag("first"), 60)
     assert first.status_code == 200, first.text
-    overallocated: Final = await generate(resources.tag("over"), 50)
+    overallocated: Final = generate(resources.tag("over"), 50)
     assert overallocated.status_code == 400, overallocated.text
     assert "Allocated OTPM limit=60" in overallocated.text, overallocated.text
     assert await db.db.litellm_verificationtoken.find_many(where={"key_alias": resources.tag("over")}) == []
-    second: Final = await generate(resources.tag("second"), 40)
+    second: Final = generate(resources.tag("second"), 40)
     assert second.status_code == 200, second.text
 
-    first_key: Final = first.json()["key"]
-    resized_over: Final = await update(first_key, 61)
+    first_key: Final = string_value(JSON_OBJECT.validate_json(first.content)["key"])
+    resized_over: Final = update(first_key, 61)
     assert resized_over.status_code == 400, resized_over.text
     assert "Allocated OTPM limit=40" in resized_over.text, resized_over.text
-    resized_within: Final = await update(first_key, 55)
+    resized_within: Final = update(first_key, 55)
     assert resized_within.status_code == 200, resized_within.text
 
 
