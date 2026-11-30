@@ -165,6 +165,9 @@ if TYPE_CHECKING:
         def litellm_mcpuserenvvars(self) -> TableActions[prisma_models.LiteLLM_MCPUserEnvVars]: ...
 
         @property
+        def litellm_modeltable(self) -> TableActions[prisma_models.LiteLLM_ModelTable]: ...
+
+        @property
         def litellm_objectpermissiontable(self) -> TableActions[prisma_models.LiteLLM_ObjectPermissionTable]: ...
 
         @property
@@ -172,6 +175,9 @@ if TYPE_CHECKING:
 
         @property
         def litellm_proxymodeltable(self) -> TableActions[prisma_models.LiteLLM_ProxyModelTable]: ...
+
+        @property
+        def litellm_teammembership(self) -> TableActions[prisma_models.LiteLLM_TeamMembership]: ...
 
         @property
         def litellm_teamtable(self) -> TableActions[prisma_models.LiteLLM_TeamTable]: ...
