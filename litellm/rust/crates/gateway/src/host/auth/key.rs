@@ -2,7 +2,7 @@
 //! apart by name, so a field added to the cached key does not compile here until it is honored,
 //! left to a host step or named as one no step is asked about.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use litellm_gateway_auth_core::{
@@ -11,11 +11,14 @@ use litellm_gateway_auth_core::{
     authz::ModelList,
     record::Budget,
 };
-use litellm_python_compat::{Value, json};
-use litellm_redis_store::auth_cache::{Bag, KeyEntry};
-use serde::Deserialize;
+use litellm_python_compat::datetime::IsoDateTime;
+use litellm_redis_store::auth_cache::KeyEntry;
+use serde_json::Map;
 
-use super::carried::{Carried, carried, newer};
+use super::{
+    carried::{Carried, carried, newer},
+    metadata::{self, Metadata},
+};
 use crate::callbacks::parallel_request_limiter::{KeyLimits, ModelLimits};
 
 /// The key type the proxy gives a key generated without one, which reaches every route.
@@ -49,6 +52,11 @@ pub struct Key {
     pub(super) checked_budget: Option<&'static str>,
     /// The row maps model names, which `normalize_model` declines.
     pub(super) aliased: bool,
+    /// The key's `budget_reset_at`, which the proxy logs as `user_api_key_budget_reset_at`.
+    budget_reset_at: Option<IsoDateTime>,
+    /// The key's `metadata`, which the proxy logs as `user_api_key_auth_metadata`. It holds only
+    /// what [`Metadata`] reads, so no callback settings and no credential.
+    metadata: Arc<Map<String, serde_json::Value>>,
 }
 
 impl StoredKey for Key {
@@ -81,6 +89,14 @@ impl Key {
     pub(crate) fn budget(&self) -> Budget {
         self.own_budget
     }
+
+    pub(crate) fn budget_reset_at(&self) -> Option<IsoDateTime> {
+        self.budget_reset_at
+    }
+
+    pub(crate) fn metadata(&self) -> &Map<String, serde_json::Value> {
+        &self.metadata
+    }
 }
 
 #[cfg(test)]
@@ -100,6 +116,8 @@ impl Key {
             budget: None,
             checked_budget: None,
             aliased: false,
+            budget_reset_at: None,
+            metadata: Arc::default(),
         }
     }
 
@@ -119,27 +137,24 @@ impl Key {
     }
 }
 
-/// The `metadata` the native app honors: the key's own limit for each model it names one for,
-/// which `/key/generate` stores from `model_rpm_limit` and `model_tpm_limit`, and the priority
-/// class `dynamic_rate_limiter_v3` counts the key under, when it is written as text.
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Metadata {
-    #[serde(default)]
-    model_rpm_limit: BTreeMap<String, i64>,
-    #[serde(default)]
-    model_tpm_limit: BTreeMap<String, i64>,
-    priority: Option<String>,
-}
-
-impl Metadata {
-    /// `None` when `metadata` holds anything else, or a limit that is not a whole number.
-    fn read(metadata: &Bag) -> Option<Self> {
-        if metadata.is_empty() {
-            return Some(Self::default());
+#[cfg(test)]
+impl Key {
+    /// A key that holds nothing beside its `models`.
+    pub(crate) fn listing(models: &[&str]) -> Self {
+        Self {
+            record: KeyRecord::default(),
+            models: models.iter().map(|model| (*model).to_owned()).collect(),
+            limits: KeyLimits::default(),
+            priority: None,
+            alias: None,
+            name: None,
+            own_budget: Budget::default(),
+            budget: None,
+            checked_budget: None,
+            aliased: false,
+            budget_reset_at: None,
+            metadata: Arc::default(),
         }
-        let text = json::dumps(&Value::Dict(metadata.entries().to_vec())).ok()?;
-        serde_json::from_str(&text).ok()
     }
 }
 
@@ -222,7 +237,7 @@ fn held(key: &KeyEntry) -> Held {
         team_id,
         agent_id,
         project_id: _,
-        org_id,
+        org_id: _,
         permissions,
         max_budget,
         soft_budget,
@@ -287,7 +302,6 @@ fn held(key: &KeyEntry) -> Held {
                     config,
                     router_settings,
                     agent_id,
-                    org_id,
                     permissions,
                     allowed_cache_controls,
                     allowed_routes,
@@ -360,6 +374,9 @@ pub(super) fn read(key: &KeyEntry) -> Result<Keyed<Key>, &'static str> {
     if let Some(field) = unasked.or(unread).filter(|_| !blocked) {
         return Err(field);
     }
+    let logged_metadata = metadata
+        .as_ref()
+        .map_or_else(Map::new, |_| metadata::logged(&key.metadata));
     let metadata = metadata.unwrap_or_default();
     let expires = key.expires.as_deref().map(expiry).transpose()?;
     let record = KeyRecord {
@@ -370,6 +387,7 @@ pub(super) fn read(key: &KeyEntry) -> Result<Keyed<Key>, &'static str> {
         user_id: key.user_id.clone(),
         team_id: key.team_id.clone(),
         team_object_permission_id: key.team_object_permission_id.clone(),
+        org_id: key.org_id.clone(),
         project_id: key.project_id.clone(),
         last_refreshed_at: None,
     };
@@ -395,6 +413,8 @@ pub(super) fn read(key: &KeyEntry) -> Result<Keyed<Key>, &'static str> {
             budget,
             checked_budget,
             aliased,
+            budget_reset_at: key.budget_reset_at,
+            metadata: Arc::new(logged_metadata),
         },
     })
 }
@@ -484,6 +504,42 @@ mod tests {
                 false,
             )
         );
+    }
+
+    #[rstest]
+    #[case::as_generated(json!({}), 0.0, json!({}))]
+    #[case::with_spend_and_limits(
+        json!({"spend": 1.25, "metadata": {"priority": "prod", "model_rpm_limit": {"claude": 2}}}),
+        1.25,
+        json!({"priority": "prod", "model_rpm_limit": {"claude": 2}})
+    )]
+    fn what_the_proxy_logs_of_a_key_is_read_in_the_order_it_was_written(
+        #[case] change: Fields,
+        #[case] spend: f64,
+        #[case] metadata: Fields,
+    ) {
+        let key = read(&cached(change)).unwrap();
+
+        assert_eq!(
+            (
+                key.row.budget().spend,
+                key.row.budget().max,
+                key.row.budget_reset_at(),
+                serde_json::to_string(key.row.metadata()).unwrap(),
+            ),
+            (spend, None, None, metadata.to_string())
+        );
+    }
+
+    #[rstest]
+    fn a_blocked_key_keeps_none_of_the_metadata_it_was_not_read_through() {
+        let key = read(&cached(json!({
+            "blocked": true,
+            "metadata": {"logging": [{"callback_vars": {"secret": "sk-1"}}]}
+        })))
+        .unwrap();
+
+        assert!(key.row.metadata().is_empty());
     }
 
     #[rstest]
