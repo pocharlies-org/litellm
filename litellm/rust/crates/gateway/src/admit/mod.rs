@@ -24,7 +24,7 @@ use litellm_router_core::{Router, registry::DeploymentFilter};
 use serde_json::Value;
 
 use crate::{
-    AppState, Gateway, McpServers, StoredConfig,
+    AppState, Gateway, StoredConfig,
     callbacks::{budgets, parallel_request_limiter, registration},
     host::{self, NativeHost, NativeRows, auth::AuthStore},
     middleware::{body_limit, request_allowlist, root_path},
@@ -95,8 +95,8 @@ pub struct Admit {
     /// The native app's inference, which tells whether a caller may call the model it asks for.
     /// `None` leaves every caller with a model list to Python.
     inference: Option<Arc<Gateway>>,
-    /// Whether a stored MCP server forwards a caller's header upstream.
-    mcp_servers: McpServers,
+    /// Whether the proxy can update the MCP server registry from a database.
+    has_database: bool,
 }
 
 /// Where the end user a body names is read from.
@@ -180,7 +180,7 @@ impl Admit {
             }),
             host: state.inference.host().clone(),
             inference: Some(state.inference.clone()),
-            mcp_servers: state.mcp_servers.clone(),
+            has_database: state.database.is_some() || state.database_unread,
             ..Self::built(config, state.inference.router.clone(), deployed)
         }
     }
@@ -203,7 +203,7 @@ impl Admit {
             deployed,
             host: NativeHost::default(),
             inference: None,
-            mcp_servers: McpServers::default(),
+            has_database: false,
         }
     }
 

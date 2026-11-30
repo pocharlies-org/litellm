@@ -20,8 +20,8 @@ use litellm_repositories::{Database, GatewayRequestRepository};
 use tokio::runtime::Handle;
 
 use crate::{
-    Error, FlushSupervisor, Gateway, Inference, KeyLimiter, McpServers, Metrics, RedisClients,
-    Resources, SpendLog,
+    Error, FlushSupervisor, Gateway, Inference, KeyLimiter, Metrics, RedisClients, Resources,
+    SpendLog,
     callbacks::parallel_request_limiter,
     db,
     gateway_requests::GatewayRequests,
@@ -74,9 +74,6 @@ pub struct AppState {
     pub gateway_requests_flush: Option<Arc<PeriodicJob>>,
     /// The last flushes of the callbacks of each config this state's lineage replaced.
     pub flushes: FlushSupervisor,
-    /// Whether a stored MCP server forwards a caller's header upstream, read again for the life of
-    /// the process.
-    pub mcp_servers: McpServers,
 }
 
 impl AppState {
@@ -109,17 +106,6 @@ impl AppState {
         });
         let flushes = FlushSupervisor::default();
         let metrics = Metrics::new(&*resources.environment, &variables)?;
-        let mcp_servers = match &connected {
-            Some((_, repositories)) => {
-                Box::pin(McpServers::read(
-                    repositories.clone(),
-                    crate::reload_every(config),
-                ))
-                .await
-            }
-            None if database_unread => McpServers::unread(),
-            None => McpServers::default(),
-        };
         let Inference {
             gateway: inference,
             key_limiter,
@@ -174,7 +160,6 @@ impl AppState {
             gateway_requests,
             gateway_requests_flush,
             flushes,
-            mcp_servers,
             metrics,
         })
     }
@@ -248,7 +233,6 @@ impl AppState {
         if let Some(flush) = &self.gateway_requests_flush {
             flush.close().await;
         }
-        self.mcp_servers.close().await;
         if let Some(database) = &self.database {
             database.close().await;
         }

@@ -84,15 +84,11 @@ fn stored_objects(admit: &Admit) -> impl Iterator<Item = Box<str>> + '_ {
         })
 }
 
-/// A callback that reads `HostFact::McpHeaderNames` while a stored MCP server forwards a caller's
-/// header upstream, or may in a database the gateway cannot read. Python drops such a header from
-/// the headers the callback logs and the native app does not know to, unless
-/// `general_settings.supported_db_objects` leaves the stored servers out.
+/// Python drops forwarded MCP credential headers before logging. MCP management endpoints can
+/// change those header names with a database, even when automatic MCP loading is disabled.
 fn forwarded_mcp_headers(admit: &Admit) -> Option<Box<str>> {
-    (registration::reads(&admit.config, HostFact::McpHeaderNames)
-        && admit.mcp_servers.forward_headers()
-        && SupportedDbObjects::of(&admit.config.general_settings).loads(DbObject::Mcp))
-    .then(|| "LiteLLM_MCPServerTable.extra_headers".into())
+    (registration::reads(&admit.config, HostFact::McpHeaderNames) && admit.has_database)
+        .then(|| "LiteLLM_MCPServerTable.extra_headers".into())
 }
 
 /// The setting Python reads only where it sends a Messages request on.
@@ -535,7 +531,6 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::McpServers;
 
     fn found(config: &Config) -> Vec<String> {
         unhonored(config, &Environment::default())
@@ -548,42 +543,41 @@ mod tests {
     }
 
     #[rstest]
-    #[case::s3_v2_beside_a_forwarding_server(
+    #[case::s3_v2_with_a_mutable_catalog(
         "litellm_settings:\n  callbacks: [s3_v2]\n",
-        McpServers::found(true),
+        true,
         Some("LiteLLM_MCPServerTable.extra_headers")
     )]
-    #[case::s3_v2_beside_servers_forwarding_nothing(
-        "litellm_settings:\n  callbacks: [s3_v2]\n",
-        McpServers::found(false),
-        None
-    )]
-    #[case::s3_v2_over_a_database_the_gateway_cannot_read(
-        "litellm_settings:\n  callbacks: [s3_v2]\n",
-        McpServers::unread(),
-        Some("LiteLLM_MCPServerTable.extra_headers")
-    )]
-    #[case::s3_v2_with_no_database(
-        "litellm_settings:\n  callbacks: [s3_v2]\n",
-        McpServers::default(),
-        None
-    )]
-    #[case::no_s3_v2("model_list: []\n", McpServers::found(true), None)]
-    #[case::stored_servers_left_out(
+    #[case::s3_v2_with_no_database("litellm_settings:\n  callbacks: [s3_v2]\n", false, None)]
+    #[case::no_header_logging("model_list: []\n", true, None)]
+    #[case::s3_v2_with_automatic_mcp_loading_disabled(
         "litellm_settings:\n  callbacks: [s3_v2]\ngeneral_settings:\n  supported_db_objects: [models]\n",
-        McpServers::found(true),
-        None
+        true,
+        Some("LiteLLM_MCPServerTable.extra_headers")
     )]
-    fn a_stored_mcp_server_forwarding_headers_sends_s3_v2_to_python(
+    #[case::s3_v2_with_a_static_catalog(
+        "litellm_settings:\n  callbacks: [s3_v2]\nmcp_servers:\n  docs:\n    url: https://example.test/mcp\n",
+        false,
+        Some("mcp_servers")
+    )]
+    fn a_mutable_mcp_catalog_sends_header_logging_to_python(
         #[case] yaml: &str,
-        #[case] mcp_servers: McpServers,
+        #[case] has_database: bool,
         #[case] over: Option<&str>,
     ) {
         let admit = Admit {
-            mcp_servers,
+            has_database,
             ..Admit::over(&Config::from_yaml(yaml).unwrap(), vec![])
         };
-        assert_eq!(forwarded_mcp_headers(&admit).as_deref(), over);
+        let (parts, _) = axum::http::Request::builder()
+            .uri("/v1/messages")
+            .body(())
+            .unwrap()
+            .into_parts();
+        assert_eq!(
+            settings(&admit, &parts),
+            over.map(|over| Reason::new(Refused::Settings, over))
+        );
     }
 
     #[rstest]
