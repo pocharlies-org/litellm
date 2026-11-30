@@ -2340,13 +2340,14 @@ async def test_rejected_guardrail_update_writes_no_audit_row(mocker: MockerFixtu
     assert await _written_audit_rows(audit_prisma) == (), "a rolled-back update must not be audited"
 
 
-def _team_guardrail_row(status: str, params_stored_as_json_string: bool = False):
-    encrypted: Final = encrypt_guardrail_litellm_params(dict(STORED_PARAMS))
+def _team_guardrail_row(status: str, stored_params: str | None = None):
     return _row_as_written(
         {"guardrail_id": "team-gr"},
         {
             "guardrail_name": "team-guard",
-            "litellm_params": json.dumps(json.dumps(encrypted) if params_stored_as_json_string else encrypted),
+            "litellm_params": stored_params
+            if stored_params is not None
+            else json.dumps(encrypt_guardrail_litellm_params(dict(STORED_PARAMS))),
             "guardrail_info": json.dumps({"description": "team"}),
             "status": status,
             "team_id": "team-1",
@@ -2398,12 +2399,12 @@ async def test_guardrail_submission_review_audit_row_shows_the_status_change(
     mocker: MockerFixture,
     audit_prisma: Mock,
 ):
+    encrypted: Final = encrypt_guardrail_litellm_params(dict(STORED_PARAMS))
+    stored_params: Final = json.dumps(json.dumps(encrypted) if params_stored_as_json_string else encrypted)
     audit_prisma.db.litellm_guardrailstable.find_unique = AsyncMock(
-        return_value=_team_guardrail_row("pending_review", params_stored_as_json_string)
+        return_value=_team_guardrail_row("pending_review", stored_params)
     )
-    audit_prisma.db.litellm_guardrailstable.update = AsyncMock(
-        return_value=_team_guardrail_row(new_status, params_stored_as_json_string)
-    )
+    audit_prisma.db.litellm_guardrailstable.update = AsyncMock(return_value=_team_guardrail_row(new_status, stored_params))
     _live_guardrails(mocker)
 
     response: Final = await review("team-gr", AUDIT_ADMIN)
