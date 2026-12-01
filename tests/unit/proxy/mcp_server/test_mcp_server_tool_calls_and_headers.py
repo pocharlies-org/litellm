@@ -1140,8 +1140,7 @@ async def test_mcp_get_prompt_success():
 
     user_api_key_auth = UserAPIKeyAuth(api_key="test_key", user_id="test_user")
 
-    server = MagicMock()
-    server.name = "server_a"
+    server: Final = MCPServer(server_id="a", name="server_a", transport=MCPTransport.http)
 
     prompt_result = MagicMock(name="prompt_result")
 
@@ -1200,8 +1199,7 @@ async def test_mcp_read_resource_success():
 
     user_api_key_auth = UserAPIKeyAuth(api_key="key", user_id="user")
 
-    server = MagicMock()
-    server.name = "server"
+    server: Final = MCPServer(server_id="server", name="server", transport=MCPTransport.http)
 
     read_result = ReadResourceResult(
         contents=[
@@ -1321,32 +1319,12 @@ async def test_get_tools_from_mcp_servers_continues_when_one_server_fails():
     user_api_key_auth = UserAPIKeyAuth(api_key="test_key", user_id="test_user")
     set_auth_context(user_api_key_auth)
 
-    # Mock servers
-    working_server = MagicMock()
-    working_server.name = "working_server"
-    working_server.alias = "working"
-    working_server.allowed_tools = None
-    working_server.disallowed_tools = None
-    working_server.server_id = "working_server"
-    working_server.server_name = "working_server"
-    working_server.auth_type = None
-    working_server.extra_headers = None
-    working_server.short_prefix = None
-    working_server.tool_name_to_display_name = None
-    working_server.tool_name_to_description = None
-
-    failing_server = MagicMock()
-    failing_server.name = "failing_server"
-    failing_server.alias = "failing"
-    failing_server.allowed_tools = None
-    failing_server.disallowed_tools = None
-    failing_server.server_id = "failing_server"
-    failing_server.server_name = "failing_server"
-    failing_server.auth_type = None
-    failing_server.extra_headers = None
-    failing_server.short_prefix = None
-    failing_server.tool_name_to_display_name = None
-    failing_server.tool_name_to_description = None
+    working_server: Final = MCPServer(
+        server_id="working_server", name="working_server", alias="working", transport=MCPTransport.http
+    )
+    failing_server: Final = MCPServer(
+        server_id="failing_server", name="failing_server", alias="failing", transport=MCPTransport.http
+    )
 
     # Mock global_mcp_server_manager
     mock_manager = MagicMock()
@@ -1434,26 +1412,12 @@ async def test_get_tools_from_mcp_servers_handles_all_servers_failing():
     user_api_key_auth = UserAPIKeyAuth(api_key="test_key", user_id="test_user")
     set_auth_context(user_api_key_auth)
 
-    # Mock servers
-    failing_server1 = MagicMock()
-    failing_server1.name = "failing_server1"
-    failing_server1.alias = "failing1"
-    failing_server1.allowed_tools = None
-    failing_server1.disallowed_tools = None
-    failing_server1.server_id = "failing_server1"
-    failing_server1.server_name = "failing_server1"
-    failing_server1.auth_type = None
-    failing_server1.extra_headers = None
-
-    failing_server2 = MagicMock()
-    failing_server2.name = "failing_server2"
-    failing_server2.alias = "failing2"
-    failing_server2.allowed_tools = None
-    failing_server2.disallowed_tools = None
-    failing_server2.server_id = "failing_server2"
-    failing_server2.server_name = "failing_server2"
-    failing_server2.auth_type = None
-    failing_server2.extra_headers = None
+    failing_server1: Final = MCPServer(
+        server_id="failing_server1", name="failing_server1", alias="failing1", transport=MCPTransport.http
+    )
+    failing_server2: Final = MCPServer(
+        server_id="failing_server2", name="failing_server2", alias="failing2", transport=MCPTransport.http
+    )
 
     # Mock global_mcp_server_manager
     mock_manager = MagicMock()
@@ -5911,13 +5875,7 @@ async def test_get_tools_from_mcp_servers_logs_list_tools_to_spendlogs_when_enab
 
     user_auth = UserAPIKeyAuth(api_key="test-key", user_id="test-user")
 
-    server_a = MagicMock(name="server_a_obj")
-    server_a.name = "server_a"
-    server_a.alias = "server_a"
-    server_a.server_name = "server_a"
-    server_a.server_id = "a"
-    server_a.auth_type = None
-    server_a.extra_headers = None
+    server_a: Final = MCPServer(server_id="a", name="server_a", alias="server_a", transport=MCPTransport.http)
 
     tool_1 = MCPTool(
         name="server_a-tool_1",
@@ -6069,13 +6027,7 @@ async def test_get_tools_from_mcp_servers_returns_tools_when_success_logging_fai
 
     user_auth = UserAPIKeyAuth(api_key="test-key", user_id="test-user")
 
-    server_a = MagicMock(name="server_a_obj")
-    server_a.name = "server_a"
-    server_a.alias = "server_a"
-    server_a.server_name = "server_a"
-    server_a.server_id = "a"
-    server_a.auth_type = None
-    server_a.extra_headers = None
+    server_a: Final = MCPServer(server_id="a", name="server_a", alias="server_a", transport=MCPTransport.http)
 
     tool_1 = Tool(name="placeholder", inputSchema={})
     tool_1.name = "server_a-tool_1"
@@ -6364,89 +6316,78 @@ def test_check_allowed_or_banned_tools_enforced_empty_denies_calls():
 
 
 @pytest.mark.asyncio
-async def test_get_tools_from_mcp_servers_injects_stored_oauth2_token():
-    """
-    When _get_tools_from_mcp_servers is called for an OAuth2 MCP server and no
-    oauth2_headers are provided in the request (e.g. a /responses API call from a
-    chat UI), the per-user stored token must be fetched from the DB and passed as
-    extra_headers to _get_tools_from_server.
+async def test_get_tools_from_mcp_servers_injects_stored_oauth2_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx2
+    from mcp.types import JSONRPCMessage, JSONRPCRequest
 
-    The implementation pre-fetches all user credentials in a single bulk query
-    (_prefetch_oauth_creds_for_user) to avoid N+1 queries in the gather loop.
+    from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
+    from litellm.proxy.mcp_server.outbound_credentials.oauth_token_store import (
+        InvalidatableOAuthTokenStore,
+        OAuthToken,
+    )
 
-    This covers the bug where OAuth2 MCP tools were always empty in the /responses
-    API because the stored credential was never injected.
-    """
-    try:
-        from litellm.proxy._types import UserAPIKeyAuth
-        from litellm.proxy.mcp_server.server import (
-            _get_tools_from_mcp_servers,
-        )
-        from litellm.types.mcp import MCPAuth
-    except ImportError:
-        pytest.skip("MCP server not available")
+    stored_token: Final = "stored-upstream-token"
+    user_auth: Final = UserAPIKeyAuth(api_key="test-key", user_id="user-123")
+    server: Final = MCPServer(
+        server_id="srv-oauth2-id",
+        name="upstream",
+        alias="upstream",
+        url="https://upstream.example/mcp",
+        transport=MCPTransport.http,
+        auth_type=MCPAuth.oauth2,
+        oauth2_flow="authorization_code",
+        allow_all_keys=True,
+    )
+    store: Final = MagicMock(spec=InvalidatableOAuthTokenStore)
+    store.fetch.return_value = OAuthToken(access_token=stored_token)
+    message: Final = TypeAdapter(JSONRPCMessage)
 
-    STORED_TOKEN = "atlassian-oauth-access-token-xyz"
-    SERVER_ID = "srv-oauth2-id"
-    USER_ID = "user-123"
-
-    user_auth = UserAPIKeyAuth(api_key="test-key", user_id=USER_ID)
-
-    oauth2_server = MagicMock(name="atlassian_server")
-    oauth2_server.name = "atlassian_test"
-    oauth2_server.alias = "atlassian_test"
-    oauth2_server.server_name = "atlassian_test"
-    oauth2_server.server_id = SERVER_ID
-    oauth2_server.auth_type = MCPAuth.oauth2
-    oauth2_server.extra_headers = None
-
-    # Simulate the DB returning a valid credential for this user+server
-    prefetched_creds = {SERVER_ID: {"access_token": STORED_TOKEN, "server_id": SERVER_ID}}
-
-    tool_1 = Tool(name="placeholder", inputSchema={})
-    tool_1.name = "atlassian_test-search"
-
-    with (
-        patch(
-            "litellm.proxy.mcp_server.operations._get_allowed_mcp_servers",
-            new=AsyncMock(return_value=[oauth2_server]),
-        ),
-        patch(
-            # Patch the bulk prefetch so no real DB connection is needed
-            "litellm.proxy.mcp_server.operations._prefetch_oauth_creds_for_user",
-            new=AsyncMock(return_value=prefetched_creds),
-        ) as mock_prefetch,
-        patch(
-            "litellm.proxy.mcp_server.operations.global_mcp_server_manager",
-        ) as mock_manager,
-        patch(
-            "litellm.proxy.mcp_server.operations.filter_tools_by_allowed_tools",
-            side_effect=lambda tools, _server: tools,
-        ),
-        patch(
-            "litellm.proxy.mcp_server.operations.filter_tools_by_key_team_permissions",
-            new=AsyncMock(side_effect=lambda tools, **_: tools),
-        ),
-    ):
-        mock_manager.get_tools_from_server = AsyncMock(return_value=[tool_1])
-
-        listing = await _get_tools_from_mcp_servers(
-            user_api_key_auth=user_auth,
-            mcp_auth_header=None,
-            mcp_servers=["atlassian_test"],
-            mcp_server_auth_headers=None,
-            oauth2_headers=None,  # No token from request — must fall back to DB
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        if request.method != "POST":
+            return httpx2.Response(405)
+        assert request.headers["Authorization"] == f"Bearer {stored_token}"
+        payload: Final = message.validate_json(request.content)
+        if not isinstance(payload, JSONRPCRequest):
+            return httpx2.Response(202)
+        if payload.method == "initialize":
+            return httpx2.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": payload.id,
+                    "result": {
+                        "protocolVersion": LATEST_HANDSHAKE_VERSION,
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "upstream", "version": "1"},
+                    },
+                },
+            )
+        assert payload.method == "tools/list"
+        return httpx2.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": payload.id,
+                "result": {"tools": [{"name": "search", "inputSchema": {"type": "object"}}]},
+            },
         )
 
-    # Bulk credential prefetch was called once (not once per server)
-    mock_prefetch.assert_awaited_once_with(user_auth)
+    manager: Final = MCPServerManager(
+        per_user_oauth_token_store=store, upstream_transport=httpx2.MockTransport(respond)
+    )
+    monkeypatch.setitem(manager.config_mcp_servers, server.server_id, server)
+    monkeypatch.setattr(mcp_operations, "global_mcp_server_manager", manager)
+    monkeypatch.setattr("litellm.proxy.proxy_server.prisma_client", None)
 
-    # The stored token was forwarded to the MCP transport layer as extra_headers
-    mock_manager.get_tools_from_server.assert_awaited_once()
-    call_kwargs = mock_manager.get_tools_from_server.await_args.kwargs
-    assert call_kwargs["extra_headers"] == {"Authorization": f"Bearer {STORED_TOKEN}"}
+    listing: Final = await mcp_operations._get_tools_from_mcp_servers(
+        user_api_key_auth=user_auth,
+        mcp_auth_header=None,
+        mcp_servers=[server.name],
+        mcp_server_auth_headers=None,
+    )
 
-    assert listing.tools == [tool_1]
+    assert [tool.name for tool in listing.tools] == ["upstream-search"]
+    store.fetch.assert_awaited_once_with(user_auth.user_id, server.server_id)
 
 
 # ---------------------------------------------------------------------------
@@ -10423,31 +10364,12 @@ async def test_aggregate_listing_reports_per_server_outcomes():
     user_api_key_auth = UserAPIKeyAuth(api_key="test_key", user_id="test_user")
     set_auth_context(user_api_key_auth)
 
-    working_server = MagicMock()
-    working_server.name = "working_server"
-    working_server.alias = "working"
-    working_server.short_prefix = None
-    working_server.allowed_tools = None
-    working_server.disallowed_tools = None
-    working_server.server_id = "working_server"
-    working_server.server_name = "working_server"
-    working_server.auth_type = None
-    working_server.extra_headers = None
-    working_server.tool_name_to_display_name = None
-    working_server.tool_name_to_description = None
-
-    broken_server = MagicMock()
-    broken_server.name = "broken_server"
-    broken_server.alias = "broken"
-    broken_server.short_prefix = None
-    broken_server.allowed_tools = None
-    broken_server.disallowed_tools = None
-    broken_server.server_id = "broken_server"
-    broken_server.server_name = "broken_server"
-    broken_server.auth_type = None
-    broken_server.extra_headers = None
-    broken_server.tool_name_to_display_name = None
-    broken_server.tool_name_to_description = None
+    working_server: Final = MCPServer(
+        server_id="working_server", name="working_server", alias="working", transport=MCPTransport.http
+    )
+    broken_server: Final = MCPServer(
+        server_id="broken_server", name="broken_server", alias="broken", transport=MCPTransport.http
+    )
 
     mock_manager = MagicMock()
     mock_manager.get_allowed_mcp_servers = AsyncMock(return_value=["working_server", "broken_server"])

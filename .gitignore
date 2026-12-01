@@ -146,6 +146,7 @@ crash.*.log
 .coverage
 
 litellm/ui/litellm-dashboard/out/
+/litellm/proxy/_experimental/out/
 
 # StaticEng local/private state
 .staticeng/.config/
@@ -157,6 +158,7 @@ litellm/ui/litellm-dashboard/out/
 .staticeng/**/*token*
 .staticeng/**/*credential*
 .staticeng/**/*credentials*
+
 litellm.log
 
 .coverage-rust

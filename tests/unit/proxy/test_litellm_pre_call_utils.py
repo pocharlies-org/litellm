@@ -1308,6 +1308,25 @@ def test_body_snapshot_excludes_team_callback_credentials() -> None:
     }, proxy_request
 
 
+def test_body_snapshot_uses_guardrail_messages_and_keeps_native_body_for_transport() -> None:
+    from litellm.proxy.litellm_pre_call_utils import refresh_proxy_server_request_body_snapshot
+
+    original: Final = {"messages": [{"role": "user", "content": "original prompt"}], "max_tokens": 64}
+    masked_messages: Final = [{"role": "user", "content": "[MASKED]"}]
+    proxy_request: Final = {"body": original}
+    data: Final = {
+        **original,
+        "messages": masked_messages,
+        "anthropic_native_request_body": original,
+        "proxy_server_request": proxy_request,
+    }
+
+    refresh_proxy_server_request_body_snapshot(data, guardrails_applied=True)
+
+    assert proxy_request["body"] == {"messages": masked_messages, "max_tokens": 64}
+    assert data["anthropic_native_request_body"] is original
+
+
 @pytest.mark.parametrize(
     ("route_type", "request_input"),
     [
@@ -1597,6 +1616,7 @@ async def test_add_litellm_data_to_request_strips_user_control_fields():
         "litellm_gateway_injected_cache": "forged-deployment-id",
         "_session_deployment_affinity_ttl": 999999,
         "_session_deployment_affinity_conversation": "forged-conversation",
+        "_session_deployment_affinity_declined": "pinned-deployment",
         "internal_call_origin": "autorouter_classifier",
         "_managed_background_response": True,
         "_guardrail_pipelines": [{"name": "spoofed"}],
@@ -1659,6 +1679,7 @@ async def test_add_litellm_data_to_request_strips_user_control_fields():
         "litellm_gateway_injected_cache",
         "_session_deployment_affinity_ttl",
         "_session_deployment_affinity_conversation",
+        "_session_deployment_affinity_declined",
         "internal_call_origin",
         "_managed_background_response",
         "_guardrail_pipelines",

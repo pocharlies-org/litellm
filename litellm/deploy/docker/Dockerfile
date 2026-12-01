@@ -1,10 +1,14 @@
 # syntax=docker/dockerfile:1.7
 
+ARG FLAVOR=standard
+
 # Base image for building
 ARG LITELLM_BUILD_IMAGE=cgr.dev/chainguard/wolfi-base@sha256:ae9575b121f5776e2f04e192064bc2c5665af9d1c425d620dc773aca31698712
 
 # Runtime image
 ARG LITELLM_RUNTIME_IMAGE=cgr.dev/chainguard/wolfi-base@sha256:ae9575b121f5776e2f04e192064bc2c5665af9d1c425d620dc773aca31698712
+ARG LITELLM_FIPS_BUILD_IMAGE=cgr.dev/berri.ai/chainguard-base-fips@sha256:4f23c1a31be6a0778c4851c54474c7630b2feda7d113c7b1b5e7b1def8c89b04
+ARG LITELLM_FIPS_RUNTIME_IMAGE=cgr.dev/berri.ai/chainguard-base-fips@sha256:4f23c1a31be6a0778c4851c54474c7630b2feda7d113c7b1b5e7b1def8c89b04
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.11.26@sha256:3d868e555f8f1dbc324afa005066cd11e1053fc4743b9808ca8025283e65efa5
 ARG RUST_TOOLCHAIN_IMAGE=docker.io/library/rust:1.98.0-slim-bookworm@sha256:1469a27c125cb5a3aebfa4f4e4665d935b02fb72cc093b2c974b3d740e43f157
 # Pinned by digest like the other base images; bump explicitly on Node upgrades.
@@ -33,11 +37,23 @@ RUN curl -fsSL -o openssl.tar.gz "https://github.com/openssl/openssl/releases/do
     install -m 0755 libssl.so.3 libcrypto.so.3 /runtime/usr/lib/ && \
     ln -s /etc/ssl/cert.pem /etc/ssl/certs /runtime/opt/prisma-openssl/ssl/
 
-FROM $LITELLM_BUILD_IMAGE AS pgbouncer-builder
+FROM $LITELLM_BUILD_IMAGE AS pgbouncer-os-standard
 ARG PGBOUNCER_VERSION
 ARG PGBOUNCER_SHA256
 USER root
 RUN apk add --no-cache build-base pkgconf libevent-dev openssl-dev curl
+
+FROM $LITELLM_FIPS_BUILD_IMAGE AS pgbouncer-os-fips
+ARG PGBOUNCER_VERSION
+ARG PGBOUNCER_SHA256
+USER root
+RUN --mount=type=secret,id=cgr-token \
+    HTTP_AUTH="basic:virtualapk.cgr.dev:user:$(cat /run/secrets/cgr-token)" \
+    apk add --no-cache build-base pkgconf libevent-dev openssl-dev curl
+
+FROM pgbouncer-os-${FLAVOR} AS pgbouncer-builder
+ARG PGBOUNCER_VERSION
+ARG PGBOUNCER_SHA256
 WORKDIR /build
 RUN curl -fsSL -o pgbouncer.tar.gz "https://www.pgbouncer.org/downloads/files/${PGBOUNCER_VERSION}/pgbouncer-${PGBOUNCER_VERSION}.tar.gz" && \
     echo "${PGBOUNCER_SHA256}  pgbouncer.tar.gz" | sha256sum -c - && \
@@ -64,9 +80,8 @@ COPY litellm/ui/litellm-dashboard/ ./
 RUN npm run build
 
 # Builder stage
-FROM $LITELLM_BUILD_IMAGE AS builder
+FROM $LITELLM_BUILD_IMAGE AS builder-os-standard
 ARG WOLFI_PYTHON_VERSION
-
 ARG TARGETARCH
 
 WORKDIR /app
@@ -89,14 +104,9 @@ RUN apk add --no-cache \
     npm \
     libsndfile
 
-ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
-    CARGO_NET_RETRY=5 \
-    CARGO_HTTP_MULTIPLEXING=false \
-    SQLX_OFFLINE=true \
-    UV_LINK_MODE=copy \
-    CARGO_HOME=/usr/local/cargo \
+ENV CARGO_HOME=/usr/local/cargo \
     RUSTUP_HOME=/usr/local/rustup \
-    PATH="/usr/local/cargo/bin:/app/.venv/bin:${PATH}"
+    PATH="/usr/local/cargo/bin:${PATH}"
 
 RUN case "$TARGETARCH" in \
         amd64) expected_arch=x86_64 ;; \
@@ -116,6 +126,45 @@ RUN case "$TARGETARCH" in \
     test ! -e /usr/lib/libLLVM.so.22.1 && \
     test ! -L /usr/lib/libLLVM.so.22.1
 
+FROM $LITELLM_FIPS_BUILD_IMAGE AS builder-os-fips
+
+WORKDIR /app
+USER root
+
+COPY --from=uvbin /uv /usr/local/bin/uv
+COPY --from=uvbin /uvx /usr/local/bin/uvx
+
+RUN --mount=type=secret,id=cgr-token \
+    HTTP_AUTH="basic:virtualapk.cgr.dev:user:$(cat /run/secrets/cgr-token)" \
+    apk add --no-cache \
+    bash \
+    gcc \
+    python-3.13 \
+    python-3.13-dev \
+    rust \
+    openssl \
+    libssl3 \
+    openssl-dev \
+    nodejs \
+    npm \
+    libsndfile \
+    clang \
+    cmake \
+    go \
+    make \
+    perl
+
+ENV UV_PYTHON_DOWNLOADS=0
+
+FROM builder-os-${FLAVOR} AS builder-deps
+
+ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
+    CARGO_NET_RETRY=5 \
+    CARGO_HTTP_MULTIPLEXING=false \
+    SQLX_OFFLINE=true \
+    UV_LINK_MODE=copy \
+    PATH="/app/.venv/bin:${PATH}"
+
 # Copy dependency metadata first for layer caching
 COPY pyproject.toml uv.lock ./
 COPY litellm/enterprise/pyproject.toml litellm/enterprise/
@@ -123,6 +172,8 @@ COPY litellm/proxy-extras/pyproject.toml litellm/proxy-extras/
 COPY litellm/extensions/staticduo-litellm/pyproject.toml litellm/extensions/staticduo-litellm/
 COPY litellm/packaging/litellm-proxy/pyproject.toml litellm/packaging/litellm-proxy/
 
+FROM builder-deps AS builder-deps-standard
+ARG TARGETARCH
 RUN case "$TARGETARCH" in \
         amd64) \
             expected_ml_dtypes_wheel=ml_dtypes-0.5.4-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl; \
@@ -151,22 +202,36 @@ RUN uv sync --frozen --no-install-project --no-install-workspace --no-default-gr
     --extra bedrock-realtime \
     --python /usr/bin/python3.13
 
+FROM builder-deps AS builder-deps-fips
+RUN uv venv --system-site-packages --python python3.13 /app/.venv
+
+RUN uv sync --frozen --no-install-project --no-install-workspace --no-default-groups --no-editable \
+    --no-install-package cryptography --no-install-package grpcio --no-install-package psycopg-binary \
+    --extra proxy \
+    --extra proxy-runtime \
+    --group admin-mcp \
+    --extra extra_proxy \
+    --extra semantic-router \
+    --extra saml \
+    --extra bedrock-realtime \
+    --python python3.13
+
+FROM builder-deps-${FLAVOR} AS builder-source
 # Copy full source tree
 COPY . .
 
-RUN PYTHONPATH=litellm/extensions/staticduo-litellm/src /app/.venv/bin/python litellm/scripts/generate_staticduo_catalog.py \
-        --source model_prices_and_context_window.json --output-dir build/staticduo-catalog && \
-    cp build/staticduo-catalog/model_prices_and_context_window.json model_prices_and_context_window.json && \
-    cp build/staticduo-catalog/model_prices_and_context_window_backup.json litellm/model_prices_and_context_window_backup.json
-
-# Replace the committed UI bundle with the one built from this exact source.
-# Clearing first drops the committed bundle's content-hashed chunks that COPY
-# would otherwise leave behind alongside the fresh ones.
+# Clear any local UI export from the build context before copying the fresh build.
 RUN rm -rf litellm/proxy/_experimental/out
 COPY --from=ui-builder /ui/out/. litellm/proxy/_experimental/out/
 
 # Build Admin UI before final sync (applies the enterprise color override when present)
 RUN sed -i 's/\r$//' litellm/deploy/docker/build_admin_ui.sh && chmod +x litellm/deploy/docker/build_admin_ui.sh && ./litellm/deploy/docker/build_admin_ui.sh
+
+FROM builder-source AS builder-app-standard
+RUN PYTHONPATH=litellm/extensions/staticduo-litellm/src /app/.venv/bin/python litellm/scripts/generate_staticduo_catalog.py \
+        --source model_prices_and_context_window.json --output-dir build/staticduo-catalog && \
+    cp build/staticduo-catalog/model_prices_and_context_window.json model_prices_and_context_window.json && \
+    cp build/staticduo-catalog/model_prices_and_context_window_backup.json litellm/model_prices_and_context_window_backup.json
 
 # Install project and workspace packages (fast - deps already cached)
 ARG MATURIN_PEP517_ARGS=""
@@ -183,19 +248,26 @@ RUN uv sync --frozen --no-install-package litellm-proxy --no-default-groups --no
 
 RUN uv pip install --python /app/.venv/bin/python --no-deps /wheels/litellm_proxy-*.whl
 
+FROM builder-source AS builder-app-fips
+ENV AWS_LC_FIPS_SYS_CC=clang
+ARG MATURIN_PEP517_ARGS="--features fips"
+RUN uv sync --frozen --no-install-package litellm-proxy --no-default-groups --no-editable \
+    --no-install-package cryptography --no-install-package grpcio --no-install-package psycopg-binary \
+    --extra proxy \
+    --extra proxy-runtime \
+    --group admin-mcp \
+    --extra extra_proxy \
+    --extra semantic-router \
+    --extra saml \
+    --extra bedrock-realtime \
+    --python python3.13
+
+FROM builder-app-${FLAVOR} AS builder
 RUN cp -r litellm/enterprise litellm/runtime "$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/litellm/"
 
 RUN HOME=/opt/prisma XDG_CACHE_HOME=/opt/prisma/.cache PRISMA_BINARY_CACHE_DIR=/opt/prisma/binaries \
     npm_config_cache=/root/.npm \
     prisma generate --schema=litellm/schema.prisma
-
-# The publisher adds frozen Git inputs to the context before the immutable build.
-ARG STATICDUO_SOURCE_RECEIPT=staticduo-source.json
-RUN /app/.venv/bin/python -I -m staticduo_litellm.compatibility.release_manifest \
-    --source /app/${STATICDUO_SOURCE_RECEIPT} --catalog-dir /app/build/staticduo-catalog \
-    --output /app/staticduo-release-manifest.json
-
-RUN uv cache clean && test ! -d /root/.cache/uv/archive-v0 && test ! -d /root/.cache/uv/sdists-v9
 
 RUN sed -i 's/\r$//' litellm/deploy/docker/docker-entrypoint.sh && chmod +x litellm/deploy/docker/docker-entrypoint.sh
 
@@ -203,6 +275,15 @@ RUN mkdir -p /var/lib/litellm/ui /var/lib/litellm/assets && \
     cp -r litellm/proxy/_experimental/out/. /var/lib/litellm/ui/ && \
     cp litellm/proxy/logo.png /var/lib/litellm/assets/logo.png && \
     touch /var/lib/litellm/ui/.litellm_ui_ready
+
+FROM builder AS builder-manifest
+# The publisher adds frozen Git inputs to the context before the immutable build.
+ARG STATICDUO_SOURCE_RECEIPT=staticduo-source.json
+RUN /app/.venv/bin/python -I -m staticduo_litellm.compatibility.release_manifest \
+    --source /app/${STATICDUO_SOURCE_RECEIPT} --catalog-dir /app/build/staticduo-catalog \
+    --output /app/staticduo-release-manifest.json
+
+RUN uv cache clean && test ! -d /root/.cache/uv/archive-v0 && test ! -d /root/.cache/uv/sdists-v9
 
 FROM $LITELLM_BUILD_IMAGE AS liteadmin-builder
 ARG WOLFI_PYTHON_VERSION
@@ -216,7 +297,7 @@ RUN mkdir /tmp/liteadmin && tar xzf /tmp/liteadmin.tar.gz --strip-components=1 -
     uv pip install --python /opt/liteadmin/bin/python --no-deps /tmp/liteadmin
 
 # Runtime stage
-FROM $LITELLM_RUNTIME_IMAGE AS runtime
+FROM $LITELLM_RUNTIME_IMAGE AS runtime-os-standard
 ARG WOLFI_PYTHON_VERSION
 ARG LITELLM_RELEASE_TAG=""
 ENV LITELLM_RELEASE_TAG=${LITELLM_RELEASE_TAG}
@@ -234,6 +315,20 @@ RUN for i in 1 2 3; do \
     done
 COPY --from=prisma-openssl-builder /runtime/ /
 RUN ldconfig
+
+FROM $LITELLM_FIPS_RUNTIME_IMAGE AS runtime-os-fips
+ARG LITELLM_RELEASE_TAG=""
+ENV LITELLM_RELEASE_TAG=${LITELLM_RELEASE_TAG}
+
+USER root
+
+# No public Wolfi repo here, so apk only resolves FIPS packages from the pinned Chainguard repo
+RUN --mount=type=secret,id=cgr-token \
+    HTTP_AUTH="basic:virtualapk.cgr.dev:user:$(cat /run/secrets/cgr-token)" \
+    apk add --no-cache bash openssl libssl3 openssl-fips-test tzdata nodejs python-3.13 libsndfile libatomic libevent nginx \
+    py3.13-cryptography py3.13-grpcio-1.84 libpq-18
+
+FROM runtime-os-${FLAVOR} AS runtime-venv
 COPY --from=pgbouncer-builder /usr/local/bin/pgbouncer /usr/local/bin/pgbouncer
 
 WORKDIR /app
@@ -257,10 +352,16 @@ ENV PATH="/app/.venv/bin:${PATH}" \
 # the rest of the builder's /app is source and build metadata that must not
 # ship (manifest-scanning tools attribute everything in it to this image).
 COPY --from=builder /app/.venv /app/.venv
-COPY --from=builder /app/staticduo-release-manifest.json /app/staticduo-release-manifest.json
+
+FROM runtime-venv AS runtime-venv-standard
 COPY --from=liteadmin-builder /opt/liteadmin /opt/liteadmin
-COPY --from=builder /app/litellm/deploy/docker/docker-entrypoint.sh /app/docker-entrypoint.sh
+COPY --from=builder-manifest /app/staticduo-release-manifest.json /app/staticduo-release-manifest.json
 COPY --chmod=755 litellm/deploy/docker/prod_entrypoint.sh /app/docker/prod_entrypoint.sh
+
+FROM runtime-venv AS runtime-venv-fips
+
+FROM runtime-venv-${FLAVOR} AS runtime-app
+COPY --from=builder /app/litellm/deploy/docker/docker-entrypoint.sh /app/docker-entrypoint.sh
 COPY --from=builder /app/litellm/schema.prisma /app/litellm/schema.prisma
 COPY --from=builder /app/litellm/schema.prisma /app/schema.prisma
 COPY --from=builder /app/litellm/runtime/gateway /app/gateway
@@ -292,8 +393,37 @@ USER 65532:65532
 
 RUN nginx -t
 
-# The StaticDuo publisher selects this stage for hosts with private UID 1000 bind mounts.
+FROM runtime-app AS runtime-standard
+# The StaticDuo publisher selects this flavor and the runtime target for private UID 1000 bind mounts.
 USER root
+
+FROM $LITELLM_FIPS_BUILD_IMAGE AS fips-scan
+RUN echo "FLAVOR=fips needs --build-context fips-scan=litellm/deploy/docker" >&2 && exit 1
+
+FROM runtime-app AS fips-check
+USER root
+RUN --mount=type=secret,id=cgr-token \
+    HTTP_AUTH="basic:virtualapk.cgr.dev:user:$(cat /run/secrets/cgr-token)" \
+    apk add --no-cache binutils
+RUN openssl-fips-test
+RUN grep -aq 'AWS-LC FIPS ' "$(python -c 'from litellm.rust_bridge import _native; print(_native.__file__)')" \
+    || { echo "the Rust bridge was built without its fips feature"; exit 1; }
+RUN python -c "from cryptography.hazmat.bindings._rust import openssl; assert openssl.is_fips_enabled(), openssl.openssl_version_text()"
+RUN for lib in "$(python -c 'import grpc._cython.cygrpc as m; print(m.__file__)')" \
+        "$(python -c 'import psycopg; psycopg.pq.version(); print(next(l.split()[-1] for l in open("/proc/self/maps") if "/libpq." in l))')"; do \
+      readelf -d "$lib" | grep -q 'NEEDED.*\[libssl\.so\.4\]' && ! nm -D --defined-only "$lib" | grep -qE ' (SSL|EVP|BIO)_' \
+        || { echo "$lib does not use the image's FIPS OpenSSL"; exit 1; }; \
+    done
+COPY --from=fips-scan scan_bundled_crypto.sh fips_elf_inventory.txt /fips-scan/
+RUN chmod +x /fips-scan/scan_bundled_crypto.sh && \
+    /fips-scan/scan_bundled_crypto.sh /app/.venv /opt/prisma /usr/local/bin
+
+FROM runtime-app AS runtime-fips
+
+# Copying its report is what makes BuildKit run the fips-check stage
+COPY --from=fips-check /fips-scan-report.txt /fips-scan-report.txt
+
+FROM runtime-${FLAVOR} AS runtime
 
 EXPOSE 4000/tcp 4001/tcp 3000/tcp
 
