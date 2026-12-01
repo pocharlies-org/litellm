@@ -2992,7 +2992,10 @@ async def ui_view_spend_logs(
                         detail={"error": f"Not authorized to view team spend for team_id={team_id}"},
                     )
                 where_conditions["team_id"] = team_id
-        session_scope: Final = _SessionReadScope(read_scope, organization_ids, team_id)
+        effective_team_id: Final = where_conditions.get("team_id")
+        session_scope: Final = _SessionReadScope(
+            read_scope, organization_ids, effective_team_id if isinstance(effective_team_id, str) else None
+        )
 
         # Calculate skip value for pagination
         skip: Final = (page - 1) * page_size
