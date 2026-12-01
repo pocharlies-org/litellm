@@ -754,7 +754,9 @@ def _separates_earlier_replies(input_item: Mapping[str, object]) -> bool:
 
 
 def _earlier_reply_count(input_items: Sequence[Mapping[str, object]]) -> int:
-    turn_items: Final = tuple(item for item in input_items if _is_earlier_reply(item) or _separates_earlier_replies(item))
+    turn_items: Final = tuple(
+        item for item in input_items if _is_earlier_reply(item) or _separates_earlier_replies(item)
+    )
     return sum(1 for is_reply, _ in groupby(turn_items, key=_is_earlier_reply) if is_reply)
 
 
