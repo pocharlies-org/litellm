@@ -5,6 +5,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from importlib.machinery import ModuleSpec
 from types import ModuleType
 from typing import Final
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -17,6 +18,7 @@ from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.trace import Span, SpanKind, StatusCode, format_trace_id, use_span
 from opentelemetry.trace.span import SpanContext
 
+from litellm.integrations.otel import plumbing as otel_plumbing
 from litellm.proxy.control_plane.common.tracing import (
     ClientSpan,
     build_provider,
@@ -235,7 +237,6 @@ def test_server_instrumentation_redacts_captured_request_headers() -> None:
 
 @pytest.fixture
 def without_otel_sdk() -> Iterator[None]:
-    modules: Final = sys.modules.copy()
     meta_path: Final = tuple(sys.meta_path)
 
     class BlockSdk(importlib.abc.MetaPathFinder):
@@ -246,24 +247,23 @@ def without_otel_sdk() -> Iterator[None]:
                 raise ImportError(fullname)
             return None
 
-    sys.meta_path = [BlockSdk(), *meta_path]
-    for name in tuple(sys.modules):
-        if (
-            name == "opentelemetry.sdk"
-            or name.startswith("opentelemetry.sdk.")
-            or name == "opentelemetry.exporter.otlp"
-            or name.startswith("opentelemetry.exporter.otlp.")
-            or name == "litellm.proxy.control_plane"
-            or name.startswith("litellm.proxy.control_plane.")
-            or name == "litellm.integrations.otel.plumbing.context"
-        ):
-            sys.modules.pop(name)
-    try:
-        yield
-    finally:
-        sys.modules.clear()
-        sys.modules.update(modules)
-        sys.meta_path = list(meta_path)
+    with patch.dict(sys.modules), patch.dict(vars(otel_plumbing)):
+        sys.meta_path = [BlockSdk(), *meta_path]
+        try:
+            for name in tuple(sys.modules):
+                if (
+                    name == "opentelemetry.sdk"
+                    or name.startswith("opentelemetry.sdk.")
+                    or name == "opentelemetry.exporter.otlp"
+                    or name.startswith("opentelemetry.exporter.otlp.")
+                    or name == "litellm.proxy.control_plane"
+                    or name.startswith("litellm.proxy.control_plane.")
+                    or name == "litellm.integrations.otel.plumbing.context"
+                ):
+                    sys.modules.pop(name)
+            yield
+        finally:
+            sys.meta_path = list(meta_path)
 
 
 def test_control_plane_app_builds_without_the_otel_sdk_when_tracing_is_disabled(
