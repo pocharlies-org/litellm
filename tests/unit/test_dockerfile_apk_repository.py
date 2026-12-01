@@ -11,10 +11,11 @@ installed. See https://github.com/BerriAI/litellm/issues/33518
 
 import os
 import re
+from typing import Final
 
 import pytest
 
-DOCKERFILE_PATH = os.path.join(
+DOCKERFILE_PATH: Final = os.path.join(
     os.path.dirname(__file__),
     "..",
     "..",
@@ -23,9 +24,10 @@ DOCKERFILE_PATH = os.path.join(
 
 
 def _runtime_stage(dockerfile_text: str) -> str:
-    """Return the contents of the shared runtime build stage."""
-    match = re.search(r"^FROM [^\n]+\bAS runtime[ \t]*\n(.*?)(?=^FROM |\Z)", dockerfile_text, re.MULTILINE | re.DOTALL)
-    assert match, "Dockerfile has no `FROM ... AS runtime` stage"
+    match: Final = re.search(
+        r"^FROM [^\n]+\bAS runtime-os-standard[ \t]*\n(.*?)(?=^FROM |\Z)", dockerfile_text, re.MULTILINE | re.DOTALL
+    )
+    assert match, "Dockerfile has no `FROM ... AS runtime-os-standard` stage"
     return match.group(1)
 
 
@@ -33,21 +35,19 @@ def _runtime_stage(dockerfile_text: str) -> str:
     not os.path.exists(DOCKERFILE_PATH),
     reason="Dockerfile not present in this checkout",
 )
-def test_runtime_stage_adds_public_wolfi_repo():
-    """The runtime stage must add the public Wolfi apk repo so `apk add`
-    works for users without a Chainguard enterprise subscription."""
+def test_standard_runtime_uses_only_the_public_wolfi_apk_repo() -> None:
     with open(DOCKERFILE_PATH, "r", encoding="utf-8") as f:
-        contents = f.read()
+        contents: Final = f.read()
 
-    runtime_stage = _runtime_stage(contents)
+    runtime_stage: Final = _runtime_stage(contents)
 
     assert re.search(
         r"""^RUN\s+(?:echo\s+|printf\s+["']%s\\n["']\s+)["']?https://packages\.wolfi\.dev/os["']?"""
-        r"\s*>{1,2}\s*/etc/apk/repositories\s*$",
+        r"\s*>\s*/etc/apk/repositories\s*$",
         runtime_stage,
         re.MULTILINE,
     ), (
-        "Runtime stage must write the public Wolfi apk repo to /etc/apk/repositories "
+        "Standard runtime must replace the authenticated apk repo with the public Wolfi repo "
         "so `apk add` works without Chainguard enterprise credentials. "
         "See https://github.com/BerriAI/litellm/issues/33518"
     )

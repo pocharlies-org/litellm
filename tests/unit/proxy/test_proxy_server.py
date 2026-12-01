@@ -53,8 +53,6 @@ from litellm.integrations.custom_logger import CustomLogger
 from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
 from litellm.redis.stores.auth_cache import AuthObject
 from litellm.proxy.proxy_server import (  # Replace with the actual module where your FastAPI router is defined
-    app,
-    initialize,
     save_worker_config,
 )
 from litellm.proxy.utils import ProxyLogging
