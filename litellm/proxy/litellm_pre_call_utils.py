@@ -3040,6 +3040,7 @@ def refresh_proxy_server_request_body_snapshot(
                 "secret_fields",
                 "proxy_server_request",
                 "litellm_logging_obj",
+                "anthropic_native_request_body",
                 VECTOR_STORE_CALLER_METADATA_KWARG,
                 STREAM_USAGE_INJECTED_FIELD,
                 "_litellm_strip_stream_usage",
