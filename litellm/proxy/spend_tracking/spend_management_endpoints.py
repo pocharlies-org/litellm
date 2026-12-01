@@ -2992,6 +2992,8 @@ async def ui_view_spend_logs(
                         detail={"error": f"Not authorized to view team spend for team_id={team_id}"},
                     )
                 where_conditions["team_id"] = team_id
+        session_scope: Final = _SessionReadScope(read_scope, organization_ids, team_id)
+
         # Calculate skip value for pagination
         skip: Final = (page - 1) * page_size
 
@@ -3147,7 +3149,7 @@ async def ui_view_spend_logs(
                 page_size=page_size,
                 sort_desc=order_direction != "asc",
                 session_cursor=session_cursor,
-                organization_ids=organization_ids,
+                session_scope=session_scope,
             )
 
         if status_filter is not None and group_by_session is True and not is_search_lookup:
@@ -3208,6 +3210,7 @@ async def ui_view_spend_logs(
         total_is_capped: Final = raw_total > SPEND_LOGS_PAGINATION_COUNT_CAP
         total_records: Final = SPEND_LOGS_PAGINATION_COUNT_CAP if total_is_capped else raw_total
 
+        session_scope_sql, session_scope_params = session_scope.sql(p + 2)
         session_total_join: Final = (
             f"""
                 LEFT JOIN LATERAL (
@@ -3215,10 +3218,10 @@ async def ui_view_spend_logs(
                     FROM "LiteLLM_SpendLogs" AS session_calls
                     WHERE session_calls.session_id = session_representatives.session_id
                       AND session_calls.api_key = session_representatives.api_key
-                      {"AND session_calls.organization_id = ANY($1::text[])" if organization_ids is not None else ""}
+                      {session_scope_sql}
                 ) AS session_totals ON session_representatives.session_id <> ''
             """
-            if order_column == "spend"
+            if session_grouping and order_column == "spend"
             else ""
         )
         session_order_expr: Final = (
@@ -3247,6 +3250,8 @@ async def ui_view_spend_logs(
         """
         )
         sql_params.extend([page_size, skip])
+        if session_total_join:
+            sql_params.extend(session_scope_params)
 
         data: Final[Sequence[Mapping[str, object]]] = await _query_spend_logs(prisma_client, sql_query, *sql_params)
 
@@ -3274,7 +3279,7 @@ async def ui_view_spend_logs(
             total_pages,
             enrich_session_counts=not is_v2,
             total_is_capped=total_is_capped,
-            organization_ids=organization_ids,
+            session_scope=session_scope,
         )
     except Exception as e:
         verbose_proxy_logger.exception("Error in ui_view_spend_logs: %s", e)
@@ -3326,7 +3331,7 @@ async def _ui_session_grouped_spend_logs(
     page_size: int,
     sort_desc: bool,
     session_cursor: str | None,
-    organization_ids: tuple[str, ...] | None = None,
+    session_scope: "_SessionReadScope | None" = None,
 ) -> Mapping[str, object]:
     """One row per session, keyset-paginated by last activity. ``read_session_page`` picks and counts the sessions,
     and each is shown by its final agent outcome or newest non-MCP row."""
@@ -3365,7 +3370,7 @@ async def _ui_session_grouped_spend_logs(
         (session_page.total + page_size - 1) // page_size,
         enrich_session_counts=True,
         total_is_capped=session_page.total_is_capped,
-        organization_ids=organization_ids,
+        session_scope=session_scope,
     )
     return {**response, "next_session_cursor": session_page.next_cursor, "has_more": session_page.has_more}
 
@@ -4815,6 +4820,27 @@ async def ui_view_session_spend_logs(
             )
 
 
+@dataclass(frozen=True, slots=True)
+class _SessionReadScope:
+    read_scope: ReadScope
+    organization_ids: tuple[str, ...] | None
+    team_id: str | None
+
+    def sql(self, first_param: int) -> tuple[str, tuple[object, ...]]:
+        owned_sql, owned_params = read_scope_sql(self.read_scope, first_param)
+        org_param: Final = first_param + len(owned_params)
+        org_sql: Final = f"organization_id = ANY(${org_param}::text[])" if self.organization_ids is not None else ""
+        org_params: Final = (self.organization_ids,) if self.organization_ids is not None else ()
+        team_param: Final = org_param + len(org_params)
+        team_sql: Final = f"team_id = ${team_param}" if self.team_id is not None else ""
+        team_params: Final = (self.team_id,) if self.team_id is not None else ()
+        return "".join(f" AND {part}" for part in (owned_sql, org_sql, team_sql) if part), (
+            *owned_params,
+            *org_params,
+            *team_params,
+        )
+
+
 async def _build_ui_spend_logs_response(
     prisma_client: "PrismaClient",
     data: list,
@@ -4824,7 +4850,7 @@ async def _build_ui_spend_logs_response(
     total_pages: int,
     enrich_session_counts: bool = True,
     total_is_capped: bool = False,
-    organization_ids: tuple[str, ...] | None = None,
+    session_scope: _SessionReadScope | None = None,
 ) -> dict[str, object]:
     """
     Build the paginated response for the UI spend-logs endpoint.
@@ -4852,8 +4878,7 @@ async def _build_ui_spend_logs_response(
             row.  Defaults to ``True``.
         total_is_capped: Whether ``total_records`` was clamped to the
             pagination count cap (there are more matching rows than the cap).
-        organization_ids: Stored organizations to include in session aggregates,
-            or ``None`` to retain the existing ownership scope.
+        session_scope: Caller scope to apply to the session aggregates.
 
     Returns:
         A dict with ``data`` (enriched rows), ``total``, ``page``,
@@ -4883,6 +4908,7 @@ async def _build_ui_spend_logs_response(
                     if (row.get("api_key") if isinstance(row, dict) else getattr(row, "api_key", None)) is not None
                 }
             )
+            scope_sql, scope_params = session_scope.sql(5) if session_scope is not None else ("", ())
             rows: Final[Sequence[_SessionSpendRow]] = await _query_spend_logs(
                 prisma_client,
                 f"""
@@ -4914,7 +4940,7 @@ async def _build_ui_spend_logs_response(
                     FROM "LiteLLM_SpendLogs"
                     WHERE session_id = ANY($1::text[])
                       AND api_key = ANY($2::text[])
-                      {"AND organization_id = ANY($5::text[])" if organization_ids is not None else ""}
+                      {scope_sql}
                     GROUP BY session_id, api_key
                 ) s
                 LEFT JOIN LATERAL (
@@ -4924,7 +4950,7 @@ async def _build_ui_spend_logs_response(
                         FROM "LiteLLM_SpendLogs"
                         WHERE session_id = s.session_id
                           AND api_key = s.api_key
-                          {"AND organization_id = ANY($5::text[])" if organization_ids is not None else ""}
+                          {scope_sql}
                           AND model IS NOT NULL AND model <> ''
                         ORDER BY 1
                         LIMIT $4::int
@@ -4935,7 +4961,7 @@ async def _build_ui_spend_logs_response(
                 authorized_api_keys,
                 _SESSION_MODEL_NAME_MAX_LEN,
                 _SESSION_MODELS_LIMIT + 1,
-                *((organization_ids,) if organization_ids is not None else ()),
+                *scope_params,
             )
             session_spend_map = {
                 (row["session_id"], row["api_key"]): _SessionSpendStats(

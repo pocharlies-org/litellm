@@ -237,6 +237,24 @@ def test_cost_sort_ranks_each_session_by_the_total_its_row_shows(
     assert [row.shown_cost for row in rows] == pytest.approx([total for _, total in expected])
 
 
+@pytest.mark.parametrize("sort_by", ["spend", "startTime"])
+def test_team_session_totals_include_authorized_rounds_outside_the_window(
+    gateway: Gateway, seeded: _Seeded, sort_by: str
+) -> None:
+    with gateway.scenario() as scenario:
+        team_id: Final = scenario.team()
+        write_rows(
+            'UPDATE "LiteLLM_SpendLogs" SET team_id = %s WHERE request_id IN (%s, %s, %s)',
+            (team_id, f"{seeded.prefix}g1", f"{seeded.prefix}i1", f"{seeded.prefix}i2"),
+        )
+        page: Final = gateway.get(_URL, {**seeded.window, "team_id": team_id, "sort_by": sort_by})
+        rows: Final = tuple(_LogRow.model_validate(row) for row in page["data"])
+        assert tuple(seeded.session(row) for row in rows) == (("i", "key-3"), ("g", "key-3"))
+        team_rounds: Final = tuple(row for row in _ROWS if row.request in {"g1", "i1", "i2"})
+        expected: Final = tuple(sum(row.spend for row in team_rounds if row.session == key) for key in ("i", "g"))
+        assert [row.shown_cost for row in rows] == pytest.approx(expected)
+
+
 _COPIED_ROWS: Final = 20_000
 _COPY_START: Final = datetime(2000, 1, 1, tzinfo=UTC)
 _COPY_WINDOW: Final = (
