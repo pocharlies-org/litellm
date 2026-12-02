@@ -3621,6 +3621,13 @@ def _user_tx_db(tx: "Prisma") -> "TableActions[prisma_models.LiteLLM_UserTable]"
     return tx.litellm_usertable  # pyright: ignore[reportReturnType]  # TableActions widens the generated inputs to Mapping, as the repositories do
 
 
+_LOCK_TEAM_MEMBER_IDENTITIES_SQL: Final = """
+SELECT pg_advisory_xact_lock(hashtext('litellm.team_member_user'), lock_key) IS NULL AS locked
+FROM (SELECT DISTINCT hashtext(user_id) AS lock_key FROM unnest($1::text[]) AS users(user_id)) AS locks
+ORDER BY lock_key
+"""
+
+
 async def _lock_requested_member_rows(
     query_raw: Callable[[LiteralString, list[str]], Awaitable[object]],
     users: "TableActions[prisma_models.LiteLLM_UserTable]",
@@ -3629,7 +3636,12 @@ async def _lock_requested_member_rows(
     emails_only: Final = tuple(m.user_email for m in members if m.user_id is None and m.user_email is not None)
     matched: Final = await find_many_in(users, "user_email", emails_only)
     named: Final = (m.user_id for m in members if m.user_id is not None)
-    await query_raw(USER_ROWS_LOCK_SQL, sorted({*named, *(row.user_id for row in matched)}))
+    user_ids: Final = sorted({*named, *(row.user_id for row in matched)})
+    if not user_ids:
+        return
+    # A row missing from one snapshot can be inserted before the upsert, inverting the row lock order.
+    await query_raw(_LOCK_TEAM_MEMBER_IDENTITIES_SQL, user_ids)
+    await query_raw(USER_ROWS_LOCK_SQL, user_ids)
 
 
 async def _add_team_members_to_team(

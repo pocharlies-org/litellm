@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 from collections.abc import AsyncGenerator, Iterator, Mapping
@@ -10,11 +11,14 @@ import psycopg
 import pytest
 from fastapi import Request
 from litellm_proxy_extras.prisma_toolchain import prisma_migrate_deploy_timeout, run_prisma
+from pydantic import JsonValue
 
 from litellm.proxy import proxy_server
 from litellm.proxy._types import LitellmUserRoles, NewTeamRequest, ProxyException, UserAPIKeyAuth
 from litellm.proxy.management_endpoints.team_endpoints import new_team
-from tests.integration._support.database import scratch_database
+from tests.integration._support.client import eventually
+from tests.integration._support.database import read_rows, scratch_database
+from tests.integration._support.database_relay import held_statement_relay, plaintext_database_url
 from tests.integration._support.prisma_clients import connected_proxy_prisma
 
 _ADMIN: Final = UserAPIKeyAuth(user_role=LitellmUserRoles.PROXY_ADMIN)
@@ -173,6 +177,60 @@ async def test_members_commit_with_the_team(
         ("with-member",)
     ]
     assert created["members_with_roles"] == [{"role": "user", "user_id": "joiner", "user_email": None}]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_team_creation_serializes_a_newly_visible_member(
+    team_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actor: Final = _ADMIN.model_copy(update={"user_id": "creation-actor"})
+    member: Final = {"role": "user", "user_id": "creation-member"}
+    team_ids: Final = ("concurrent-with-new-member-1", "concurrent-with-new-member-2")
+    waiters: Final = "SELECT pid FROM pg_stat_activity WHERE %s::int = ANY(pg_blocking_pids(pid)) ORDER BY pid"
+
+    async def create(team_id: str) -> None:
+        await new_team(
+            NewTeamRequest.model_validate({"team_id": team_id, "members_with_roles": [member]}), _REQUEST, actor, None
+        )
+
+    def blocked_by(pid: str) -> list[dict[str, JsonValue]]:
+        return eventually(lambda: read_rows(waiters, (pid,), database_url=team_database), bool, seconds=4)
+
+    with (
+        psycopg.connect(team_database, autocommit=True) as db,
+        held_statement_relay(team_database, b'INSERT INTO "public"."LiteLLM_UserTable"') as (relay, relayed_url),
+    ):
+        db.execute('INSERT INTO "LiteLLM_UserTable" (user_id) VALUES (%s)', (member["user_id"],))
+        connection: Final = plaintext_database_url(relayed_url)
+        monkeypatch.setenv("DATABASE_URL", connection)
+        async with connected_proxy_prisma(connection) as prisma:
+            monkeypatch.setattr(proxy_server, "prisma_client", prisma)
+            async with asyncio.TaskGroup() as tasks:
+                try:
+                    with db.transaction():
+                        db.execute(
+                            'SELECT user_id FROM "LiteLLM_UserTable" WHERE user_id = %s FOR UPDATE',
+                            (member["user_id"],),
+                        )
+                        db.execute('INSERT INTO "LiteLLM_UserTable" (user_id) VALUES (%s)', (actor.user_id,))
+                        _ = tasks.create_task(create(team_ids[0]))
+                        first: Final = await asyncio.to_thread(blocked_by, str(db.info.backend_pid))
+
+                    assert await asyncio.to_thread(relay.held.wait, 4), "first team never reached its member upsert"
+                    _ = tasks.create_task(create(team_ids[1]))
+                    _ = await asyncio.to_thread(blocked_by, str(first[0]["pid"]))
+                finally:
+                    relay.release()
+
+        assert db.execute(
+            'SELECT team_id, user_id FROM "LiteLLM_TeamMembership" WHERE team_id = ANY(%s) ORDER BY team_id, user_id',
+            (list(team_ids),),
+        ).fetchall() == [
+            (team_ids[0], actor.user_id),
+            (team_ids[0], member["user_id"]),
+            (team_ids[1], actor.user_id),
+            (team_ids[1], member["user_id"]),
+        ]
 
 
 @pytest.mark.asyncio
