@@ -2412,6 +2412,40 @@ def test_hosted_vllm_rerank_cost_preserves_configured_pricing_mode(
     assert cost == pytest.approx(expected)
 
 
+@pytest.mark.parametrize(
+    ("pricing", "total_tokens", "expected"),
+    [
+        ({"input_cost_per_query": 0.002}, 42, 0.002),
+        ({"input_cost_per_token": 0.00005}, 42, 0.0021),
+        ({"input_cost_per_query": 0.002, "input_cost_per_token": 0.00005}, 42, 0.0021),
+        ({"input_cost_per_query": 0.002, "input_cost_per_token": 0.00005}, 0, 0.002),
+    ],
+)
+def test_hosted_vllm_rerank_logging_charges_the_deployment_price(
+    pricing: dict[str, float], total_tokens: int, expected: float
+) -> None:
+    model: Final = "hosted_vllm/test-rerank-deployment-price"
+    logger: Final = Logging(
+        model=model,
+        messages=[],
+        stream=False,
+        call_type="arerank",
+        start_time=datetime.datetime(2025, 1, 1, tzinfo=datetime.timezone.utc),
+        litellm_call_id="rerank-deployment-price",
+        function_id="rerank-deployment-price",
+    )
+    logger.update_environment_variables(
+        litellm_params={"metadata": {"model_info": pricing}}, optional_params={}, custom_llm_provider="hosted_vllm"
+    )
+    response: Final = RerankResponse(
+        id="rerank-deployment-price",
+        results=[],
+        meta={"billed_units": {"search_units": 1, "total_tokens": total_tokens}},
+    )
+
+    assert logger.response_cost_calculator(response) == pytest.approx(expected)
+
+
 def _provider_usage_rerank(usage: Mapping[str, object] | None) -> RerankResponse:
     return RerankResponse(
         id="rerank-cost-test", results=[], meta={"billed_units": {"search_units": _SEARCH_UNITS}}, usage=usage

@@ -590,6 +590,13 @@ def cost_per_token(
         return response_cost[0], response_cost[1]
 
     if requested_model_info_override is not None:
+        if call_type in _RERANK_CALL_TYPES:
+            return rerank_cost(
+                model=model,
+                custom_llm_provider=custom_llm_provider,
+                billed_units=rerank_billed_units,
+                model_info=requested_model_info_override,
+            )
         if call_type in ("ocr", "aocr"):
             return ocr_cost(
                 model=model,
@@ -3524,6 +3531,8 @@ def rerank_cost(
     model: str,
     custom_llm_provider: str | None,
     billed_units: RerankBilledUnits | None = None,
+    *,
+    model_info: ModelInfo | None = None,
 ) -> tuple[float, float]:
     """
     Returns
@@ -3531,32 +3540,30 @@ def rerank_cost(
     """
     _, custom_llm_provider, _, _ = litellm.get_llm_provider(model=model, custom_llm_provider=custom_llm_provider)
 
+    config: Final = ProviderConfigManager.get_provider_rerank_config(
+        model=model,
+        api_base=None,
+        present_version_params=[],
+        provider=LlmProviders(custom_llm_provider),
+    )
+    return config.calculate_rerank_cost(
+        model=model,
+        custom_llm_provider=custom_llm_provider,
+        billed_units=billed_units,
+        model_info=model_info if model_info is not None else _rerank_catalog_pricing(model, custom_llm_provider),
+    )
+
+
+def _rerank_catalog_pricing(model: str, custom_llm_provider: str) -> ModelInfo | None:
     try:
-        config: Final = ProviderConfigManager.get_provider_rerank_config(
-            model=model,
-            api_base=None,
-            present_version_params=[],
-            provider=LlmProviders(custom_llm_provider),
+        return ModelInfo(
+            **cached_get_model_info_helper(
+                model=model, custom_llm_provider=custom_llm_provider, preserve_unset_costs=True
+            ),
+            supported_openai_params=None,
         )
-
-        try:
-            model_info: ModelInfo | None = ModelInfo(
-                **cached_get_model_info_helper(
-                    model=model, custom_llm_provider=custom_llm_provider, preserve_unset_costs=True
-                ),
-                supported_openai_params=None,
-            )
-        except Exception:
-            model_info = None
-
-        return config.calculate_rerank_cost(
-            model=model,
-            custom_llm_provider=custom_llm_provider,
-            billed_units=billed_units,
-            model_info=model_info,
-        )
-    except Exception as e:
-        raise e
+    except Exception:  # noqa: BLE001  # an unmapped reranker has no catalog price
+        return None
 
 
 def transcription_cost(model: str, custom_llm_provider: str | None, duration: float) -> tuple[float, float]:
