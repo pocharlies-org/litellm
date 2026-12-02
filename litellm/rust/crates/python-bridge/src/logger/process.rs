@@ -363,17 +363,6 @@ mod tests {
         .unwrap_or(false)
     }
 
-    #[pyfunction]
-    fn sentinel(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-        crate::execution::run_async_value(py, async {
-            tracing::error!(
-                target: "litellm_callbacks_parallel_request_limiter::sentinel",
-                "log sentinel"
-            );
-            Ok(())
-        })
-    }
-
     fn event(level: litellm_tracing::Level, target: &'static str) -> bool {
         let floors = super::Floors::new();
         floors.refresh([20, 40, 10]);
@@ -488,9 +477,6 @@ mod tests {
                 .set_item("warning", wrap_pyfunction!(warning, py).unwrap())
                 .unwrap();
             locals
-                .set_item("sentinel", wrap_pyfunction!(sentinel, py).unwrap())
-                .unwrap();
-            locals
                 .set_item(
                     "may_wait_on_the_runtime",
                     wrap_pyfunction!(may_wait_on_the_runtime, py).unwrap(),
@@ -540,7 +526,6 @@ mod tests {
 import asyncio
 import logging
 import sys
-import time
 sys.path.insert(0, repo_root)
 sys.modules['litellm.rust_bridge._rust'] = rust
 import litellm
@@ -578,18 +563,11 @@ old_curve = litellm.ssl_ecdh_curve
 old_unraisable = sys.unraisablehook
 failures = []
 
-async def queue_sentinel():
-    await sentinel()
+async def drain_background():
+    await asyncio.wait_for(rust.rust_log_lines_delivered(), 10)
 
 def drain():
-    # The queue delivers in order, so the sentinel arriving means every line queued before it did.
-    seen = len(proxy_records.records)
-    asyncio.run(queue_sentinel())
-    deadline = time.monotonic() + 10
-    while len(proxy_records.records) == seen:
-        assert time.monotonic() < deadline, 'queued log lines were never delivered'
-        time.sleep(0.005)
-    assert proxy_records.records[-1].getMessage() == 'log sentinel'
+    asyncio.run(drain_background())
 
 try:
     verbose_logger.handlers = [capture]
@@ -652,7 +630,7 @@ try:
 
     before_limiter = len(capture.records)
     limiter_warning()
-    assert [(r.name, r.getMessage()) for r in proxy_records.records if r.getMessage() != 'log sentinel'] == [
+    assert [(r.name, r.getMessage()) for r in proxy_records.records] == [
         ('LiteLLM Proxy', 'limiter warning')
     ]
     assert capture.records[before_limiter:] == []
