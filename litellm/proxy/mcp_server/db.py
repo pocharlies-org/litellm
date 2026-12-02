@@ -43,6 +43,7 @@ from litellm.proxy.mcp_server.oauth_identity_binding import (
 )
 from litellm.proxy.mcp_server.oauth_utils import (
     build_upstream_oauth2_token_request,
+    oauth_grant_generation,
 )
 from litellm.proxy.utils import PrismaClient
 from litellm.repositories.chunked_in import find_many_in
@@ -256,6 +257,7 @@ class OAuthCredentialPayload(_OAuthCredentialAccessToken, total=False):
     refresh_token: str
     expires_at: str
     connected_at: str
+    grant_id: ReadOnly[str]
     scopes: list[str]
     server_id: str
     needs_scopes: ReadOnly[Sequence[str]]
@@ -1942,7 +1944,7 @@ async def store_user_oauth_credential(
     identity_binding_proof: str | None = None,
     cimd_client_id: str | None = None,
     refreshed_from: str | None = None,
-    refreshed_from_connected_at: str | None = None,
+    refreshed_from_generation: str | None = None,
 ) -> bool:
     """Persist an OAuth2 access token for a user+server pair.
 
@@ -1950,31 +1952,34 @@ async def store_user_oauth_credential(
     ``credential_b64`` column used by BYOK.  A ``"type": "oauth2"`` key
     differentiates it from plain BYOK API keys.
     A refresh writes only to the grant generation observed before the upstream
-    call. Older grants without connected_at use None as the expected value.
+    call. Legacy grants without a generation use None as the expected value.
     """
 
-    expires_at: str | None = None
-    if expires_in is not None:
-        expires_at = (datetime.now(timezone.utc) + timedelta(seconds=expires_in)).isoformat()
+    expires_at: Final = (
+        (datetime.now(timezone.utc) + timedelta(seconds=expires_in)).isoformat() if expires_in is not None else None
+    )
 
-    payload: Final[OAuthCredentialPayload] = {
-        "type": "oauth2",
-        "access_token": access_token,
-        **({"connected_at": datetime.now(timezone.utc).isoformat()} if refreshed_from is None else {}),
-        **({"identity_binding_proof": identity_binding_proof} if identity_binding_proof else {}),
-        **({"cimd_client_id": cimd_client_id} if cimd_client_id else {}),
-    }
-    if refresh_token:
-        payload["refresh_token"] = refresh_token
-    if expires_at:
-        payload["expires_at"] = expires_at
-    if scopes is not None:
-        payload["scopes"] = scopes
+    payload: Final[OAuthCredentialPayload] = _OAUTH_CREDENTIAL_PAYLOAD_ADAPTER.validate_python(
+        {
+            "type": "oauth2",
+            "access_token": access_token,
+            **(
+                {"connected_at": datetime.now(timezone.utc).isoformat(), "grant_id": str(uuid.uuid4())}
+                if refreshed_from is None
+                else {}
+            ),
+            **({"refresh_token": refresh_token} if refresh_token else {}),
+            **({"expires_at": expires_at} if expires_at else {}),
+            **({"scopes": scopes} if scopes is not None else {}),
+            **({"identity_binding_proof": identity_binding_proof} if identity_binding_proof else {}),
+            **({"cimd_client_id": cimd_client_id} if cimd_client_id else {}),
+        }
+    )
 
     if refreshed_from is not None:
         row: Final = await _db_find_user_credential_row(prisma_client, user_id, server_id, use_writer=True)
         return await _store_refreshed_oauth_credential(
-            prisma_client, row, payload, refreshed_from, refreshed_from_connected_at
+            prisma_client, row, payload, refreshed_from, refreshed_from_generation
         )
 
     # Guard against silently overwriting a BYOK credential with an OAuth token.
@@ -2013,18 +2018,19 @@ async def _store_refreshed_oauth_credential(
     row: "prisma_db_models.LiteLLM_MCPUserCredentials | None",
     payload: OAuthCredentialPayload,
     refreshed_from: str,
-    refreshed_from_connected_at: str | None,
+    refreshed_from_generation: str | None,
 ) -> bool:
     grant: Final = None if row is None else decode_oauth_payload(row.credential_b64)
     if row is None or grant is None:
         return False
-    if (grant.get("refresh_token"), grant.get("connected_at")) != (refreshed_from, refreshed_from_connected_at):
+    if (grant.get("refresh_token"), oauth_grant_generation(grant)) != (refreshed_from, refreshed_from_generation):
         return False
     refreshed: Final[OAuthCredentialPayload] = _OAUTH_CREDENTIAL_PAYLOAD_ADAPTER.validate_python(
         {
             **payload,
             "refresh_token": payload.get("refresh_token") or refreshed_from,
             **({"connected_at": grant["connected_at"]} if "connected_at" in grant else {}),
+            **({"grant_id": grant["grant_id"]} if "grant_id" in grant else {}),
             **({"needs_scopes": grant["needs_scopes"]} if "needs_scopes" in grant else {}),
         }
     )
@@ -2038,7 +2044,7 @@ async def _store_refreshed_oauth_credential(
     if latest is None or latest.credential_b64 == row.credential_b64:
         return False
     return await _store_refreshed_oauth_credential(
-        prisma_client, latest, payload, refreshed_from, refreshed_from_connected_at
+        prisma_client, latest, payload, refreshed_from, refreshed_from_generation
     )
 
 
@@ -2078,8 +2084,9 @@ async def get_user_oauth_credential(
     server_id: str,
     *,
     use_writer: bool = False,
+    include_invalidated: bool = False,
 ) -> OAuthCredentialPayload | None:
-    """Return the decoded OAuth2 payload dict for a user+server pair, or None."""
+    """Return the decoded OAuth2 payload for a user+server pair, hiding invalidated grants by default."""
 
     row: Final = await _db_find_user_credential_row(prisma_client, user_id, server_id, use_writer=use_writer)
     if row is None:
@@ -2087,7 +2094,92 @@ async def get_user_oauth_credential(
     decoded: Final = _decode_user_credential(row.credential_b64)
     if decoded is None:
         _warn_undecryptable_credential(user_id, server_id)
-    return _parse_oauth_payload(decoded)
+    payload: Final = _parse_oauth_payload(decoded)
+    if payload is not None and not include_invalidated and not payload.get("access_token"):
+        return None
+    return payload
+
+
+_INVALIDATE_COMPARE_AND_SWAP_ATTEMPTS: Final = 3
+
+
+async def invalidate_user_oauth_credential_if_grant_matches(
+    prisma_client: PrismaClient,
+    user_id: str,
+    server_id: str,
+    access_token: str,
+    refresh_token: str | None,
+    grant_generation: str | None,
+) -> bool:
+    for _attempt in range(_INVALIDATE_COMPARE_AND_SWAP_ATTEMPTS):
+        invalidated = await _compare_and_invalidate_user_oauth_credential(
+            prisma_client, user_id, server_id, access_token, refresh_token, grant_generation
+        )
+        if invalidated is not None:
+            return invalidated
+    return False
+
+
+async def _compare_and_invalidate_user_oauth_credential(
+    prisma_client: PrismaClient,
+    user_id: str,
+    server_id: str,
+    access_token: str,
+    refresh_token: str | None,
+    grant_generation: str | None,
+) -> bool | None:
+    """``None`` when the row was rewritten between the read and the write, so the caller reads it again."""
+    row: Final = await _db_find_user_credential_row(prisma_client, user_id, server_id, use_writer=True)
+    grant: Final = None if row is None else decode_oauth_payload(row.credential_b64)
+    if row is None or grant is None:
+        return False
+    if (grant.get("access_token"), grant.get("refresh_token"), oauth_grant_generation(grant)) != (
+        access_token,
+        refresh_token,
+        grant_generation,
+    ):
+        return False
+    invalidated: Final = _OAUTH_CREDENTIAL_PAYLOAD_ADAPTER.validate_python({**grant, "access_token": ""})
+    written: Final = await _user_credential_actions(prisma_client).update_many(
+        where={"user_id": user_id, "server_id": server_id, "credential_b64": row.credential_b64},
+        data={"credential_b64": encrypt_value_helper(json.dumps(invalidated))},
+    )
+    return True if written > 0 else None
+
+
+# A refresh can rewrite the row between the read and the guarded delete; reread and try again.
+_REVOKE_COMPARE_AND_DELETE_ATTEMPTS: Final = 3
+
+
+async def delete_user_oauth_credential_if_grant_matches(
+    prisma_client: PrismaClient,
+    user_id: str,
+    server_id: str,
+    grant_generation: str | None,
+) -> Literal["deleted", "missing", "changed"]:
+    for _attempt in range(_REVOKE_COMPARE_AND_DELETE_ATTEMPTS):
+        outcome = await _compare_and_delete_user_oauth_credential(prisma_client, user_id, server_id, grant_generation)
+        if outcome != "rewritten":
+            return outcome
+    return "changed"
+
+
+async def _compare_and_delete_user_oauth_credential(
+    prisma_client: PrismaClient,
+    user_id: str,
+    server_id: str,
+    grant_generation: str | None,
+) -> Literal["deleted", "missing", "changed", "rewritten"]:
+    row: Final = await _db_find_user_credential_row(prisma_client, user_id, server_id, use_writer=True)
+    grant: Final = None if row is None else decode_oauth_payload(row.credential_b64)
+    if row is None or grant is None:
+        return "missing"
+    if oauth_grant_generation(grant) != grant_generation:
+        return "changed"
+    deleted: Final = await _user_credential_actions(prisma_client).delete_many(
+        where={"user_id": user_id, "server_id": server_id, "credential_b64": row.credential_b64}
+    )
+    return "deleted" if deleted > 0 else "rewritten"
 
 
 async def record_oauth_scope_refusal(prisma_client: PrismaClient, user_id: str, server_id: str, scope: str) -> None:
@@ -2122,21 +2214,16 @@ async def _record_oauth_scope_refusal(
     latest_grant: Final = None if latest is None else decode_oauth_payload(latest.credential_b64)
     if latest is None or latest_grant is None or latest.credential_b64 == row.credential_b64:
         return
-    connected_at: Final = grant.get("connected_at")
-    same_grant: Final = (
-        latest_grant.get("connected_at") == connected_at
-        if connected_at
-        else {key: value for key, value in latest_grant.items() if key != "needs_scopes"}
-        == {key: value for key, value in grant.items() if key != "needs_scopes"}
-    )
-    if same_grant:
+    if oauth_grant_generation(latest_grant) == oauth_grant_generation(grant):
         await _record_oauth_scope_refusal(prisma_client, latest, scope)
 
 
 def _server_user_credential_item(
     row: "prisma_db_models.LiteLLM_MCPUserCredentials",
-) -> MCPServerUserCredentialListItem:
+) -> MCPServerUserCredentialListItem | None:
     oauth_payload: Final = decode_oauth_payload(row.credential_b64)
+    if oauth_payload is not None and not oauth_payload.get("access_token"):
+        return None
     if oauth_payload is None:
         return MCPServerUserCredentialListItem(
             user_id=row.user_id,
@@ -2161,7 +2248,7 @@ async def list_server_user_credentials(
         prisma_client,
         {"server_id": server_id},
     )
-    return tuple(_server_user_credential_item(row) for row in rows)
+    return tuple(item for row in rows if (item := _server_user_credential_item(row)) is not None)
 
 
 async def list_user_oauth_credentials(
@@ -2177,7 +2264,7 @@ async def list_user_oauth_credentials(
         if decoded is None:
             _warn_undecryptable_credential(user_id, row.server_id)
         payload = _parse_oauth_payload(decoded)
-        if payload is None:
+        if payload is None or not payload.get("access_token"):
             continue
         payload["server_id"] = row.server_id
         results.append(payload)
@@ -2305,7 +2392,6 @@ async def refresh_user_oauth_token(
             return None
 
     refresh_token: Final[str | None] = cred.get("refresh_token")
-    connected_at: Final = cred.get("connected_at")
     token_url: Final[str | None] = getattr(server, "effective_token_url", None) or getattr(server, "token_url", None)
     server_id: Final[str] = getattr(server, "server_id", "")
     client_id: Final[str | None] = getattr(server, "client_id", None)
@@ -2402,7 +2488,7 @@ async def refresh_user_oauth_token(
         cimd_client_id=cred.get("cimd_client_id"),
         skip_byok_guard=True,  # Row is already OAuth2; skip the extra find_unique check
         refreshed_from=refresh_token,
-        refreshed_from_connected_at=connected_at,
+        refreshed_from_generation=oauth_grant_generation(cred),
     )
 
     if stored is False:

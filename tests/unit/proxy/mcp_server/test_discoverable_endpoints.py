@@ -91,6 +91,26 @@ async def test_vendor_credential_state_agrees_with_egress_token_resolution(monke
     assert connect == ("present" if egress_has_token else "absent")
 
 
+async def test_reconnecting_after_a_dead_grant_keeps_the_scopes_it_had(monkeypatch: pytest.MonkeyPatch) -> None:
+    from litellm.proxy.mcp_server import db as mcp_db
+    from litellm.proxy.mcp_server import discoverable_endpoints
+
+    dead_grant: Final = {**_stored_grant(access_token="", refresh_token="dead-refresh"), "scopes": ["read", "write"]}
+
+    async def read(
+        _prisma: object, _user_id: str, _server_id: str, *, include_invalidated: bool = False
+    ) -> dict[str, object] | None:
+        return dead_grant if include_invalidated else None
+
+    monkeypatch.setattr("litellm.proxy.proxy_server.prisma_client", MagicMock())
+    monkeypatch.setattr(mcp_db, "get_user_oauth_credential", read)
+    server: Final = MagicMock(server_id="server-1", authorization_server_metadata=None)
+
+    granted: Final = await discoverable_endpoints._managed_authorization_scope(MagicMock(), server, "read", "user-1")
+
+    assert (set((granted[0] or "").split()), granted[1]) == ({"read", "write"}, "user-1")
+
+
 # Fixture to mock IP address check for all MCP tests
 # This prevents tests from failing due to IP-based access control
 @pytest.fixture(autouse=True)
@@ -5634,7 +5654,7 @@ async def test_authorize_bridge_relay_passes_client_params_verbatim(auth_type_va
     assert query["code_challenge"] == ["chal"]
     assert query["code_challenge_method"] == ["S256"]
     assert "litellm.example.com" not in location
-    assert "set-cookie" not in {key.lower() for key in response.headers.keys()}
+    assert "set-cookie" not in response.headers
 
 
 @pytest.mark.asyncio
@@ -8532,7 +8552,9 @@ async def test_resolve_active_litellm_key_rejects_blocked_key(proxy_globals, rus
 
 
 @pytest.mark.asyncio
-async def test_resolve_active_litellm_key_fails_closed_on_malformed_expiry(proxy_globals, rust_auth_stores: RustAuthStores):
+async def test_resolve_active_litellm_key_fails_closed_on_malformed_expiry(
+    proxy_globals, rust_auth_stores: RustAuthStores
+):
     """A key whose stored expires string does not parse must fail closed to no-hash (the mint then
     returns invalid_request), not surface an unhandled 500. The active-state check runs outside the
     resolver's try, so it must be total over a bad expires rather than letting datetime.fromisoformat
@@ -8589,7 +8611,9 @@ async def test_resolve_active_litellm_key_db_outage_is_unavailable(proxy_globals
 
 
 @pytest.mark.asyncio
-async def test_resolve_active_litellm_key_permanent_engine_fault_is_faulted(proxy_globals, rust_auth_stores: RustAuthStores):
+async def test_resolve_active_litellm_key_permanent_engine_fault_is_faulted(
+    proxy_globals, rust_auth_stores: RustAuthStores
+):
     """A query engine that is missing or version-skewed cannot resolve any key until the deployment is
     repaired, so the resolver reports "faulted" (still statused 503 by the mint) rather than "unavailable",
     whose wording promises the outage is transient and asks the client to retry."""
@@ -8601,7 +8625,9 @@ async def test_resolve_active_litellm_key_permanent_engine_fault_is_faulted(prox
         _resolve_active_litellm_key,
     )
 
-    rust_auth_stores.key.rows[hash_token("sk-during-engine-fault")] = BinaryNotFoundError("query engine binary not found")
+    rust_auth_stores.key.rows[hash_token("sk-during-engine-fault")] = BinaryNotFoundError(
+        "query engine binary not found"
+    )
 
     proxy_globals.user_api_key_cache = UserApiKeyCache()
     proxy_globals.prisma_client = object()
@@ -12835,9 +12861,7 @@ def test_lazymcp_protected_resource_routes_work_from_cold_proxy_start(monkeypatc
     assert loaded_before == set()
     assert discovery_route_paths_before == ()
     assert len(discovery_route_paths_after) == len(set(discovery_route_paths_after))
-    assert loaded_lazy_modules(cold_app) <= (
-        loaded_before | {"litellm.proxy.mcp_server.discoverable_endpoints"}
-    )
+    assert loaded_lazy_modules(cold_app) <= (loaded_before | {"litellm.proxy.mcp_server.discoverable_endpoints"})
     assert "litellm.proxy.lazymcp_routes" not in loaded_lazy_modules(cold_app)
 
 
@@ -15198,6 +15222,7 @@ async def test_token_route_preserves_saved_cimd_grant_after_origin_change(
         "database_missing",
         "database_outage",
         "static_client",
+        "invalidated",
         "anonymous",
     ],
 )
@@ -15217,6 +15242,7 @@ async def test_saved_refresh_metadata_is_bound_to_the_callers_stored_grant(
     grant: Final = "alice-refresh-\u00e9" if state == "unicode_grant" else "alice-refresh"
     database: Final = MagicMock()
     table: Final = database.db.litellm_mcpusercredentials
+    database.writer_db = database.db
     table.find_unique = AsyncMock(return_value=None)
     table.upsert = AsyncMock()
     monkeypatch.setattr(proxy_server, "prisma_client", database)
@@ -15228,6 +15254,12 @@ async def test_saved_refresh_metadata_is_bound_to_the_callers_stored_grant(
         refresh_token=None if state == "missing_refresh" else grant,
         cimd_client_id=identity,
     )
+    if state == "invalidated":
+        saved: Final = db.decode_oauth_payload(table.upsert.call_args.kwargs["data"]["create"]["credential_b64"])
+        assert saved is not None
+        table.upsert.call_args.kwargs["data"]["create"]["credential_b64"] = db.encrypt_value_helper(
+            json.dumps({**saved, "access_token": ""})
+        )
     table.find_unique.reset_mock()
     table.find_unique.return_value = (
         None
@@ -15245,7 +15277,7 @@ async def test_saved_refresh_metadata_is_bound_to_the_callers_stored_grant(
         None if state == "anonymous" else "alice",
         "foreign-refresh" if state == "foreign_refresh" else grant,
     )
-    if state in ("matching", "unicode_grant", "static_client"):
+    if state in ("matching", "unicode_grant", "static_client", "invalidated"):
         assert resolved is not None and resolved["cimd_client_id"] == identity
         assert resolved["refresh_token"] == grant
     else:
@@ -15754,7 +15786,14 @@ async def test_managed_scope_code_cannot_cross_oauth_boundaries(jwt_oauth_identi
 )
 @pytest.mark.parametrize("replacement_grant", [False, True])
 async def test_managed_refresh_retains_only_the_actual_grant(
-    jwt_oauth_identity, monkeypatch, respx_mock, server_scopes, scope, requested_scope, expected, replacement_grant: bool
+    jwt_oauth_identity,
+    monkeypatch,
+    respx_mock,
+    server_scopes,
+    scope,
+    requested_scope,
+    expected,
+    replacement_grant: bool,
 ):
     import httpx
 
@@ -15775,6 +15814,7 @@ async def test_managed_refresh_retains_only_the_actual_grant(
                 "access_token": "old-access",
                 "refresh_token": "owner-refresh",
                 "connected_at": "2026-01-01T00:00:00Z",
+                "grant_id": "old-generation",
                 "scopes": ["tools.read", "tools.write"],
                 "needs_scopes": ["gist"],
             }
@@ -15799,7 +15839,8 @@ async def test_managed_refresh_retains_only_the_actual_grant(
                         "type": "oauth2",
                         "access_token": "signed-in",
                         "refresh_token": "owner-refresh",
-                        "connected_at": "2026-01-02T00:00:00Z",
+                        "connected_at": "2026-01-01T00:00:00Z",
+                        "grant_id": "new-generation",
                     }
                 )
             )
@@ -15836,6 +15877,7 @@ async def test_managed_refresh_retains_only_the_actual_grant(
         saved = db.decode_oauth_payload(table.update_many.call_args.kwargs["data"]["credential_b64"])
         assert saved is not None and saved.get("scopes") == expected
         assert saved["needs_scopes"] == ["gist"]
+        assert saved["grant_id"] == "old-generation"
     assert upstream.call_count == 1
     from urllib.parse import parse_qs
 

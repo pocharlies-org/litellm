@@ -190,7 +190,7 @@
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/pricing/catalog-v1.json"
   ],
   "native": {
-    "module": "litellm.rust_bridge._native",
+    "module": "litellm.rust_bridge._rust",
     "callable_exports": [
       "completion",
       "acompletion",

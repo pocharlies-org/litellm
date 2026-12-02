@@ -16,7 +16,10 @@ SOURCES: Final = (
     "LICENSE",
     "litellm/extensions/staticduo-litellm",
 )
-PROXY_SOURCES: Final = ("litellm/proxy/auth/public_key.pem",)
+PROXY_SOURCES: Final = (
+    "litellm/proxy/auth/public_key.pem",
+    "litellm/litellm_core_utils/tokenizers/anthropic_tokenizer.json",
+)
 
 IN_TREE_RUST_PATH: Final = "../../rust/"
 

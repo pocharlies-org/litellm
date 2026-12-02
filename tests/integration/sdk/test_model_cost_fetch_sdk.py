@@ -34,7 +34,7 @@ from litellm.litellm_core_utils.get_model_cost_map import (
     refetch_model_cost_map,
 )
 from litellm.litellm_core_utils.model_cost_table import publish
-from litellm.rust_bridge._native import CostMapRefreshStop
+from litellm.rust_bridge._rust import CostMapRefreshStop
 from tests.test_litellm_rust.support.child_interpreter import run_child_interpreter
 
 FALLBACK_GENERALIZATIONS_KEY: Final = "fallback_generalizations"
@@ -382,7 +382,7 @@ def test_importing_litellm_with_a_remote_source_leaves_the_process_free_to_fork(
     script: Final = f"""
 import os
 import litellm
-from litellm.rust_bridge._native import process_state_started, reserve_process_for_forking
+from litellm.rust_bridge._rust import process_state_started, reserve_process_for_forking
 {_AWAIT_REFRESH}
 assert "lit-fork-model" in litellm.model_cost
 assert not process_state_started()
@@ -614,7 +614,7 @@ def test_a_process_forked_while_the_remote_map_downloads_refreshes_its_own_copy(
 import os
 import urllib.request
 import litellm
-from litellm.rust_bridge._native import reserve_process_for_forking
+from litellm.rust_bridge._rust import reserve_process_for_forking
 reserve_process_for_forking()
 pid = os.fork()
 if pid == 0:
@@ -642,7 +642,7 @@ assert os.waitstatus_to_exitcode(status) == 0
 def test_register_model_leaves_the_native_runtime_unstarted() -> None:
     script: Final = """
 import litellm
-from litellm.rust_bridge._native import process_state_started
+from litellm.rust_bridge._rust import process_state_started
 litellm.register_model({"lit-fork-safe-model": {"input_cost_per_token": 1e-06, "litellm_provider": "openai"}})
 assert litellm.model_cost["lit-fork-safe-model"]["input_cost_per_token"] == 1e-06
 assert not process_state_started()
@@ -1030,7 +1030,7 @@ def test_register_model_from_a_url_registers_the_served_rows_without_the_fallbac
     assert server.requests == 1
     assert litellm.model_cost["lit-url-model"]["input_cost_per_token"] == 4e-06
     assert FALLBACK_GENERALIZATIONS_KEY not in litellm.model_cost
-    expected_keys: Final = [*model_cost_inputs.loaded(), "lit-url-model"]
+    expected_keys: Final = [*model_cost_inputs.installed_table(), "lit-url-model"]
     assert model_cost_inputs.registered_keys() == expected_keys
 
 
@@ -1069,7 +1069,7 @@ def test_register_model_from_a_url_that_fails_registers_nothing(reply: _Reply):
     with _serving(reply) as server:
         litellm.register_model(server.url)
 
-    expected_keys: Final = list(model_cost_inputs.loaded())
+    expected_keys: Final = list(model_cost_inputs.installed_table())
     assert model_cost_inputs.registered_keys() == expected_keys
 
 

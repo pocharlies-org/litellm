@@ -67,6 +67,14 @@ _GOOGLE_OFFLINE_ACCESS_PARAMS: Final = GOOGLE_REFRESH_TOKEN_PARAMS
 _warned_invalid_proxy_base_url: str | None = None
 
 
+def oauth_grant_generation(credential: Mapping[str, object]) -> str | None:
+    grant_id: Final = credential.get("grant_id")
+    if isinstance(grant_id, str) and grant_id:
+        return grant_id
+    connected_at: Final = credential.get("connected_at")
+    return connected_at if isinstance(connected_at, str) else None
+
+
 def _oauth_invalid_request(
     error_description: str,
     *,
