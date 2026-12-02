@@ -121,6 +121,7 @@ from litellm.proxy.mcp_server.oauth_utils import (
     get_request_base_url,
     needs_cimd_discovery,
     oauth_client_registration_matches,
+    oauth_grant_generation,
     resolve_upstream_resource,
     validate_trusted_redirect_uri,
     well_known_root_suffix,
@@ -709,7 +710,7 @@ async def _store_per_user_token_server_side(
     cimd_client_id: str | None = None,
     requested_scope: str | None = None,
     refreshed_from: str | None = None,
-    refreshed_from_connected_at: str | None = None,
+    refreshed_from_generation: str | None = None,
 ) -> None:
     """Persist the OAuth token server-side and warm the Redis cache.
 
@@ -758,7 +759,7 @@ async def _store_per_user_token_server_side(
             identity_binding_proof=identity_binding_proof,
             **({"cimd_client_id": cimd_client_id} if cimd_client_id is not None else {}),
             **(
-                {"refreshed_from": refreshed_from, "refreshed_from_connected_at": refreshed_from_connected_at}
+                {"refreshed_from": refreshed_from, "refreshed_from_generation": refreshed_from_generation}
                 if refreshed_from is not None
                 else {}
             ),
@@ -1074,7 +1075,7 @@ async def _managed_authorization_scope(
         else None
     )
     prior_grant: Final = (
-        await get_user_oauth_credential(prisma_client, scope_user_id, server.server_id)
+        await get_user_oauth_credential(prisma_client, scope_user_id, server.server_id, include_invalidated=True)
         if scope_user_id and prisma_client is not None
         else None
     )
@@ -1277,7 +1278,9 @@ async def _saved_refresh_credential(
     if proxy_server.prisma_client is None:
         return None
     try:
-        credential: Final = await get_user_oauth_credential(proxy_server.prisma_client, user_id, server.server_id)
+        credential: Final = await get_user_oauth_credential(
+            proxy_server.prisma_client, user_id, server.server_id, use_writer=True, include_invalidated=True
+        )
     except Exception:  # noqa: BLE001  # optional storage must not prevent a caller-owned OAuth exchange
         return None
     if credential is None:
@@ -1602,7 +1605,7 @@ async def exchange_token_with_server(
                         requested_scope=requested_scope,
                         **({"refreshed_from": refresh_token} if grant_type == "refresh_token" else {}),
                         **(
-                            {"refreshed_from_connected_at": refresh_credential.get("connected_at")}
+                            {"refreshed_from_generation": oauth_grant_generation(refresh_credential)}
                             if refresh_credential is not None
                             else {}
                         ),

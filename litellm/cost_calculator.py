@@ -82,7 +82,7 @@ from litellm.litellm_core_utils.redact_messages import should_redact_message_log
 from litellm.litellm_core_utils.service_tier_utils import GEMINI_TRAFFIC_TYPE_SERVICE_TIERS
 from litellm.llms.base_llm.search.transformation import SearchResponse
 from litellm.responses.utils import ResponseAPILoggingUtils
-from litellm.rust_bridge._native import NativeReceipt, billable_service_tier
+from litellm.rust_bridge._rust import RustReceipt, billable_service_tier
 from litellm.types.agents import LiteLLMSendMessageResponse
 from litellm.types.decisions import (
     DecisionsResponse,
@@ -590,6 +590,13 @@ def cost_per_token(
         return response_cost[0], response_cost[1]
 
     if requested_model_info_override is not None:
+        if call_type in _RERANK_CALL_TYPES:
+            return rerank_cost(
+                model=model,
+                custom_llm_provider=custom_llm_provider,
+                billed_units=rerank_billed_units,
+                model_info=requested_model_info_override,
+            )
         if call_type in ("ocr", "aocr"):
             return ocr_cost(
                 model=model,
@@ -1454,6 +1461,10 @@ def _extract_service_tier(source: object) -> str | None:
     return None
 
 
+def _no_usage(_key: str, /) -> None:
+    return None
+
+
 def get_usage_object(
     completion_response: object,
 ) -> Usage | None:
@@ -1462,7 +1473,7 @@ def get_usage_object(
         (
             completion_response.get("usage")
             if isinstance(completion_response, dict)
-            else getattr(completion_response, "get", lambda x: None)("usage")
+            else getattr(completion_response, "get", _no_usage)("usage")
         ),
     )
 
@@ -1484,7 +1495,9 @@ def get_usage_object(
         and ResponseAPILoggingUtils.is_response_api_usage(usage_obj)
     ):
         return ResponseAPILoggingUtils.transform_response_api_usage_to_chat_usage(usage_obj)
-    elif TranscriptionUsageObjectTransformation.is_transcription_usage_object(usage_obj):
+    elif isinstance(usage_obj, BaseModel) and TranscriptionUsageObjectTransformation.is_transcription_usage_object(
+        usage_obj
+    ):
         return TranscriptionUsageObjectTransformation.transform_transcription_usage_object(
             cast(
                 TranscriptionUsageDurationObject | TranscriptionUsageTokensObject,
@@ -2188,7 +2201,7 @@ def rust_priced_cost(
 
 def store_receipt_breakdown(
     litellm_logging_obj: LitellmLoggingObject | None,
-    receipt: NativeReceipt,
+    receipt: RustReceipt,
     service_tier: str | None,
     data_residency: str | None,
     vertex_location: str | None,
@@ -3518,6 +3531,8 @@ def rerank_cost(
     model: str,
     custom_llm_provider: str | None,
     billed_units: RerankBilledUnits | None = None,
+    *,
+    model_info: ModelInfo | None = None,
 ) -> tuple[float, float]:
     """
     Returns
@@ -3525,27 +3540,30 @@ def rerank_cost(
     """
     _, custom_llm_provider, _, _ = litellm.get_llm_provider(model=model, custom_llm_provider=custom_llm_provider)
 
+    config: Final = ProviderConfigManager.get_provider_rerank_config(
+        model=model,
+        api_base=None,
+        present_version_params=[],
+        provider=LlmProviders(custom_llm_provider),
+    )
+    return config.calculate_rerank_cost(
+        model=model,
+        custom_llm_provider=custom_llm_provider,
+        billed_units=billed_units,
+        model_info=model_info if model_info is not None else _rerank_catalog_pricing(model, custom_llm_provider),
+    )
+
+
+def _rerank_catalog_pricing(model: str, custom_llm_provider: str) -> ModelInfo | None:
     try:
-        config: Final = ProviderConfigManager.get_provider_rerank_config(
-            model=model,
-            api_base=None,
-            present_version_params=[],
-            provider=LlmProviders(custom_llm_provider),
+        return ModelInfo(
+            **cached_get_model_info_helper(
+                model=model, custom_llm_provider=custom_llm_provider, preserve_unset_costs=True
+            ),
+            supported_openai_params=None,
         )
-
-        try:
-            model_info: ModelInfo | None = litellm.get_model_info(model=model, custom_llm_provider=custom_llm_provider)
-        except Exception:
-            model_info = None
-
-        return config.calculate_rerank_cost(
-            model=model,
-            custom_llm_provider=custom_llm_provider,
-            billed_units=billed_units,
-            model_info=model_info,
-        )
-    except Exception as e:
-        raise e
+    except Exception:  # noqa: BLE001  # an unmapped reranker has no catalog price
+        return None
 
 
 def transcription_cost(model: str, custom_llm_provider: str | None, duration: float) -> tuple[float, float]:

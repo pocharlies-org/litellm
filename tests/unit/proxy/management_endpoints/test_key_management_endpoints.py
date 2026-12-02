@@ -115,7 +115,7 @@ from litellm.proxy.management_endpoints.key_management_endpoints import (
 from litellm.proxy.proxy_server import app, budget_windows_absent_cache_key
 from litellm.redis.stores.auth_cache import AuthObject
 from litellm.redis.stores.cache_invalidation import PythonCaches
-from litellm.rust_bridge._native import NativeRedisStoreError
+from litellm.rust_bridge._rust import RedisStoreError
 
 
 @pytest.mark.parametrize("value", ("false", 0, 1, [], {}))
@@ -168,6 +168,7 @@ from litellm.types.proxy.management_endpoints.key_management_endpoints import (
     BulkUpdateKeyResponse,
     CustomKeyPolicyRequest,
 )
+from litellm.types.proxy.management_endpoints.ui_sso import LiteLLM_UpperboundKeyGenerateParams
 from litellm.types.utils import CredentialItem
 from tests.unit.proxy.management_endpoints.jwt_key_mapping_doubles import (
     CascadingJWTMappingTable,
@@ -8118,6 +8119,24 @@ async def test_bulk_update_keys_explicit_null_still_clears_the_field(monkeypatch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["max_budget", "budget_duration"])
+async def test_bulk_update_keys_explicit_null_cannot_remove_a_capped_limit(
+    monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    monkeypatch.setattr(
+        litellm,
+        "upperbound_key_generate_params",
+        LiteLLM_UpperboundKeyGenerateParams(max_budget=500.0, budget_duration="60d", tpm_limit=1000),
+    )
+    response, prisma = await _run_bulk_update_on_one_key(monkeypatch, {field: None})
+
+    assert response.successful_updates == []
+    assert [update.key for update in response.failed_updates] == [_BULK_UPDATE_TOKEN]
+    assert f"{field} cannot be removed" in response.failed_updates[0].failed_reason
+    prisma.update_data.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("item_payload", "expected_changes"),
     [
@@ -13916,6 +13935,65 @@ def test_enforce_upperbound_allows_within_limit_on_update(monkeypatch):
     assert data.max_budget == 5.0
 
 
+_CAPS_ON_EVERY_FIELD: Final = LiteLLM_UpperboundKeyGenerateParams(
+    duration="2h",
+    max_budget=100.0,
+    max_parallel_requests=10,
+    tpm_limit=1000,
+    rpm_limit=100,
+    budget_duration="60d",
+)
+_KEY_STORING_EVERY_LIMIT: Final = LiteLLM_VerificationToken(
+    token="hashed-limited",
+    expires=datetime(2099, 1, 1, tzinfo=timezone.utc),
+    max_budget=10.0,
+    max_parallel_requests=5,
+    tpm_limit=100,
+    rpm_limit=10,
+    budget_duration="30d",
+)
+_CAPPED_KEY_FIELDS: Final = (
+    "duration",
+    "max_budget",
+    "max_parallel_requests",
+    "tpm_limit",
+    "rpm_limit",
+    "budget_duration",
+)
+
+
+@pytest.mark.parametrize("field", _CAPPED_KEY_FIELDS)
+def test_enforce_upperbound_rejects_null_removing_a_stored_capped_limit(
+    monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    monkeypatch.setattr(litellm, "upperbound_key_generate_params", _CAPS_ON_EVERY_FIELD)
+
+    with pytest.raises(HTTPException) as exc_info:
+        _enforce_upperbound_key_params(
+            UpdateKeyRequest(key="sk-test", **{field: None}),
+            fill_defaults=False,
+            existing_key_row=_KEY_STORING_EVERY_LIMIT,
+        )
+
+    cap: Final = getattr(_CAPS_ON_EVERY_FIELD, field)
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == {"error": f"{field} cannot be removed, max limit set in config - max_value={cap}"}
+
+
+@pytest.mark.parametrize("field", _CAPPED_KEY_FIELDS)
+def test_enforce_upperbound_allows_null_on_a_field_with_no_cap(monkeypatch: pytest.MonkeyPatch, field: str) -> None:
+    monkeypatch.setattr(
+        litellm,
+        "upperbound_key_generate_params",
+        _CAPS_ON_EVERY_FIELD.model_copy(update={field: None}),
+    )
+    data: Final = UpdateKeyRequest(key="sk-test", **{field: None})
+
+    _enforce_upperbound_key_params(data, fill_defaults=False, existing_key_row=_KEY_STORING_EVERY_LIMIT)
+
+    assert getattr(data, field) is None
+
+
 def test_enforce_upperbound_duration_over_limit(monkeypatch):
     """Test that duration exceeding upperbound is rejected."""
     import litellm
@@ -15710,9 +15788,8 @@ class TestAllowedRoutesCallerPermission:
     @pytest.mark.asyncio
     async def test_non_admin_regenerate_key_allowed_routes_rejected_before_enterprise_gate(self):
         """`regenerate_key_fn` runs `_check_allowed_routes_caller_permission`
-        before the `premium_user` check, so a non-premium proxy still returns
-        the allowed_routes rejection (403) rather than the enterprise-license
-        error (500) when a non-admin sends `allowed_routes`."""
+        before the `premium_user` check, so the 403 names `allowed_routes`
+        when a non-admin sends that field to a non-premium proxy."""
         from litellm.proxy._types import RegenerateKeyRequest
         from litellm.proxy.management_endpoints.key_management_endpoints import (
             regenerate_key_fn,
@@ -16877,9 +16954,6 @@ async def test_regenerate_user_id_rebind_guard(
 
 @pytest.mark.asyncio
 async def test_regenerate_premium_gate_requires_actual_master_key():
-    # ``regenerate_key_fn``'s decorator wraps the underlying ValueError
-    # into a ProxyException with empty ``message``. The exception type
-    # alone confirms the premium gate fired.
     from litellm.proxy._types import RegenerateKeyRequest
     from litellm.proxy.management_endpoints.key_management_endpoints import (
         regenerate_key_fn,
@@ -16891,13 +16965,15 @@ async def test_regenerate_premium_gate_requires_actual_master_key():
         patch("litellm.proxy.proxy_server.premium_user", False),
         patch("litellm.proxy.proxy_server.master_key", "sk-the-real-master-key"),
         patch("litellm.proxy.proxy_server.prisma_client", AsyncMock()),
-        pytest.raises((ValueError, HTTPException, ProxyException)),
+        pytest.raises(ProxyException) as exc,
     ):
         await regenerate_key_fn(
             key="sk-not-master",
             data=data,
             user_api_key_dict=_non_admin_user_api_key_dict(),
         )
+    assert int(exc.value.code) == 403
+    assert "Regenerating Virtual Keys is an Enterprise feature" in str(exc.value.message)
 
 
 @pytest.mark.asyncio
@@ -19232,9 +19308,8 @@ async def test_regenerate_key_non_admin_permissions_explicit_empty_rejected(monk
 @pytest.mark.asyncio
 async def test_regenerate_key_non_admin_permissions_rejected_before_enterprise_gate(monkeypatch):
     """`regenerate_key_fn` runs `_check_permissions_caller_permission`
-    before the `premium_user` check, so a non-premium proxy still returns
-    the permissions rejection (403) rather than the enterprise-license
-    error (500) when a non-admin sends `permissions`."""
+    before the `premium_user` check, so the 403 names `permissions`
+    when a non-admin sends that field to a non-premium proxy."""
     from litellm.proxy._types import RegenerateKeyRequest
     from litellm.proxy.management_endpoints.key_management_endpoints import (
         regenerate_key_fn,
@@ -24428,7 +24503,7 @@ async def test_invalidate_cached_object_permissions_broadcasts_to_other_workers(
         invalidate_cached_object_permissions,
     )
 
-    user_api_key_cache, _ = shared_cache(FakeAuthCache(fail=NativeRedisStoreError("transport", "redis down")))
+    user_api_key_cache, _ = shared_cache(FakeAuthCache(fail=RedisStoreError("transport", "redis down")))
 
     with patch(
         "litellm.proxy.common_utils.cache_invalidation_pubsub.publish_cache_invalidation",
@@ -25121,6 +25196,26 @@ def spend_permission_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
         lambda: UserAPIKeyAuth(user_role=LitellmUserRoles.PROXY_ADMIN, api_key="sk-admin"),
     )
     return TestClient(proxy_server.app)
+
+
+@pytest.mark.parametrize(
+    ("route", "body"),
+    (
+        ("/key/regenerate", {"key": "sk-ordinary-virtual-key"}),
+        ("/key/sk-ordinary-virtual-key/regenerate", {}),
+    ),
+)
+def test_virtual_key_regeneration_without_enterprise_returns_forbidden(
+    spend_permission_client: TestClient,
+    route: str,
+    body: Mapping[str, str],
+) -> None:
+    response: Final = spend_permission_client.post(route, json=body)
+
+    assert response.status_code == 403, response.text
+    error_message: Final = response.json()["error"]["message"]
+    assert "Regenerating Virtual Keys is an Enterprise feature" in error_message
+    assert CommonProxyErrors.not_premium_user.value in error_message
 
 
 @pytest.mark.parametrize("route", ("/key/generate", "/user/new"))

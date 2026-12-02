@@ -25,19 +25,22 @@ from fastapi import HTTPException
 from mcp import ClientSession, MCPError, ReadResourceResult, Resource
 from mcp.server.context import ServerRequestContext
 from mcp.types import (
-    CallToolRequestParams as MCPCallToolRequestParams,
-)
-from mcp.types import (
     INVALID_PARAMS,
     URL_ELICITATION_REQUIRED,
     CallToolResult,
     GetPromptResult,
+    ListPromptsRequest,
+    ListResourcesRequest,
+    ListResourceTemplatesRequest,
     ListToolsResult,
     PaginatedRequestParams,
     Prompt,
     ResourceTemplate,
     TextContent,
     TextResourceContents,
+)
+from mcp.types import (
+    CallToolRequestParams as MCPCallToolRequestParams,
 )
 from mcp.types import Tool as MCPTool
 from pydantic import AnyUrl, TypeAdapter
@@ -7309,6 +7312,12 @@ class TestMCPServerManager:
             async def fetch(self, user_id: str, server_id: str):
                 return None
 
+            async def peek(self, user_id: str, server_id: str):
+                return None
+
+            async def refresh_now(self, user_id: str, server_id: str, failed_access_token: str):
+                raise NotImplementedError
+
             async def invalidate(self, user_id: str, server_id: str) -> None:
                 self.invalidations.append((user_id, server_id))
 
@@ -7326,6 +7335,12 @@ class TestMCPServerManager:
         class _Store:
             async def fetch(self, user_id: str, server_id: str):
                 return None
+
+            async def peek(self, user_id: str, server_id: str):
+                return None
+
+            async def refresh_now(self, user_id: str, server_id: str, failed_access_token: str):
+                raise NotImplementedError
 
             async def invalidate(self, user_id: str, server_id: str) -> None:
                 return None
@@ -7351,6 +7366,12 @@ class TestMCPServerManager:
             async def fetch(self, user_id: str, server_id: str):
                 return None
 
+            async def peek(self, user_id: str, server_id: str):
+                return None
+
+            async def refresh_now(self, user_id: str, server_id: str, failed_access_token: str):
+                raise NotImplementedError
+
             async def invalidate(self, user_id: str, server_id: str) -> None:
                 raise RuntimeError("redis down")
 
@@ -7374,6 +7395,12 @@ class TestMCPServerManager:
         class _Store:
             async def fetch(self, user_id: str, server_id: str):
                 return None
+
+            async def peek(self, user_id: str, server_id: str):
+                return None
+
+            async def refresh_now(self, user_id: str, server_id: str, failed_access_token: str):
+                raise NotImplementedError
 
             async def invalidate(self, user_id: str, server_id: str) -> None:
                 return None
@@ -12215,6 +12242,35 @@ def _upstream_status_error(status_code: int, challenge: str) -> httpx.HTTPStatus
     return httpx.HTTPStatusError("upstream rejected token", request=request, response=response)
 
 
+def _upstream_refusing(
+    refused_method: str, challenge: str, authorizations: list[str | None]
+) -> Callable[[httpx2.Request], httpx2.Response]:
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        if request.method != "POST":
+            return httpx2.Response(200)
+        payload: Final = json.loads(request.content)
+        if "id" not in payload:
+            return httpx2.Response(202)
+        if payload["method"] == refused_method:
+            authorizations.append(request.headers.get("authorization"))
+            return httpx2.Response(403, headers={"www-authenticate": challenge})
+        initialized: Final = {
+            "protocolVersion": (payload.get("params") or {}).get("protocolVersion"),
+            "capabilities": {"prompts": {}, "resources": {}},
+            "serverInfo": {"name": "upstream", "version": "1"},
+        }
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": payload["id"], "result": initialized})
+
+    return respond
+
+
+async def _outcome(operation: Awaitable[object]) -> object:
+    try:
+        return await operation
+    except Exception as error:
+        return error
+
+
 class TestMCPToolsListAuthSurfacing:
     """Regression: MCP tools/list failures must surface as typed exceptions, never a silent [].
 
@@ -12340,6 +12396,103 @@ class TestMCPToolsListAuthSurfacing:
         assert (exc_info.value.status_code, exc_info.value.www_authenticate) == (403, challenge)
         grant: Final = await db.get_user_oauth_credential(credentials_prisma, "alice", "managed-list")
         assert grant is not None and grant.get("needs_scopes") == note
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("challenge", "note"),
+        [('Bearer error="insufficient_scope", scope="gist"', ["gist"]), ('Bearer realm="upstream"', None)],
+        ids=["insufficient-scope", "other-403"],
+    )
+    @pytest.mark.parametrize(
+        ("refused_method", "operation", "relays"),
+        [
+            ("prompts/get", lambda manager, server, caller: manager.get_prompt_from_server(server, caller, "p"), True),
+            (
+                "resources/read",
+                lambda manager, server, caller: manager.read_resource_from_server(server, caller, AnyUrl("file:///r")),
+                True,
+            ),
+            (
+                "prompts/list",
+                lambda manager, server, caller: manager.get_optional_catalog_page(server, ListPromptsRequest(), caller),
+                True,
+            ),
+            (
+                "resources/list",
+                lambda manager, server, caller: manager.get_optional_catalog_page(
+                    server, ListResourcesRequest(), caller
+                ),
+                True,
+            ),
+            (
+                "resources/templates/list",
+                lambda manager, server, caller: manager.get_optional_catalog_page(
+                    server, ListResourceTemplatesRequest(), caller
+                ),
+                True,
+            ),
+            ("prompts/list", lambda manager, server, caller: manager.get_prompts_from_server(server, caller), False),
+            (
+                "resources/list",
+                lambda manager, server, caller: manager.get_resources_from_server(server, caller),
+                False,
+            ),
+            (
+                "resources/templates/list",
+                lambda manager, server, caller: manager.get_resource_templates_from_server(server, caller),
+                False,
+            ),
+        ],
+        ids=[
+            "get-prompt",
+            "read-resource",
+            "prompts-page",
+            "resources-page",
+            "templates-page",
+            "prompt-listing",
+            "resource-listing",
+            "template-listing",
+        ],
+    )
+    async def test_managed_prompt_or_resource_refusal_notes_only_an_insufficient_scope_on_the_callers_grant(
+        self,
+        credentials_prisma: SimpleNamespace,
+        challenge: str,
+        note: list[str] | None,
+        refused_method: str,
+        operation: Callable[[MCPServerManager, MCPServer, UserAPIKeyAuth], Awaitable[object]],
+        relays: bool,
+    ) -> None:
+        from litellm.proxy.mcp_server import db
+        from litellm.proxy.mcp_server.faults.list_outcomes import upstream_auth_challenge
+
+        for user_id in ("alice", "bob"):
+            await db.store_user_oauth_credential(credentials_prisma, user_id, "managed-docs", f"vendor-{user_id}")
+        server: Final = MCPServer(
+            server_id="managed-docs",
+            name="managed-docs",
+            url="https://up.example.com/mcp",
+            transport=MCPTransport.http,
+            auth_type=MCPAuth.oauth2,
+            oauth2_flow="authorization_code",
+        )
+        authorizations: Final[list[str | None]] = []
+        manager: Final = MCPServerManager(
+            upstream_transport=httpx2.MockTransport(_upstream_refusing(refused_method, challenge, authorizations))
+        )
+        manager.registry[server.server_id] = server
+
+        outcome: Final = await _outcome(operation(manager, server, UserAPIKeyAuth(user_id="alice")))
+
+        assert authorizations == ["Bearer vendor-alice"]
+        if relays:
+            assert isinstance(outcome, Exception) and upstream_auth_challenge(outcome) == (403, challenge)
+        else:
+            assert outcome == []
+        alice: Final = await db.get_user_oauth_credential(credentials_prisma, "alice", "managed-docs")
+        bob: Final = await db.get_user_oauth_credential(credentials_prisma, "bob", "managed-docs")
+        assert alice is not None and alice.get("needs_scopes") == note
+        assert bob is not None and "needs_scopes" not in bob
 
     @pytest.mark.asyncio
     async def test_get_tools_from_server_surfaces_non_challenge_http_error_as_internal_fault(self):
@@ -16541,6 +16694,15 @@ async def test_debug_resolution_matches_final_header_conflict_winner(
             self.calls += 1
             return OAuthToken(access_token="stored-token") if user_id == "alice" else None
 
+        async def peek(self, user_id: str, server_id: str) -> OAuthToken | None:
+            return await self.fetch(user_id, server_id)
+
+        async def invalidate(self, user_id: str, server_id: str) -> None:
+            return None
+
+        async def refresh_now(self, user_id: str, server_id: str, failed_access_token: str):
+            raise NotImplementedError
+
     store = Store()
     context = MCPAuthenticatedUser(UserAPIKeyAuth(user_id="alice"))
     diagnostics = MCPAuthDiagnostics()
@@ -16572,7 +16734,7 @@ async def test_debug_resolution_matches_final_header_conflict_winner(
         )
         request = httpx.Request("GET", "https://up.example/mcp", headers=remaining)
         if auth is not None:
-            next(auth.auth_flow(request))
+            await anext(auth.async_auth_flow(request))
         assert diagnostics.resolution() == expected_source
         assert request.headers.get("Authorization") == expected_authorization
         assert store.calls == (1 if config == "stored" else 0)
@@ -16902,7 +17064,6 @@ def _pin_listing_clock(monkeypatch: pytest.MonkeyPatch, seconds_per_read: float 
 
 
 from mcp.types import JSONRPCMessage, ListPromptsResult, ListResourcesResult, ListResourceTemplatesResult
-from pydantic import TypeAdapter
 
 _JSONRPC_ADAPTER = TypeAdapter(JSONRPCMessage)
 
@@ -18551,8 +18712,14 @@ async def test_discovery_resolves_stored_oauth_for_the_requesting_user() -> None
             self.calls = (*self.calls, (user_id, server_id))
             return OAuthToken(access_token="stored-token")
 
+        async def peek(self, user_id: str, server_id: str) -> OAuthToken | None:
+            return await self.fetch(user_id, server_id)
+
         async def invalidate(self, user_id: str, server_id: str) -> None:
             return None
+
+        async def refresh_now(self, user_id: str, server_id: str, failed_access_token: str):
+            raise NotImplementedError
 
     store: Final = TokenStore()
     manager: Final = MCPServerManager(per_user_oauth_token_store=store)
