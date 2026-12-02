@@ -216,10 +216,13 @@ class HostedVLLMRerankConfig(BaseRerankConfig):
         price_per_token: Final = model_info.get("input_cost_per_token") if model_info is not None else None
         total_tokens: Final = billed_units.get("total_tokens") if billed_units is not None else None
         if not price_per_token or not total_tokens:
+            query_units: Final = (
+                RerankBilledUnits(search_units=billed_units.get("search_units")) if billed_units is not None else None
+            )
             return super().calculate_rerank_cost(
                 model=model,
                 custom_llm_provider=custom_llm_provider,
-                billed_units=billed_units,
+                billed_units=query_units,
                 model_info=model_info,
             )
         return price_per_token * total_tokens, 0.0
