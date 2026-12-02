@@ -15788,9 +15788,8 @@ class TestAllowedRoutesCallerPermission:
     @pytest.mark.asyncio
     async def test_non_admin_regenerate_key_allowed_routes_rejected_before_enterprise_gate(self):
         """`regenerate_key_fn` runs `_check_allowed_routes_caller_permission`
-        before the `premium_user` check, so a non-premium proxy still returns
-        the allowed_routes rejection (403) rather than the enterprise-license
-        error (500) when a non-admin sends `allowed_routes`."""
+        before the `premium_user` check, so the 403 names `allowed_routes`
+        when a non-admin sends that field to a non-premium proxy."""
         from litellm.proxy._types import RegenerateKeyRequest
         from litellm.proxy.management_endpoints.key_management_endpoints import (
             regenerate_key_fn,
@@ -16955,9 +16954,6 @@ async def test_regenerate_user_id_rebind_guard(
 
 @pytest.mark.asyncio
 async def test_regenerate_premium_gate_requires_actual_master_key():
-    # ``regenerate_key_fn``'s decorator wraps the underlying ValueError
-    # into a ProxyException with empty ``message``. The exception type
-    # alone confirms the premium gate fired.
     from litellm.proxy._types import RegenerateKeyRequest
     from litellm.proxy.management_endpoints.key_management_endpoints import (
         regenerate_key_fn,
@@ -16969,13 +16965,15 @@ async def test_regenerate_premium_gate_requires_actual_master_key():
         patch("litellm.proxy.proxy_server.premium_user", False),
         patch("litellm.proxy.proxy_server.master_key", "sk-the-real-master-key"),
         patch("litellm.proxy.proxy_server.prisma_client", AsyncMock()),
-        pytest.raises((ValueError, HTTPException, ProxyException)),
+        pytest.raises(ProxyException) as exc,
     ):
         await regenerate_key_fn(
             key="sk-not-master",
             data=data,
             user_api_key_dict=_non_admin_user_api_key_dict(),
         )
+    assert int(exc.value.code) == 403
+    assert "Regenerating Virtual Keys is an Enterprise feature" in str(exc.value.message)
 
 
 @pytest.mark.asyncio
@@ -19310,9 +19308,8 @@ async def test_regenerate_key_non_admin_permissions_explicit_empty_rejected(monk
 @pytest.mark.asyncio
 async def test_regenerate_key_non_admin_permissions_rejected_before_enterprise_gate(monkeypatch):
     """`regenerate_key_fn` runs `_check_permissions_caller_permission`
-    before the `premium_user` check, so a non-premium proxy still returns
-    the permissions rejection (403) rather than the enterprise-license
-    error (500) when a non-admin sends `permissions`."""
+    before the `premium_user` check, so the 403 names `permissions`
+    when a non-admin sends that field to a non-premium proxy."""
     from litellm.proxy._types import RegenerateKeyRequest
     from litellm.proxy.management_endpoints.key_management_endpoints import (
         regenerate_key_fn,
@@ -25199,6 +25196,26 @@ def spend_permission_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
         lambda: UserAPIKeyAuth(user_role=LitellmUserRoles.PROXY_ADMIN, api_key="sk-admin"),
     )
     return TestClient(proxy_server.app)
+
+
+@pytest.mark.parametrize(
+    ("route", "body"),
+    (
+        ("/key/regenerate", {"key": "sk-ordinary-virtual-key"}),
+        ("/key/sk-ordinary-virtual-key/regenerate", {}),
+    ),
+)
+def test_virtual_key_regeneration_without_enterprise_returns_forbidden(
+    spend_permission_client: TestClient,
+    route: str,
+    body: Mapping[str, str],
+) -> None:
+    response: Final = spend_permission_client.post(route, json=body)
+
+    assert response.status_code == 403, response.text
+    error_message: Final = response.json()["error"]["message"]
+    assert "Regenerating Virtual Keys is an Enterprise feature" in error_message
+    assert CommonProxyErrors.not_premium_user.value in error_message
 
 
 @pytest.mark.parametrize("route", ("/key/generate", "/user/new"))
