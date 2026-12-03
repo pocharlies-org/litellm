@@ -113,18 +113,18 @@ def _get_realtime_provider(
     api_key: str | None,
     litellm_params: GenericLiteLLMParams,
 ) -> tuple[str, str, str | None, str | None]:
-    provider_arguments: dict[str, object] = {
-        "model": model,
-        "custom_llm_provider": custom_llm_provider,
-        "api_base": api_base,
-        "api_key": api_key,
-    }
     parameters: Final = inspect.signature(get_llm_provider).parameters
     if "litellm_params" in parameters or any(
         parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
     ):
-        provider_arguments["litellm_params"] = litellm_params
-    return get_llm_provider(**provider_arguments)
+        return get_llm_provider(
+            model=model,
+            custom_llm_provider=custom_llm_provider,
+            api_base=api_base,
+            api_key=api_key,
+            litellm_params=litellm_params,
+        )
+    return get_llm_provider(model=model, custom_llm_provider=custom_llm_provider, api_base=api_base, api_key=api_key)
 
 
 def _model_params_with_stored_credentials(model_params: Mapping[str, object]) -> Mapping[str, object]:
