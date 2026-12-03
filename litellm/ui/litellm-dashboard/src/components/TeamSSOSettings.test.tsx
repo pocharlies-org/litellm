@@ -634,9 +634,8 @@ describe("TeamSSOSettings", () => {
 
   it("should disable cancel button while saving", async () => {
     mockGetDefaultTeamSettings.mockResolvedValue(mockSettingsResponse);
-    mockUpdateDefaultTeamSettings.mockImplementation(
-      () => new Promise((resolve) => setTimeout(() => resolve({ settings: mockSettingsResponse.values }), 100)),
-    );
+    const save = Promise.withResolvers<Awaited<ReturnType<typeof networking.updateDefaultTeamSettings>>>();
+    mockUpdateDefaultTeamSettings.mockReturnValue(save.promise);
 
     renderWithProviders(<TeamSSOSettings {...defaultProps} />);
 
@@ -648,5 +647,8 @@ describe("TeamSSOSettings", () => {
     await userEvent.click(screen.getByRole("button", { name: /Save Changes/i }));
 
     expect(screen.getByRole("button", { name: /Cancel/i })).toBeDisabled();
+
+    save.resolve({ settings: mockSettingsResponse.values });
+    expect(await screen.findByRole("button", { name: /Edit Settings/i })).toBeInTheDocument();
   });
 });
