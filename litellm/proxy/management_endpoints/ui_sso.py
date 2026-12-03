@@ -31,6 +31,7 @@ from typing import (
     Union,
     cast,
     overload,
+    runtime_checkable,
 )
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -41,7 +42,7 @@ if TYPE_CHECKING:
 
 import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import AliasPath, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
 import litellm
@@ -101,6 +102,7 @@ from litellm.proxy.auth.auth_utils import (  # noqa: F401  # legacy module expor
 )
 from litellm.proxy.auth.ip_address_utils import IPAddressUtils
 from litellm.proxy.auth.jwt import ClaimReading
+from litellm.proxy.auth.route_checks import RouteChecks
 from litellm.proxy.auth.team_grants import TeamModelAliasTable
 from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
 from litellm.proxy.common_utils.admin_ui_utils import (
@@ -232,6 +234,11 @@ class _GenericSSOProvider(Protocol):
     async def get_login_redirect(self, *, state: str | None = None) -> RedirectResponse: ...
 
 
+@runtime_checkable
+class _CustomUISSOSignInHandler(Protocol):
+    async def handle_custom_ui_sso_sign_in(self, request: Request) -> object: ...
+
+
 def _user_meta_db(repo: UserRepository) -> "TableActions[_UserMetadataRow]":
     return cast(  # cast-ok: prisma types Json columns as str; the client hands back the deserialized value
         "TableActions[_UserMetadataRow]", repo.table
@@ -259,6 +266,7 @@ def _team_detail_db(repo: TeamRepository) -> "TableActions[_TeamDetailRow]":
 
 _SSO_TOKEN_CLAIMS_ADAPTER: Final = TypeAdapter(Mapping[str, object])
 _DECODED_JSON: Final = TypeAdapter(object)
+_CLI_SSO_USER_MODELS_ADAPTER: Final[TypeAdapter[list[str] | None]] = TypeAdapter(list[str] | None)
 
 
 class _TeamRowGrants(LiteLLMBaseModel):
@@ -427,7 +435,7 @@ def _read_cli_sso_flow(cache: DualCache, cache_key: str) -> object:
         return None
 
 
-def _get_cli_sso_flow_or_raise(login_id: str | None, cache: DualCache) -> dict:
+def _get_cli_sso_flow_or_raise(login_id: str | None, cache: DualCache) -> dict[str, object]:
     if isinstance(login_id, str) and login_id.startswith("sk-"):
         raise HTTPException(
             status_code=400,
@@ -704,6 +712,7 @@ def _cli_poll_attribution_metadata_from_session(
 def _render_cli_sso_verification_page(
     verify_url: str,
     browser_complete_token: str,
+    account: str,
     prefill_user_code: str | None = None,
     team_choices: Sequence[tuple[str, str]] = (),
 ) -> str:
@@ -777,6 +786,7 @@ def _render_cli_sso_verification_page(
       <body>
         <main>
           <h1>Complete CLI Login</h1>
+          <p>Signing in as <strong>{escape(account, quote=True)}</strong></p>
           <p>{instructions}</p>
           <form method="post" action="{escaped_verify_url}">
             <input type="hidden" name="browser_complete_token" value="{escaped_browser_complete_token}" />
@@ -885,7 +895,7 @@ async def cli_sso_complete(request: Request, login_id: str):
                 flow["session_data"]
                 if chosen_team_id is None
                 else {
-                    **flow["session_data"],
+                    **_CLI_SSO_FLOW_JSON_ADAPTER.validate_python(flow["session_data"]),
                     "teams": [chosen_team_id, *(team for team in team_choice_flow.teams if team != chosen_team_id)],
                 }
             ),
@@ -1188,6 +1198,7 @@ async def google_login(
     """
     from litellm.proxy.proxy_server import (
         cli_sso_session_cache,
+        prisma_client,
         saml_sso_cache,
         user_custom_ui_sso_sign_in_handler,
     )
@@ -1213,18 +1224,29 @@ async def google_login(
         sso_callback_route="sso/callback",
     )
 
-    if is_cli_sso_login:
-        _get_cli_sso_flow_or_raise(login_id=key, cache=cli_sso_session_cache)
+    cli_flow: Final[Mapping[str, object] | None] = (
+        _get_cli_sso_flow_or_raise(login_id=key, cache=cli_sso_session_cache) if is_cli_sso_login else None
+    )
+    prefill_user_code: Final = (
+        user_code if _cli_sso_verification_uri_complete_enabled() and _is_valid_cli_sso_user_code(user_code) else None
+    )
 
     # Store CLI login handle in state for OAuth flow
     cli_state: Final[str | None] = SSOAuthenticationHandler.get_cli_state(
         source=source,
         key=key,
-        user_code=(user_code if _cli_sso_verification_uri_complete_enabled() else None),
+        user_code=prefill_user_code,
     )
 
     # check if user defined a custom auth sso sign in handler, if yes, use it
     if user_custom_ui_sso_sign_in_handler is not None:
+        if is_cli_sso_login:
+            return await cli_sso_callback(
+                request=request,
+                key=key,
+                result=await _custom_ui_sso_openid(request, user_custom_ui_sso_sign_in_handler),
+                prefill_user_code=prefill_user_code,
+            )
         try:
             from litellm_enterprise.proxy.auth.custom_sso_handler import (
                 EnterpriseCustomSSOHandler,
@@ -1276,7 +1298,34 @@ async def google_login(
     if admin_ui_is_disabled:
         return admin_ui_disabled()
 
-    return await _password_login_redirect(request, return_to)
+    from litellm.proxy.mcp_server.byok_oauth_endpoints import live_browser_session_key
+
+    base_url: Final = get_custom_url(str(request.base_url)).rstrip("/")
+    cli_login: Final = (key, cli_flow) if key is not None and cli_flow is not None else None
+    if cli_login is None:
+        return await _password_login_redirect(request, return_to)
+    session: Final = await live_browser_session_key(request)
+    if session is not None and prisma_client is not None:
+        return await _complete_cli_sso_from_browser_session(
+            request=request,
+            key=cli_login[0],
+            flow=cli_login[1],
+            session_key=session[1],
+            prefill_user_code=prefill_user_code,
+            prisma_client=prisma_client,
+            cli_sso_session_cache=cli_sso_session_cache,
+        )
+    cli_return_path: Final = _cli_sso_sign_in_return_path(
+        request=request, key=cli_login[0], prefill_user_code=prefill_user_code
+    )
+    ui_base_url: Final = get_ui_base_url(base_url)
+    if ui_base_url != base_url:
+        split_login: Final = _login_form_redirect(f"{ui_base_url}/ui/login?resume=1", clear_session=session is None)
+        persist_return_to_cookie(split_login, cli_return_path, request)
+        return split_login
+    return _login_form_redirect(
+        f"{base_url}/ui/login?{urlencode({'redirect_to': cli_return_path})}", clear_session=session is None
+    )
 
 
 async def _password_login_redirect(request: Request, return_to: str | None) -> RedirectResponse:
@@ -1287,16 +1336,43 @@ async def _password_login_redirect(request: Request, return_to: str | None) -> R
     signed_in: Final = session is not None and session[0] == session[1]
     ui_base_url: Final = get_ui_base_url(base_url)
     login_url: Final = f"{ui_base_url}/ui/login"
-    login_response: Final = RedirectResponse(
+    login_response: Final = _login_form_redirect(
         f"{base_url}/login/resume" if signed_in and return_to is not None else login_url,
-        status_code=303,
+        clear_session=return_to is not None and session is None,
     )
-    if return_to is not None and session is None:
-        login_response.delete_cookie("token")
-        login_response.delete_cookie("token", path=f"{get_server_root_path().rstrip('/')}/ui")
     if persist_return_to_cookie(login_response, return_to, request) and not signed_in and ui_base_url != base_url:
         login_response.headers["location"] += "?resume=1"
     return login_response
+
+
+def _login_form_redirect(url: str, *, clear_session: bool) -> RedirectResponse:
+    response: Final = RedirectResponse(url=url, status_code=303)
+    if clear_session:
+        response.delete_cookie("token")
+        response.delete_cookie("token", path=f"{get_server_root_path().rstrip('/')}/ui")
+    return response
+
+
+def _cli_sso_sign_in_return_path(*, request: Request, key: str, prefill_user_code: str | None) -> str:
+    sign_in_url: Final = get_custom_url(request_base_url=str(request.base_url), route="sso/key/generate")
+    query: Final = {"source": LITELLM_CLI_SOURCE_IDENTIFIER, "key": key}
+    user_code_query: Final = {} if prefill_user_code is None else {"user_code": prefill_user_code}
+    return f"{urlparse(sign_in_url).path}?{urlencode({**query, **user_code_query})}"
+
+
+async def _custom_ui_sso_openid(request: Request, handler: object) -> object:
+    from litellm.proxy.auth.trusted_proxy_utils import require_trusted_proxy_request
+    from litellm.proxy.proxy_server import premium_user
+
+    if premium_user is not True:
+        raise HTTPException(status_code=403, detail=CommonProxyErrors.not_premium_user.value)
+    if not isinstance(handler, _CustomUISSOSignInHandler):
+        raise HTTPException(
+            status_code=500,
+            detail="custom_ui_sso_sign_in_handler must define handle_custom_ui_sso_sign_in(request)",
+        )
+    require_trusted_proxy_request(request=request, feature_name="Custom UI SSO")
+    return await handler.handle_custom_ui_sso_sign_in(request=request)
 
 
 def generic_response_convertor(
@@ -2653,7 +2729,7 @@ async def _complete_cli_sso_callback_session(
     *,
     request: Request,
     key: str,
-    flow: dict[str, object],
+    flow: Mapping[str, object],
     result: OpenID | dict[str, object],
     parsed_openid_result: ParsedOpenIDResult,
     user_defined_values: SSOUserDefinedValues | None,
@@ -2664,8 +2740,6 @@ async def _complete_cli_sso_callback_session(
     prefill_user_code: str | None = None,
     sso_assertion: SSOIdentityAssertion | None = None,
 ):
-    from fastapi.responses import HTMLResponse
-
     user_id: Final = parsed_openid_result.get("user_id")
     if _configured_custom_sso() is None:
         _require_sso_user_id(user_id)
@@ -2693,19 +2767,12 @@ async def _complete_cli_sso_callback_session(
     if hasattr(user_info, "teams") and user_info.teams:
         teams = user_info.teams if isinstance(user_info.teams, list) else []
 
-    team_details: Final = await fetch_cli_sso_team_details(prisma_client=prisma_client, teams=teams)
-    if team_details is None:
-        raise HTTPException(
-            status_code=500,
-            detail="Could not resolve team model grants for this login. Please try again",
-        )
+    team_details: Final = await _cli_sso_team_details_or_raise(prisma_client=prisma_client, teams=teams)
     from litellm.proxy.management_endpoints.sso.agent_subject_enrollment import enroll_microsoft_subject
 
     await enroll_microsoft_subject(
         request.scope.get("litellm_microsoft_interactive_subject"), resolved_user_id, prisma_client
     )
-    resolved_teams: Final = _cli_sso_session_teams(team_details)
-    team_choices: Final = _browser_team_choices(_CliSsoTeamChoiceFlow.model_validate(flow), team_details)
     attribution_metadata: Final = build_cli_sso_attribution_metadata(result=result)
     if attribution_metadata:
         await _persist_cli_sso_user_metadata(
@@ -2714,23 +2781,118 @@ async def _complete_cli_sso_callback_session(
             attribution_metadata=attribution_metadata,
         )
 
-    flow["session_data"] = {
-        "user_id": resolved_user_id,
-        "user_role": user_info.user_role,
-        "models": user_info.models if hasattr(user_info, "models") else [],
-        "user_email": user_email,
-        "teams": resolved_teams,
-        "team_details": [detail.model_dump() for detail in team_details],
-        "attribution_metadata": attribution_metadata,
-    }
-    flow["sso_complete"] = True
+    return _store_cli_sso_session(
+        request=request,
+        key=key,
+        flow=flow,
+        user_id=resolved_user_id,
+        user_role=user_info.user_role,
+        models=_CLI_SSO_USER_MODELS_ADAPTER.validate_python(user_info.models),
+        user_email=user_email,
+        team_details=team_details,
+        attribution_metadata=attribution_metadata,
+        cli_sso_session_cache=cli_sso_session_cache,
+        prefill_user_code=prefill_user_code,
+    )
+
+
+async def _cli_sso_team_details_or_raise(
+    *, prisma_client: PrismaClient, teams: Sequence[str]
+) -> tuple[CliSsoTeamDetail, ...]:
+    team_details: Final = await fetch_cli_sso_team_details(prisma_client=prisma_client, teams=teams)
+    if team_details is None:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not resolve team model grants for this login. Please try again",
+        )
+    return team_details
+
+
+async def _complete_cli_sso_from_browser_session(
+    *,
+    request: Request,
+    key: str,
+    flow: Mapping[str, object],
+    session_key: UserAPIKeyAuth,
+    prefill_user_code: str | None,
+    prisma_client: PrismaClient,
+    cli_sso_session_cache: DualCache,
+) -> HTMLResponse | RedirectResponse:
+    if RouteChecks.password_reset_required(session_key):
+        cli_return_path: Final = _cli_sso_sign_in_return_path(
+            request=request, key=key, prefill_user_code=prefill_user_code
+        )
+        base_url: Final = get_custom_url(str(request.base_url)).rstrip("/")
+        ui_base_url: Final = get_ui_base_url(base_url)
+        if ui_base_url != base_url:
+            split_reset: Final = RedirectResponse(url=f"{ui_base_url}/ui/change-password/", status_code=303)
+            persist_return_to_cookie(split_reset, cli_return_path, request)
+            return split_reset
+        return RedirectResponse(
+            url=f"{base_url}/ui/change-password/?{urlencode({'redirect_to': cli_return_path})}",
+            status_code=303,
+        )
+    user_row: Final = await UserRepository(prisma_client).table.find_unique(
+        where={"user_id": _require_sso_user_id(session_key.user_id)}
+    )
+    if user_row is None:
+        raise HTTPException(status_code=401, detail="CLI login failed: the signed-in user no longer exists")
+    team_details: Final = await _cli_sso_team_details_or_raise(prisma_client=prisma_client, teams=user_row.teams)
+    return _store_cli_sso_session(
+        request=request,
+        key=key,
+        flow=flow,
+        user_id=user_row.user_id,
+        user_role=user_row.user_role,
+        models=user_row.models,
+        user_email=user_row.user_email,
+        team_details=team_details,
+        attribution_metadata={},
+        cli_sso_session_cache=cli_sso_session_cache,
+        prefill_user_code=prefill_user_code,
+    )
+
+
+def _store_cli_sso_session(
+    *,
+    request: Request,
+    key: str,
+    flow: Mapping[str, object],
+    user_id: str,
+    user_role: str | None,
+    models: Sequence[str] | None,
+    user_email: str | None,
+    team_details: tuple[CliSsoTeamDetail, ...],
+    attribution_metadata: Mapping[str, object],
+    cli_sso_session_cache: DualCache,
+    prefill_user_code: str | None,
+) -> HTMLResponse:
+    resolved_teams: Final = _cli_sso_session_teams(team_details)
+    team_choices: Final = _browser_team_choices(_CliSsoTeamChoiceFlow.model_validate(flow), team_details)
     browser_complete_token: Final = secrets.token_urlsafe(32)
-    flow["browser_complete_token_hash"] = _hash_cli_sso_secret(browser_complete_token)
-    _set_cli_sso_flow(login_id=key, cache=cli_sso_session_cache, flow=flow)
+    _set_cli_sso_flow(
+        login_id=key,
+        cache=cli_sso_session_cache,
+        flow={
+            **flow,
+            "session_data": {
+                "user_id": user_id,
+                "user_role": user_role or LitellmUserRoles.INTERNAL_USER_VIEW_ONLY.value,
+                "models": models,
+                "user_email": user_email,
+                "teams": resolved_teams,
+                "team_details": [detail.model_dump() for detail in team_details],
+                "attribution_metadata": attribution_metadata,
+            },
+            "sso_complete": True,
+            "user_code_verified": False,
+            "browser_complete_token_hash": _hash_cli_sso_secret(browser_complete_token),
+        },
+    )
 
     verbose_proxy_logger.info(
         "Stored CLI SSO session for user: %s, teams: %s, num_teams: %s",
-        resolved_user_id,
+        user_id,
         resolved_teams,
         len(resolved_teams),
     )
@@ -2742,6 +2904,7 @@ async def _complete_cli_sso_callback_session(
         content=_render_cli_sso_verification_page(
             verify_url=verify_url,
             browser_complete_token=browser_complete_token,
+            account=user_email or user_id,
             prefill_user_code=prefill_user_code,
             team_choices=team_choices,
         ),

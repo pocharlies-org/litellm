@@ -7,7 +7,7 @@ from typing import Final, TypeVar
 from pydantic import BaseModel, TypeAdapter
 from pydantic_core import to_jsonable_python
 
-from litellm.litellm_core_utils.core_helpers import finite_cost
+from litellm.litellm_core_utils.core_helpers import finite_cost, stamp_litellm_bill_on_usage
 from litellm.litellm_core_utils.hidden_params import (
     get_hidden_params,
     served_from_cache,
@@ -180,8 +180,17 @@ def billed_for_every_round(
         if isinstance(first_cost, (int, float)) and isinstance(final_cost, (int, float))
         else None
     )
-    billed: Final = final.model_copy(update=MappingProxyType({"usage": _usage_of_both_rounds(first, final)}))
+    combined_usage: Final = _usage_of_both_rounds(first, final)
+    bill: Final = finite_cost(total_cost)
+    responses_usage: Final = (
+        combined_usage.model_copy(update={"cost": None if final.usage is None else final.usage.cost})
+        if isinstance(combined_usage, ResponseAPIUsage) and isinstance(final, ResponsesAPIResponse) and bill is not None
+        else None
+    )
+    billed: Final = final.model_copy(update=MappingProxyType({"usage": responses_usage or combined_usage}))
     set_hidden_params(billed, {**(get_hidden_params(final) or {}), "response_cost": total_cost})
+    if responses_usage is not None and bill is not None:
+        stamp_litellm_bill_on_usage(billed, responses_usage, bill)
     return billed
 
 

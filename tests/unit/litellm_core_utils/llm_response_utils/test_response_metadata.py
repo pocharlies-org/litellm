@@ -31,6 +31,7 @@ from litellm.llms.openai.responses.transformation import OpenAIResponsesAPIConfi
 from litellm.proxy._types import UserAPIKeyAuth
 from litellm.proxy.common_request_processing import ProxyBaseLLMRequestProcessing
 from litellm.responses.streaming_iterator import ResponsesAPIStreamingIterator, SyncResponsesAPIStreamingIterator
+from litellm.types.llms.openai import ResponsesAPIResponse
 from litellm.types.utils import ModelResponse, Usage
 
 
@@ -770,6 +771,43 @@ def test_stream_metadata_defers_cost_until_terminal_usage(
     assert "response_cost" not in response._hidden_params
     assert logger.cost_breakdown is None
     assert response._hidden_params["litellm_call_id"] == "stream-pricing"
+
+
+def test_update_response_metadata_writes_the_bill_to_non_streaming_responses_usage_cost():
+    start_time: Final = datetime.datetime(2026, 9, 21, 12, 0, 0)
+    logging_obj: Final = Logging(
+        model="gpt-6-luna",
+        messages=[{"role": "user", "content": "Hello!"}],
+        stream=False,
+        call_type="aresponses",
+        start_time=start_time,
+        litellm_call_id="non-streaming-responses-usage-cost",
+        function_id="f",
+    )
+    logging_obj.update_environment_variables(
+        model="gpt-6-luna", litellm_params={}, optional_params={}, custom_llm_provider="openai"
+    )
+    result: Final = ResponsesAPIResponse(
+        id="resp_1",
+        created_at=0,
+        model="gpt-6-luna",
+        object="response",
+        output=[],
+        usage={"input_tokens": 9, "output_tokens": 30, "total_tokens": 39},
+    )
+
+    update_response_metadata(
+        result=result,
+        logging_obj=logging_obj,
+        model="gpt-6-luna",
+        kwargs={},
+        start_time=start_time,
+        end_time=start_time + datetime.timedelta(seconds=2),
+    )
+
+    assert result.hidden_params["response_cost"] > 0
+    assert result.usage.cost == result.hidden_params["response_cost"]
+    assert logging_obj.response_cost_calculator(result=result) == pytest.approx(result.usage.cost)
 
 
 class _CannedChatClient(AsyncHTTPHandler):

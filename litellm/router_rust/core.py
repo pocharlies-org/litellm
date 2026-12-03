@@ -225,6 +225,7 @@ from litellm.router_rust.surface.registry import (
     default_deployment_call_error,
     default_deployment_copy,
     default_deployment_copy_error,
+    escaped_lone_surrogate_name,
     hosted_registry_view,
     index_document,
     served_default_deployment,
@@ -2839,15 +2840,17 @@ class RustCore(
         *,
         prepared_already: bool = False,
     ) -> "tuple[RouterCall[_CallSteps], Mapping[str, object]]":
-        self._validate_profile_selection(str(request.get("model")), {**request, **(overrides or {})})
+        model: Final = request.get("model")
+        _refuse_a_name_holding_a_lone_surrogate(model)
+        self._validate_profile_selection(str(model), {**request, **(overrides or {})})
         self._refuse_deleted_reads({**request, **(overrides or {})})
         self._sync_routing_state()
-        model: Final = request.get("model")
         if "model" not in request:
             raise TypeError(f"{plan.endpoint}() needs a model name")
         name: Final = (
             model if isinstance(model, str) else self._no_model_name() if model is None else self.routed_name(model)
         )
+        _refuse_a_name_holding_a_lone_surrogate(name)
         field: Final = plan.prepare_field or "metadata"
         if request.get(field) is not None and not isinstance(request.get(field), Mapping):
             raise TypeError(f"{field} must be a mapping")
@@ -3481,7 +3484,7 @@ class RustCore(
                 else specific_deployment,
             )
             chosen: Final[object] = await answer if inspect.isawaitable(answer) else answer
-            return _custom_pick(chosen)
+            return _custom_pick(chosen, str(step.get("model")), self._handle.deployment)
         custom: Final = None if pass_through else self._custom_strategy
         if custom is not None:
             picked: Final[object] = await custom.async_get_available_deployment(  # pyright: ignore[reportUnknownMemberType]  # the strategy's untyped pick
@@ -3493,7 +3496,7 @@ class RustCore(
                 else specific_deployment,  # pyright: ignore[reportArgumentType]  # same
                 request_kwargs=request,  # pyright: ignore[reportArgumentType]  # the request kwargs, as given
             )
-            return _custom_pick(picked)
+            return _custom_pick(picked, str(step.get("model")), self._handle.deployment)
         if not isinstance(request, dict):
             return None
         depth: Final = step.get("fallback_depth")
@@ -3564,7 +3567,7 @@ class RustCore(
             else specific_deployment,  # pyright: ignore[reportArgumentType]  # same
             request_kwargs=request,  # pyright: ignore[reportArgumentType]  # same
         )
-        return _custom_pick(picked)
+        return _custom_pick(picked, str(step.get("model")), self._handle.deployment)
 
     # -- select steps ----------------------------------------------------------------------------
 
@@ -4319,6 +4322,19 @@ class _NotSynchronous(TypeError):
 _MEMBER_READ_PICKS: Final = frozenset({"healthy", "pass_through", "sync_pick"})
 
 
+def _refuse_a_name_holding_a_lone_surrogate(name: object) -> None:
+    shown: Final = escaped_lone_surrogate_name(name)
+    if shown is None:
+        return
+    import litellm.exceptions as litellm_exceptions
+
+    raise litellm_exceptions.BadRequestError(
+        message=f"You passed in model={shown}. {RouterErrors.no_healthy_deployments.value}",
+        model=shown,
+        llm_provider="",
+    )
+
+
 class _Selection:
     """One ``select``: the Rust selection call, its select and cache steps answered on the host."""
 
@@ -4343,6 +4359,7 @@ class _Selection:
         self._model: Final = (
             model if isinstance(model, str) else core.routed_name(model, read_as_member=kind in _MEMBER_READ_PICKS)
         )
+        _refuse_a_name_holding_a_lone_surrogate(self._model)
         core._validate_profile_selection(str(self._model), request, messages=messages, request_input=input)  # pyright: ignore[reportPrivateUsage]  # the selection serves its own core
         self._request: Final = request
         self._kind: Final = kind
@@ -4403,10 +4420,9 @@ class _Selection:
 
     def _served(self, record: object) -> Mapping[str, object]:
         """A deployment as served: its record, with the litellm_params values JSON carries as text."""
-        _refuse_default_anthropic_oauth(self._core, self._model, as_str_mapping(record) or {})
-        return _with_live_params(
-            self._core, for_requested_model(typed_deployment(as_str_mapping(record) or {}), self._model)
-        )
+        deployment: Final = _with_live_params(self._core, typed_deployment(as_str_mapping(record) or {}))
+        _refuse_default_anthropic_oauth(self._core, self._model, deployment)
+        return deployment
 
     def _failed(self, step: Mapping[str, object], *, sync: bool) -> BaseException:
         core: Final = self._core
@@ -4588,12 +4604,28 @@ def _validate_deployment_guardrails(deployment: Mapping[str, object]) -> None:
         reject_unregistered_deployment_guardrails(guardrails)
 
 
-def _custom_pick(picked: object) -> Mapping[str, object]:
-    """A custom strategy's answer as the deployment document the Rust core serves."""
+def _custom_pick(
+    picked: object, requested: str, registered: Callable[[str], Mapping[str, object] | None]
+) -> Mapping[str, object]:
+    """A custom strategy's answer as the deployment document the Rust core serves as is, a wildcard
+    deployment's model filled in from ``requested`` unless the router already served it filled."""
     document: Final = as_str_mapping(picked)
     if document is None:
         raise TypeError(f"the custom routing strategy returned {type(picked).__name__}, not a deployment")
-    return _document(document)
+    if _model_differs_from_its_record(document, registered):
+        return _document(document)
+    return _document(for_requested_model(document, requested))
+
+
+def _model_differs_from_its_record(
+    document: Mapping[str, object], registered: Callable[[str], Mapping[str, object] | None]
+) -> bool:
+    model_id: Final = (as_str_mapping(document.get("model_info")) or {}).get("id")
+    record: Final = registered(str(model_id)) if model_id is not None else None
+    if record is None:
+        return False
+    model: Final = (as_str_mapping(document.get("litellm_params")) or {}).get("model")
+    return model != (as_str_mapping(record.get("litellm_params")) or {}).get("model")
 
 
 def _with_target_order(kwargs: Mapping[str, object], order: object) -> Mapping[str, object]:
@@ -5277,7 +5309,7 @@ class _Driver:
             # A default deployment whose id is not a string is called as Python copies it, id and all.
             as_str_mapping(default_deployment_copy(self._core._resolved.default_deployment, requested)) or {}  # pyright: ignore[reportPrivateUsage]  # the driver serves its own core
             if step.get("deployment_id") == DEFAULT_DEPLOYMENT_COPIED_ID
-            else for_requested_model(typed_deployment(as_str_mapping(step.get("deployment")) or {}), requested)
+            else typed_deployment(as_str_mapping(step.get("deployment")) or {})
         )
         # The values its JSON record carries as text (an Exception `mock_response`) called as configured.
         live_deployment: Final = _with_live_params(self._core, record)

@@ -85,6 +85,7 @@ from ..common_utils import (
     process_anthropic_headers,
     refusal_params,
     stop_reason_provider_specific_fields,
+    supports_per_turn_effort,
 )
 from ..native_transport import NATIVE_SDK_MAPPING, encode_native_tool_call_id, is_anthropic_native_sdk
 from .transformation import (
@@ -616,6 +617,11 @@ class AnthropicChatCompletion(BaseLLM):
                     drop_params=litellm_params.get("drop_params"),  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]  # litellm_params is the handler's bare dict
                     model=model,
                     provider=custom_llm_provider,
+                    supports_per_turn_effort=supports_per_turn_effort(
+                        model,
+                        custom_llm_provider,
+                        litellm_params,  # pyright: ignore[reportUnknownArgumentType]  # litellm_params is the handler's bare dict
+                    ),
                 )
             )
             logging_obj.pre_call(
