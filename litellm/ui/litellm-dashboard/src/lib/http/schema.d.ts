@@ -57310,7 +57310,7 @@ export interface components {
             enabled: boolean;
             /**
              * Enabled Providers
-             * @description LLM providers to intercept for (e.g. 'bedrock', 'vertex_ai'). Empty intercepts Bedrock only.
+             * @description LLM providers to intercept for (e.g. 'bedrock', 'vertex_ai'), or '*' for every provider. Empty intercepts Bedrock only.
              */
             enabled_providers?: string[];
             /**
@@ -57568,6 +57568,8 @@ export interface components {
             allow_fail_open?: boolean | null;
             /** Base Model */
             base_model?: string | null;
+            /** Batch Enqueued Token Limit */
+            batch_enqueued_token_limit?: number | null;
             /** Blocked */
             blocked?: boolean | null;
             /** Cache Creation Input Token Cost */

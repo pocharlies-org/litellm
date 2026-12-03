@@ -114,6 +114,7 @@ async fn gateway(python: SocketAddr, admits: bool, root_path: &str) -> SocketAdd
                 metrics: litellm_gateway::Metrics::new(
                     &|_: &str| None::<String>,
                     &Environment::default(),
+                    &config,
                 )
                 .unwrap(),
             },
@@ -267,6 +268,7 @@ async fn holding_keys(python: SocketAddr, config: &str, keys: Option<AuthStore>)
         &config,
         &state,
         litellm_gateway::StoredConfig::Unused,
+        litellm_gateway::Companion::Python,
     ));
     let rust = middleware::global(
         litellm_gateway::router(state, &config),
