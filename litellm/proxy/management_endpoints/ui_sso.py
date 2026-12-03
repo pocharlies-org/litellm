@@ -1318,6 +1318,11 @@ async def google_login(
     cli_return_path: Final = _cli_sso_sign_in_return_path(
         request=request, key=cli_login[0], prefill_user_code=prefill_user_code
     )
+    ui_base_url: Final = get_ui_base_url(base_url)
+    if ui_base_url != base_url:
+        split_login: Final = _login_form_redirect(f"{ui_base_url}/ui/login?resume=1", clear_session=session is None)
+        persist_return_to_cookie(split_login, cli_return_path, request)
+        return split_login
     return _login_form_redirect(
         f"{base_url}/ui/login?{urlencode({'redirect_to': cli_return_path})}", clear_session=session is None
     )
@@ -2817,9 +2822,14 @@ async def _complete_cli_sso_from_browser_session(
         cli_return_path: Final = _cli_sso_sign_in_return_path(
             request=request, key=key, prefill_user_code=prefill_user_code
         )
+        base_url: Final = get_custom_url(str(request.base_url)).rstrip("/")
+        ui_base_url: Final = get_ui_base_url(base_url)
+        if ui_base_url != base_url:
+            split_reset: Final = RedirectResponse(url=f"{ui_base_url}/ui/change-password/", status_code=303)
+            persist_return_to_cookie(split_reset, cli_return_path, request)
+            return split_reset
         return RedirectResponse(
-            url=f"{get_custom_url(str(request.base_url)).rstrip('/')}/ui/change-password/?"
-            f"{urlencode({'redirect_to': cli_return_path})}",
+            url=f"{base_url}/ui/change-password/?{urlencode({'redirect_to': cli_return_path})}",
             status_code=303,
         )
     user_row: Final = await UserRepository(prisma_client).table.find_unique(

@@ -2840,10 +2840,11 @@ class RustCore(
         *,
         prepared_already: bool = False,
     ) -> "tuple[RouterCall[_CallSteps], Mapping[str, object]]":
-        self._validate_profile_selection(str(request.get("model")), {**request, **(overrides or {})})
+        model: Final = request.get("model")
+        _refuse_a_name_holding_a_lone_surrogate(model)
+        self._validate_profile_selection(str(model), {**request, **(overrides or {})})
         self._refuse_deleted_reads({**request, **(overrides or {})})
         self._sync_routing_state()
-        model: Final = request.get("model")
         if "model" not in request:
             raise TypeError(f"{plan.endpoint}() needs a model name")
         name: Final = (

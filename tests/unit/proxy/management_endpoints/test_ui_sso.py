@@ -11522,6 +11522,43 @@ async def test_cli_login_on_a_password_login_proxy_sends_a_session_that_must_res
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("needs_reset", [False, True])
+async def test_cli_password_login_keeps_the_return_on_the_backend_for_split_hosts(
+    monkeypatch: pytest.MonkeyPatch, needs_reset: bool
+) -> None:
+    monkeypatch.setenv("LITELLM_UI_PUBLIC_URL", "http://dashboard.local:4001/")
+    cli_cache: Final = _cli_flow_cache()
+    session_key: Final = (
+        UserAPIKeyAuth(
+            user_id="u-invited",
+            expires="2099-01-01T00:00:00+00:00",
+            metadata={"password_reset_required": True},
+        )
+        if needs_reset
+        else None
+    )
+    response: Final = await _cli_sign_in_on_a_proxy_without_sso(
+        cli_cache=cli_cache,
+        cookies={"token": _dashboard_session_cookie("u-invited")} if needs_reset else {},
+        session_key=session_key,
+    )
+
+    assert response.status_code == 303
+    expected_page: Final = "/ui/change-password/" if needs_reset else "/ui/login?resume=1"
+    assert response.headers["location"] == f"http://dashboard.local:4001{expected_page}"
+    cookies: Final = SimpleCookie()
+    for cookie in response.headers.getlist("set-cookie"):
+        cookies.load(cookie)
+    return_cookie: Final = cookies["litellm_cp_return_to"]
+    assert return_cookie["httponly"] and not return_cookie["domain"]
+    request: Final = _make_http_request()
+    request.cookies = {"litellm_cp_return_to": return_cookie.value}
+    with patch("litellm.proxy.proxy_server.master_key", MASTER_KEY):
+        assert read_return_to_cookie(request) == f"/sso/key/generate?source=litellm-cli&key={_CLI_LOGIN_ID}"
+    assert _stored_cli_flow(cli_cache)["sso_complete"] is False
+
+
+@pytest.mark.asyncio
 async def test_cli_login_on_a_password_login_proxy_sends_an_expired_session_back_to_the_login_form():
     cli_cache: Final = _cli_flow_cache()
 

@@ -5,6 +5,7 @@ from typing import Final
 
 import pytest
 
+from litellm.litellm_core_utils.core_helpers import billed_usage_cost, stamp_litellm_bill_on_usage
 from litellm.litellm_core_utils.hidden_params import set_hidden_params
 from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.llms.anthropic.chat.transformation import AnthropicConfig
@@ -273,6 +274,12 @@ def test_rounds_with_different_fixed_fees_charge_the_final_rounds_fee_once():
     }
     first: Final = _round("resp_first", 0.0035)
     final: Final = _round("resp_final", 0.0014)
+    assert first.usage is not None
+    assert final.usage is not None
+    first.usage.cost = 0.0005
+    final.usage.cost = 0.0004
+    stamp_litellm_bill_on_usage(first, first.usage, 0.0035)
+    stamp_litellm_bill_on_usage(final, final.usage, 0.0014)
 
     billed: Final = billed_for_every_round(
         first=first, first_breakdown=first_breakdown, final=final, final_breakdown=final_breakdown
@@ -282,6 +289,10 @@ def test_rounds_with_different_fixed_fees_charge_the_final_rounds_fee_once():
     )
 
     assert billed.hidden_params["response_cost"] == pytest.approx(0.0005 + 0.0004 + 0.001)
+    assert billed.usage is not None
+    assert billed.usage.cost == pytest.approx(billed.hidden_params["response_cost"])
+    assert billed_usage_cost(billed, "openai") == pytest.approx(0.0004)
+    assert final.usage.cost == pytest.approx(0.0014)
     assert breakdown is not None
     assert breakdown["total_cost"] == pytest.approx(billed.hidden_params["response_cost"])
     assert breakdown["margin_fixed_amount"] == pytest.approx(0.001)
