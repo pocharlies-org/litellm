@@ -62,16 +62,14 @@ CLAUDE_HAIKU_5_5_CACHE_HIT_TEST_CASE: Final = replace(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": "I'll read shop/validation.py to check its contents, starting with the first 60 lines "
                         "or so since I don't know the file's full length yet.\n\n",
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {

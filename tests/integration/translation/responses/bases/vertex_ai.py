@@ -692,10 +692,10 @@ CLAUDE_SONNET_5_5_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": (
                             "Since the validation and tests files are independent of each other, I can go ahead and read both in "
                             "the same call rather than waiting sequentially—that still satisfies the request to look at "
@@ -703,10 +703,8 @@ CLAUDE_SONNET_5_5_TEST_CASE: Final = TranslationTestCase(
                             "`tests/test_validation.py` together to see how quantity validation handles zero, negative, and "
                             "non-integer values, and what the tests expect.\n\n"
                         ),
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {
@@ -859,19 +857,17 @@ CLAUDE_HAIKU_5_5_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": (
                             "I should read shop/validation.py to check how it handles zero, negative, and non-integer "
                             "values before moving to the next file—I'll grab the first 60 lines since I don't know the "
                             "full length yet.\n\n"
                         ),
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {
@@ -1015,19 +1011,17 @@ CLAUDE_OPUS_5_5_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": (
                             "The user wants me to read the validation file first, so I'll open validation.py and focus around "
                             "line 18 to see what's there.\n\nI'll check `validate_quantity` in `shop/validation.py` around line 18 "
                             "to see how it handles zero, negative, and non-integer inputs before looking at the tests.\n\n"
                         ),
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {
@@ -1177,20 +1171,18 @@ CLAUDE_FABLE_5_1_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": (
                             "The user asked to read the validation file first, so even though the files are independent, I'll "
                             "respect that ordering and read validation.py before anything else.\n\nI'll check `validate_quantity` "
                             "in `shop/validation.py` for how it handles zero/negative values, along with the corresponding test "
                             "in `tests/test_validation.py`.\n\n"
                         ),
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {
@@ -1362,10 +1354,10 @@ GEMINI_3_8_FLASH_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": (
                             "**My Thought Process on Inspecting `shop/validation.py`**\n\nAlright, my primary objective right now "
                             "is to understand how the system handles invalid quantity inputs, specifically zero, negative, and "
@@ -1384,10 +1376,8 @@ GEMINI_3_8_FLASH_TEST_CASE: Final = TranslationTestCase(
                             "surrounding context. This will allow me to analyze the validation rules in detail before proceeding "
                             "to any other files.\n\n"
                         ),
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
             },
             {
                 "type": "message",
@@ -1577,10 +1567,10 @@ GEMINI_3_1_PRO_PREVIEW_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": (
                             "**My Thought Process on Validating Quantities**\n\nAlright, so my primary objective here is to get a "
                             "solid grasp on how the system validates quantities. I need to specifically understand its behavior "
@@ -1597,10 +1587,8 @@ GEMINI_3_1_PRO_PREVIEW_TEST_CASE: Final = TranslationTestCase(
                             "findings, proposing modifications, or simply confirming the current state of affairs. So, my next "
                             "move is to execute that `read_file` operation.\n\n"
                         ),
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
             },
             {
                 "type": "message",
@@ -1768,10 +1756,10 @@ GEMINI_4_ARGON_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": (
                             "**My Thought Process for Analyzing `shop/validation.py`**\n\nMy immediate priority is to gain a "
                             "thorough understanding of how the system handles invalid product quantities. Specifically, I need "
@@ -1781,10 +1769,8 @@ GEMINI_4_ARGON_TEST_CASE: Final = TranslationTestCase(
                             "Therefore, I will proceed by identifying `shop/validation.py` as the crucial file for this analysis "
                             "and then use the `read_file` tool to access its contents.\n\n"
                         ),
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
             },
             {
                 "type": "message",

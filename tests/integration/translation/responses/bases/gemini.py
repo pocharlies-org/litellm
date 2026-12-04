@@ -124,15 +124,13 @@ GEMINI_3_8_FLASH_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": GEMINI_3_8_FLASH_THOUGHT,
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
             },
             {
                 "type": "message",
@@ -273,15 +271,13 @@ GEMINI_3_1_PRO_PREVIEW_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": GEMINI_3_1_PRO_PREVIEW_THOUGHT,
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
             },
             {
                 "type": "message",
@@ -435,15 +431,13 @@ GEMINI_4_ARGON_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": GEMINI_4_ARGON_THOUGHT,
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
             },
             {
                 "type": "message",

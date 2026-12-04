@@ -692,16 +692,14 @@ CLAUDE_OPUS_5_5_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": "I'll read shop/validation.py around line 18 first, as the user requested, before "
                         "looking at anything else.\n\n",
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {

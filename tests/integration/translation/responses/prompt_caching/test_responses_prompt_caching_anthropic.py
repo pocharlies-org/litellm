@@ -98,10 +98,10 @@ CLAUDE_SONNET_5_5_CACHE_HIT_TEST_CASE: Final = replace(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": "Since the files are independent, I can just read both in the same "
                         "call, listing validation first to honor the user's stated order.\n"
                         "\n"
@@ -110,10 +110,8 @@ CLAUDE_SONNET_5_5_CACHE_HIT_TEST_CASE: Final = replace(
                         "`tests/test_validation.py` to confirm the expected behavior for "
                         "zero.\n"
                         "\n",
-                        "annotations": [],
                     }
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {

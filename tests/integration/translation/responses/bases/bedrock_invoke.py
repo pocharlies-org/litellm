@@ -435,17 +435,15 @@ CLAUDE_HAIKU_5_5_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": "I'll open shop/validation.py to check how it handles zero, negative, and "
                         "non-integer inputs before deciding what to look at next, starting with the first "
                         "chunk of lines.\n\n",
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {
@@ -593,20 +591,18 @@ CLAUDE_SONNET_5_5_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": "The user asked to read the validation file first, though reading the test file in "
                         "parallel wouldn't conflict with that instruction. I'll prioritize following the "
                         "explicit order and read the validation file first.\n\nI'll open "
                         "`shop/validation.py` to see how `validate_quantity` handles zero, negative, and "
                         "non-integer inputs, along with `tests/test_validation.py` to check the expected "
                         "zero-quantity behavior.\n\n",
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {
@@ -747,16 +743,14 @@ CLAUDE_OPUS_5_5_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": "I'll read shop/validation.py near line 18 first, as the user asked, before looking "
                         "at the test file.\n\n",
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {
@@ -891,16 +885,14 @@ CLAUDE_FABLE_5_1_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": "The user asked to read the validation file first, so I'll follow that order and "
                         "read shop/validation.py before moving on to the test file.\n\n",
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {

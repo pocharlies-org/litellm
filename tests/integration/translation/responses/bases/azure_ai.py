@@ -673,16 +673,14 @@ CLAUDE_HAIKU_5_5_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": "I need to look at shop/validation.py to understand its contents, so I'll read "
                         "through the first chunk of the file.\n\n",
-                        "annotations": [],
                     }
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {
