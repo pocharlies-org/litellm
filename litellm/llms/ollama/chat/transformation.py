@@ -113,7 +113,7 @@ def _salvaged_tool_calls(
     if len(objects) > len(call_ids):
         return ()
     return tuple(
-        _ollama_tool_call(call_id, OllamaToolCallFunction(name=name, arguments=call_arguments))
+        _ollama_tool_call(call_id, OllamaToolCallFunction(name=name, arguments=dict(call_arguments)))
         for call_id, call_arguments in zip(call_ids, objects, strict=False)
     )
 
