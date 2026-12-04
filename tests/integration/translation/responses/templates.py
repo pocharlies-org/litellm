@@ -136,10 +136,10 @@ RESPONSES_RESPONSE: Final[Mapping[str, JsonValue]] = {
             "type": "reasoning",
             "id": ANY,
             "status": "completed",
-            "role": "assistant",
+            "summary": [],
             "content": [
                 {
-                    "type": "output_text",
+                    "type": "reasoning_text",
                     "text": "The user wants the validation file read first, but since the test "
                     "reads are independent, I can just include both in the same batch "
                     "since it's effectively still prioritizing validation.\n"
@@ -149,10 +149,8 @@ RESPONSES_RESPONSE: Final[Mapping[str, JsonValue]] = {
                     "`tests/test_validation.py` alongside it to confirm the expected "
                     "behavior.\n"
                     "\n",
-                    "annotations": [],
                 }
             ],
-            "phase": None,
             "encrypted_content": json.dumps(
                 [
                     {
@@ -253,7 +251,8 @@ RESPONSES_RESPONSE: Final[Mapping[str, JsonValue]] = {
         "output_tokens": 509,
         "output_tokens_details": {"audio_tokens": None, "reasoning_tokens": 313, "text_tokens": 196},
         "total_tokens": 1386,
-        "cost": None,
+        "cost": 0.0072805000000000005,
+        "speed": "standard",
     },
     "user": None,
     "store": None,

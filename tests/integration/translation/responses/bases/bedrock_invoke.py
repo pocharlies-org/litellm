@@ -91,7 +91,7 @@ CLAUDE_HAIKU_4_5_TEST_CASE: Final = TranslationTestCase(
             "output_tokens": 5,
             "output_tokens_details": {"audio_tokens": None, "reasoning_tokens": 0, "text_tokens": 5},
             "total_tokens": 22,
-            "cost": None,
+            "cost": 4.62e-05,
         },
         "user": None,
         "store": None,
@@ -180,7 +180,7 @@ CLAUDE_SONNET_4_6_TEST_CASE: Final = TranslationTestCase(
             "output_tokens": 5,
             "output_tokens_details": {"audio_tokens": None, "reasoning_tokens": 0, "text_tokens": 5},
             "total_tokens": 23,
-            "cost": None,
+            "cost": 0.0001419,
         },
         "user": None,
         "store": None,
@@ -270,7 +270,7 @@ CLAUDE_SONNET_5_TEST_CASE: Final = TranslationTestCase(
             "output_tokens": 6,
             "output_tokens_details": {"audio_tokens": None, "reasoning_tokens": 0, "text_tokens": 6},
             "total_tokens": 27,
-            "cost": None,
+            "cost": 0.00011220000000000002,
         },
         "user": None,
         "store": None,
@@ -360,7 +360,7 @@ CLAUDE_OPUS_4_8_TEST_CASE: Final = TranslationTestCase(
             "output_tokens": 6,
             "output_tokens_details": {"audio_tokens": None, "reasoning_tokens": 0, "text_tokens": 6},
             "total_tokens": 27,
-            "cost": None,
+            "cost": 0.0002805,
         },
         "user": None,
         "store": None,
@@ -435,17 +435,15 @@ CLAUDE_HAIKU_5_5_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": "I'll open shop/validation.py to check how it handles zero, negative, and "
                         "non-integer inputs before deciding what to look at next, starting with the first "
                         "chunk of lines.\n\n",
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {
@@ -483,7 +481,7 @@ CLAUDE_HAIKU_5_5_TEST_CASE: Final = TranslationTestCase(
             "output_tokens": 175,
             "output_tokens_details": {"audio_tokens": None, "reasoning_tokens": 75, "text_tokens": 100},
             "total_tokens": 1052,
-            "cost": None,
+            "cost": 0.0002167275,
         },
         "provider_specific_fields": {
             "citations": None,
@@ -593,20 +591,18 @@ CLAUDE_SONNET_5_5_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": "The user asked to read the validation file first, though reading the test file in "
                         "parallel wouldn't conflict with that instruction. I'll prioritize following the "
                         "explicit order and read the validation file first.\n\nI'll open "
                         "`shop/validation.py` to see how `validate_quantity` handles zero, negative, and "
                         "non-integer inputs, along with `tests/test_validation.py` to check the expected "
                         "zero-quantity behavior.\n\n",
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {
@@ -660,7 +656,7 @@ CLAUDE_SONNET_5_5_TEST_CASE: Final = TranslationTestCase(
             "output_tokens": 536,
             "output_tokens_details": {"audio_tokens": None, "reasoning_tokens": 242, "text_tokens": 294},
             "total_tokens": 1413,
-            "cost": None,
+            "cost": 0.00830555,
         },
         "provider_specific_fields": {
             "citations": None,
@@ -747,16 +743,14 @@ CLAUDE_OPUS_5_5_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": "I'll read shop/validation.py near line 18 first, as the user asked, before looking "
                         "at the test file.\n\n",
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {
@@ -808,7 +802,7 @@ CLAUDE_OPUS_5_5_TEST_CASE: Final = TranslationTestCase(
             "output_tokens": 196,
             "output_tokens_details": {"audio_tokens": None, "reasoning_tokens": 51, "text_tokens": 145},
             "total_tokens": 1073,
-            "cost": None,
+            "cost": 0.0091311,
         },
         "provider_specific_fields": {
             "citations": None,
@@ -891,16 +885,14 @@ CLAUDE_FABLE_5_1_TEST_CASE: Final = TranslationTestCase(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": "The user asked to read the validation file first, so I'll follow that order and "
                         "read shop/validation.py before moving on to the test file.\n\n",
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {
@@ -952,7 +944,7 @@ CLAUDE_FABLE_5_1_TEST_CASE: Final = TranslationTestCase(
             "output_tokens": 283,
             "output_tokens_details": {"audio_tokens": None, "reasoning_tokens": 142, "text_tokens": 141},
             "total_tokens": 1160,
-            "cost": None,
+            "cost": 0.015849075,
         },
         "provider_specific_fields": {
             "citations": None,

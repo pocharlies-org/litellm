@@ -99,11 +99,16 @@ class ReasoningSummary(Contract):
     text: str
 
 
+class ReasoningText(Contract):
+    type: Literal["reasoning_text"]
+    text: str
+
+
 class OutputReasoning(Contract):
     type: Literal["reasoning"]
     id: NonemptyString
     summary: list[ReasoningSummary] | None = None
-    content: list[OutputText] | None = None
+    content: list[ReasoningText] | None = None
     encrypted_content: str | None = None
 
 

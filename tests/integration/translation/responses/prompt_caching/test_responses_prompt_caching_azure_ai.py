@@ -62,16 +62,14 @@ CLAUDE_HAIKU_5_5_CACHE_HIT_TEST_CASE: Final = replace(
                 "type": "reasoning",
                 "id": ANY,
                 "status": "completed",
-                "role": "assistant",
+                "summary": [],
                 "content": [
                     {
-                        "type": "output_text",
+                        "type": "reasoning_text",
                         "text": "I'll read shop/validation.py to check its contents, starting with the first 60 lines "
                         "or so since I don't know the file's full length yet.\n\n",
-                        "annotations": [],
                     },
                 ],
-                "phase": None,
                 "encrypted_content": json.dumps(
                     [
                         {
@@ -108,7 +106,7 @@ CLAUDE_HAIKU_5_5_CACHE_HIT_TEST_CASE: Final = replace(
             "output_tokens": 175,
             "output_tokens_details": {"audio_tokens": None, "reasoning_tokens": 75, "text_tokens": 100},
             "total_tokens": 1052,
-            "cost": None,
+            "cost": 9.662999999999999e-05,
         },
         "provider_specific_fields": {
             "citations": None,
@@ -192,7 +190,7 @@ CLAUDE_FABLE_5_1_CACHE_HIT_TEST_CASE: Final = replace(
             "output_tokens": 119,
             "output_tokens_details": {"audio_tokens": None, "reasoning_tokens": 0, "text_tokens": 119},
             "total_tokens": 996,
-            "cost": None,
+            "cost": 0.00620825,
         },
         "provider_specific_fields": {"citations": None, "thinking_blocks": None},
     },
