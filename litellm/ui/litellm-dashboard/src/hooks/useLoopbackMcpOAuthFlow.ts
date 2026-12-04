@@ -2,6 +2,7 @@
 
 import { useTranslation } from "react-i18next";
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import { v4 as uuidv4 } from "uuid";
 import { getMCPLoopbackOAuthStatus, markMCPLoopbackTunnelReady, startMCPLoopbackOAuth } from "@/components/networking";
 import { toast } from "@/lib/toast";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -46,7 +47,7 @@ export const useLoopbackMcpOAuthFlow = ({
     }
     const popup = window.open(
       "about:blank",
-      `litellm-lovable-oauth-${crypto.randomUUID()}`,
+      `litellm-lovable-oauth-${uuidv4()}`,
       "popup=yes,width=720,height=760",
     );
     if (!popup) {

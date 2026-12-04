@@ -45,6 +45,31 @@ describe("useUserMcpOAuthFlow Lovable loopback routing", () => {
     vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
   });
 
+  it("starts loopback OAuth when the browser lacks randomUUID", async () => {
+    const browserCrypto = window.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: browserCrypto.getRandomValues.bind(browserCrypto) });
+    try {
+      vi.mocked(networking.startMCPLoopbackOAuth).mockResolvedValueOnce({
+        authorization_url: "https://auth.example.test/authorize",
+        transaction_id: "transaction-insecure-context",
+        expires_in: 300,
+      });
+      vi.mocked(networking.markMCPLoopbackTunnelReady).mockRejectedValueOnce(new TypeError("LNA denied"));
+      const { result } = renderFlow();
+
+      await act(result.current.startOAuthFlow);
+
+      expect(window.open).toHaveBeenCalledWith(
+        "about:blank",
+        expect.stringMatching(/^litellm-lovable-oauth-/),
+        expect.any(String),
+      );
+      expect(networking.startMCPLoopbackOAuth).toHaveBeenCalledWith("user-session", "server-1");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("reports a blocked popup before creating a transaction", async () => {
     vi.spyOn(window, "open").mockReturnValue(null);
     const { result } = renderFlow();
