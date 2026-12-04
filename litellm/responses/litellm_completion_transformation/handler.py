@@ -341,7 +341,7 @@ class LiteLLMCompletionTransformationHandler:
         )
         if summarizes or not summary_requested(custom_llm_provider, echoed_request):
             return response
-        primary: Final = {**kwargs, **litellm_completion_request}
+        primary: Final = {**request_kwargs, **litellm_completion_request}
         if isinstance(response, ResponsesAPIResponse):
             return run_summary_sync(summarize_response(response, primary))
         return _hosted_summary_stream(response, primary, sync=True)

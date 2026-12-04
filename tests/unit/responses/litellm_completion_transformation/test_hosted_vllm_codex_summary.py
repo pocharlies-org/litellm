@@ -1,12 +1,15 @@
 import asyncio
-from unittest.mock import AsyncMock
+from typing import Final
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from staticduo_litellm.codex import summary_runtime as summary
 
 import litellm
+from litellm.responses.litellm_completion_transformation.handler import LiteLLMCompletionTransformationHandler
 from litellm.responses.litellm_completion_transformation.streaming_iterator import LiteLLMCompletionStreamingIterator
 from litellm.responses.litellm_completion_transformation.transformation import LiteLLMCompletionResponsesConfig
+from litellm.types.llms.openai import ResponsesAPIResponse
 from litellm.types.utils import Delta, ModelResponse, ModelResponseStream, StreamingChoices, Usage
 
 
@@ -334,8 +337,6 @@ def test_auxiliary_attribution_excludes_parent_reservation_and_logging():
     [("hosted_vllm_codex", True, 2), ("hosted_vllm_codex", False, 1), ("hosted_vllm", True, 1)],
 )
 async def test_handler_nonstream_enables_only_opted_in_provider(monkeypatch, provider, requested, calls):
-    from litellm.responses.litellm_completion_transformation.handler import LiteLLMCompletionTransformationHandler
-
     main = ModelResponse(
         model="test", choices=[{"message": {"role": "assistant", "content": "Answer", "reasoning_content": "raw"}}]
     )
@@ -348,6 +349,28 @@ async def test_handler_nonstream_enables_only_opted_in_provider(monkeypatch, pro
     )
     assert mock.call_count == calls
     assert bool(result.output[0].summary) == (calls == 2)
+
+
+def test_sync_handler_forwards_connection_settings_to_summary(monkeypatch: pytest.MonkeyPatch) -> None:
+    primary: Final = ModelResponse(
+        model="test", choices=[{"message": {"role": "assistant", "content": "Answer", "reasoning_content": "raw"}}]
+    )
+    summary_call: Final = AsyncMock(return_value=Stream([chunk(content="Brief")]))
+    monkeypatch.setattr(litellm, "completion", Mock(return_value=primary))
+    monkeypatch.setattr(litellm, "acompletion", summary_call)
+
+    result: Final = LiteLLMCompletionTransformationHandler().response_api_handler(
+        model="test",
+        input="question",
+        responses_api_request={"reasoning": {"summary": "auto"}},
+        custom_llm_provider="hosted_vllm_codex",
+        request_kwargs={"api_base": "http://localhost:9000/v1"},
+    )
+
+    assert isinstance(result, ResponsesAPIResponse)
+    assert result.output[0].summary[0].text == "Brief"
+    summary_call.assert_awaited_once()
+    assert summary_call.await_args.kwargs["api_base"] == "http://localhost:9000/v1"
 
 
 def test_sync_auxiliary_real_stream_keeps_delayed_logging_alive(monkeypatch):
