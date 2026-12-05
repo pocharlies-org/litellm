@@ -30,11 +30,11 @@ from pydantic import BaseModel, TypeAdapter
 import litellm
 from litellm import ModelResponse, completion, embedding, image_generation
 from litellm._logging import verbose_logger
-from litellm.cost_calculator import batch_cost_calculator
+from litellm.cost.batch.calculator import batch_cost_calculator
+from litellm.cost.shared.utils import generic_cost_per_token, parse_prompt_tokens_details
 from litellm.integrations.custom_logger import CustomLogger
 from litellm.litellm_core_utils.exception_mapping_utils import exception_type
 from litellm.litellm_core_utils.get_model_cost_map import GetModelCostMap
-from litellm.litellm_core_utils.llm_cost_calc.utils import generic_cost_per_token, parse_prompt_tokens_details
 from litellm.litellm_core_utils.logging_worker import GLOBAL_LOGGING_WORKER
 from litellm.litellm_core_utils.model_cost_table import publish
 from litellm.llms.anthropic.messages.native import handler as anthropic_messages_handler

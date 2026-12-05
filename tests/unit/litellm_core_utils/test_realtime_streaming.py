@@ -5936,7 +5936,7 @@ def test_public_live_accounting_survives_filtered_logging(monkeypatch):
 def test_live_terminal_logging_filters_content_and_preserves_accounting(
     monkeypatch: pytest.MonkeyPatch, terminal: str, allowed: list[str] | str
 ) -> None:
-    from litellm.cost_calculator import _live_backend_responses
+    from litellm.cost.realtime.calculator import _live_backend_responses
 
     monkeypatch.setattr(litellm, "logged_real_time_event_types", allowed)
     stream = RealTimeStreaming(MagicMock(), MagicMock(), MagicMock())

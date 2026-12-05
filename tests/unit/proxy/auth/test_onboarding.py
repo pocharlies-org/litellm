@@ -10,6 +10,7 @@ Covers the security behavior of:
 
 import hashlib
 from datetime import timedelta
+from typing import Final
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -21,6 +22,7 @@ from fastapi import HTTPException
 import litellm
 from litellm.proxy._types import InvitationClaim, ProxyException
 
+_TEST_MASTER_KEY: Final = "sk-test-master-key"
 _POLICY_NO_BREACH_CHECK = {"password_policy_check_breached_passwords": False}
 
 # ---------------------------------------------------------------------------
@@ -76,7 +78,7 @@ def _make_onboarding_token(
     invitation_link: str = "invite-abc",
     user_id: str = "user-123",
     token_type: str = "litellm_onboarding",
-    master_key: str = "sk-test",
+    master_key: str = _TEST_MASTER_KEY,
 ) -> str:
     return jwt.encode(
         {
@@ -119,7 +121,7 @@ async def test_get_token_rejects_already_used_link():
             "litellm.proxy.proxy_server.prisma_client", prisma
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.master_key", "sk-test"
+            "litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
     ):
         with pytest.raises(HTTPException) as exc_info:
@@ -145,7 +147,7 @@ async def test_get_token_rejects_expired_link():
             "litellm.proxy.proxy_server.prisma_client", prisma
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.master_key", "sk-test"
+            "litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
     ):
         with pytest.raises(HTTPException) as exc_info:
@@ -168,7 +170,7 @@ async def test_get_token_rejects_missing_link():
             "litellm.proxy.proxy_server.prisma_client", prisma
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.master_key", "sk-test"
+            "litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
     ):
         with pytest.raises(HTTPException) as exc_info:
@@ -197,7 +199,7 @@ async def test_get_token_returns_onboarding_token_without_minting_ui_key():
             "litellm.proxy.proxy_server.prisma_client", prisma
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.master_key", "sk-test"
+            "litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
             "litellm.proxy.proxy_server.general_settings", _POLICY_NO_BREACH_CHECK
@@ -227,9 +229,9 @@ async def test_get_token_returns_onboarding_token_without_minting_ui_key():
     assert "token" in result
     assert "login_url" in result
 
-    outer_claims = jwt.decode(result["token"], "sk-test", algorithms=["HS256"])
+    outer_claims = jwt.decode(result["token"], _TEST_MASTER_KEY, algorithms=["HS256"])
     onboarding_token = outer_claims["key"]
-    onboarding_claims = jwt.decode(onboarding_token, "sk-test", algorithms=["HS256"])
+    onboarding_claims = jwt.decode(onboarding_token, _TEST_MASTER_KEY, algorithms=["HS256"])
     assert onboarding_claims["token_type"] == "litellm_onboarding"
     assert onboarding_claims["invitation_link"] == "invite-abc"
     assert onboarding_claims["user_id"] == "user-123"
@@ -339,7 +341,7 @@ async def test_claim_token_rejects_missing_user():
             "litellm.proxy.proxy_server.prisma_client", prisma
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.master_key", "sk-test"
+            "litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
             "litellm.proxy.proxy_server.general_settings", _POLICY_NO_BREACH_CHECK
@@ -373,7 +375,7 @@ async def test_claim_token_rejects_missing_onboarding_token():
             "litellm.proxy.proxy_server.prisma_client", prisma
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.master_key", "sk-test"
+            "litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
             "litellm.proxy.proxy_server.general_settings", {}
@@ -406,7 +408,7 @@ async def test_claim_token_rejects_wrong_onboarding_session():
             "litellm.proxy.proxy_server.prisma_client", prisma
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.master_key", "sk-test"
+            "litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
             "litellm.proxy.proxy_server.general_settings", {}
@@ -439,7 +441,7 @@ async def test_claim_token_rejects_invalid_bearer_token():
             "litellm.proxy.proxy_server.prisma_client", prisma
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.master_key", "sk-test"
+            "litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
             "litellm.proxy.proxy_server.general_settings", {}
@@ -470,19 +472,14 @@ async def test_claim_token_rejects_concurrent_reuse_before_password_write():
     )
 
     with (
-        patch("litellm.proxy.proxy_server.prisma_client", prisma),
-        patch("litellm.proxy.proxy_server.master_key", "sk-test"),
-        patch(  # test-quality-ok: claim_onboarding_link reads proxy_server module globals; no injection seam
-            "litellm.proxy.proxy_server.general_settings", _POLICY_NO_BREACH_CHECK
-        ),
         patch(
             "litellm.proxy.proxy_server.prisma_client", prisma
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.master_key", "sk-test"
+            "litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.general_settings", {}
+            "litellm.proxy.proxy_server.general_settings", _POLICY_NO_BREACH_CHECK
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
             "litellm.proxy.proxy_server.generate_key_helper_fn",
@@ -521,20 +518,14 @@ async def test_claim_token_sets_accepted_at_after_password_written():
     mock_token_response = {"token": "sk-generated-key", "user_id": "user-123"}
 
     with (
-        patch("litellm.proxy.proxy_server.prisma_client", prisma),
-        patch("litellm.proxy.proxy_server.master_key", "sk-test"),
-        patch(  # test-quality-ok: claim_onboarding_link reads proxy_server module globals; no injection seam
-            "litellm.proxy.proxy_server.general_settings", _POLICY_NO_BREACH_CHECK
-        ),
-        patch("litellm.proxy.proxy_server.premium_user", False),
         patch(
             "litellm.proxy.proxy_server.prisma_client", prisma
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.master_key", "sk-test"
+            "litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.general_settings", {}
+            "litellm.proxy.proxy_server.general_settings", _POLICY_NO_BREACH_CHECK
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
             "litellm.proxy.proxy_server.premium_user", False
@@ -577,7 +568,7 @@ async def test_claim_token_sets_accepted_at_after_password_written():
     link_update_data = prisma.db.litellm_invitationlink.update.call_args.kwargs["data"]
     assert "is_accepted" not in link_update_data
     assert link_update_data["accepted_at"] is not None
-    outer_claims = jwt.decode(result["token"], "sk-test", algorithms=["HS256"])
+    outer_claims = jwt.decode(result["token"], _TEST_MASTER_KEY, algorithms=["HS256"])
     assert outer_claims["key"] == "sk-generated-key"
 
 
@@ -622,7 +613,7 @@ async def test_claim_token_revokes_existing_ui_sessions():
 
     with (
         patch("litellm.proxy.proxy_server.prisma_client", prisma),
-        patch("litellm.proxy.proxy_server.master_key", "sk-test"),
+        patch("litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY),
         patch(  # test-quality-ok: claim_onboarding_link reads proxy_server module globals; no injection seam
             "litellm.proxy.proxy_server.general_settings", _POLICY_NO_BREACH_CHECK
         ),
@@ -671,19 +662,14 @@ async def test_claim_token_rolls_back_invite_when_session_key_mint_fails():
     )
 
     with (
-        patch("litellm.proxy.proxy_server.prisma_client", prisma),
-        patch("litellm.proxy.proxy_server.master_key", "sk-test"),
-        patch(  # test-quality-ok: claim_onboarding_link reads proxy_server module globals; no injection seam
-            "litellm.proxy.proxy_server.general_settings", _POLICY_NO_BREACH_CHECK
-        ),
         patch(
             "litellm.proxy.proxy_server.prisma_client", prisma
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.master_key", "sk-test"
+            "litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.general_settings", {}
+            "litellm.proxy.proxy_server.general_settings", _POLICY_NO_BREACH_CHECK
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
             "litellm.proxy.proxy_server.generate_key_helper_fn",
@@ -736,7 +722,7 @@ async def test_claim_token_rejects_short_password_before_consuming_invite():
 
     with (
         patch("litellm.proxy.proxy_server.prisma_client", prisma),  # test-quality-ok: claim_onboarding_link reads proxy_server module globals; no injection seam
-        patch("litellm.proxy.proxy_server.master_key", "sk-test"),  # test-quality-ok: same as above
+        patch("litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY),  # test-quality-ok: same as above
         patch("litellm.proxy.proxy_server.general_settings", {}),  # test-quality-ok: same as above
     ):
         with pytest.raises(ProxyException) as exc_info:
@@ -770,7 +756,7 @@ async def test_claim_token_rejects_breached_password_before_consuming_invite(htt
 
     with (
         patch("litellm.proxy.proxy_server.prisma_client", prisma),  # test-quality-ok: claim_onboarding_link reads proxy_server module globals; no injection seam
-        patch("litellm.proxy.proxy_server.master_key", "sk-test"),  # test-quality-ok: same as above
+        patch("litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY),  # test-quality-ok: same as above
         patch("litellm.proxy.proxy_server.general_settings", {}),  # test-quality-ok: same as above
     ):
         with pytest.raises(ProxyException) as exc_info:
@@ -803,7 +789,7 @@ async def test_claim_token_fails_open_when_hibp_unreachable(httpx_transport):
 
     with (
         patch("litellm.proxy.proxy_server.prisma_client", prisma),  # test-quality-ok: claim_onboarding_link reads proxy_server module globals; no injection seam
-        patch("litellm.proxy.proxy_server.master_key", "sk-test"),  # test-quality-ok: same as above
+        patch("litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY),  # test-quality-ok: same as above
         patch("litellm.proxy.proxy_server.general_settings", {}),  # test-quality-ok: same as above
         patch("litellm.proxy.proxy_server.premium_user", False),  # test-quality-ok: same as above
         patch(  # test-quality-ok: same as above
@@ -851,7 +837,7 @@ async def test_claim_token_rolls_back_transaction_when_password_update_raises():
             "litellm.proxy.proxy_server.prisma_client", prisma
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.master_key", "sk-test"
+            "litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
             "litellm.proxy.proxy_server.general_settings", _POLICY_NO_BREACH_CHECK
@@ -894,7 +880,7 @@ async def test_claim_token_rolls_back_transaction_when_final_invite_update_fails
             "litellm.proxy.proxy_server.prisma_client", prisma
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
-            "litellm.proxy.proxy_server.master_key", "sk-test"
+            "litellm.proxy.proxy_server.master_key", _TEST_MASTER_KEY
         ),  # test-quality-ok: isolates the external or process-global boundary exercised by this regression
         patch(
             "litellm.proxy.proxy_server.general_settings", _POLICY_NO_BREACH_CHECK

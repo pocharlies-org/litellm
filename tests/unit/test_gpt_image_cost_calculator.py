@@ -79,7 +79,7 @@ class TestGPTImageCostCalculator:
 
     def test_gpt_image_1_cost_with_text_only(self):
         """Test cost calculation with only text input tokens"""
-        from litellm.llms.openai.image_generation.cost_calculator import cost_calculator
+        from litellm.cost.image.providers.openai import cost_calculator
 
         usage = ImageUsage(
             input_tokens=100,
@@ -112,7 +112,7 @@ class TestGPTImageCostCalculator:
 
     def test_gpt_image_1_cost_with_image_input(self):
         """Test cost calculation with both text and image input tokens (for edits)"""
-        from litellm.llms.openai.image_generation.cost_calculator import cost_calculator
+        from litellm.cost.image.providers.openai import cost_calculator
 
         usage = ImageUsage(
             input_tokens=600,
@@ -146,7 +146,7 @@ class TestGPTImageCostCalculator:
 
     def test_gpt_image_1_mini_cost(self):
         """Test cost calculation for gpt-image-1-mini model"""
-        from litellm.llms.openai.image_generation.cost_calculator import cost_calculator
+        from litellm.cost.image.providers.openai import cost_calculator
 
         usage = ImageUsage(
             input_tokens=100,
@@ -179,7 +179,7 @@ class TestGPTImageCostCalculator:
 
     def test_gpt_image_1_cost_no_usage(self):
         """Test that cost returns 0 when no usage data is available"""
-        from litellm.llms.openai.image_generation.cost_calculator import cost_calculator
+        from litellm.cost.image.providers.openai import cost_calculator
 
         image_response = ImageResponse(
             created=1234567890,
@@ -209,7 +209,7 @@ class TestGPTImageCostCalculator:
     def test_gpt_image_1_bills_deployment_output_cost_per_image_without_usage_tokens(
         self, usage: ImageUsage | None
     ) -> None:
-        from litellm.llms.openai.image_generation.cost_calculator import cost_calculator
+        from litellm.cost.image.providers.openai import cost_calculator
 
         image_response = ImageResponse(
             created=1234567890,

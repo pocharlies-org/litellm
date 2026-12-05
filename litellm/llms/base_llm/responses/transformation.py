@@ -187,6 +187,17 @@ class BaseResponsesAPIConfig(ABC):
     ) -> dict:  # mutable-ok: framework contract requires mutable request or response containers
         return request_data
 
+    def sign_stored_response_request(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, object],  # mutable-ok: the HTTP handler sends this dict
+        litellm_params: GenericLiteLLMParams,
+        body: bytes = b"",
+    ) -> dict[str, object]:  # mutable-ok: the HTTP handler sends this dict
+        """Sign a retrieve, delete, cancel, or list-input-items request. ``url`` carries the final query string."""
+        return headers
+
     @abstractmethod
     def get_supported_openai_params(self, model: str) -> list[str]:
         pass
