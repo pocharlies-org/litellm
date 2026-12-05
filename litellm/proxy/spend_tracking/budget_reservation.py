@@ -47,6 +47,7 @@ from litellm.proxy._types import (
     UserAPIKeyAuth,
 )
 from litellm.proxy.auth.auth_utils import get_model_from_request
+from litellm.proxy.auth.budget_refusal_alert import alert_budget_refusal
 from litellm.proxy.auth.budget_throttle import should_throttle_budget_exceeded
 from litellm.proxy.auth.route_checks import RouteChecks
 from litellm.proxy.common_utils.timezone_utils import (
@@ -291,8 +292,12 @@ async def reserve_budget_for_request(
     model: Final = get_model_from_request(request_body, route, llm_router=llm_router, path_params=path_params)
     if model is None:
         return None
-    if isinstance(model, str) and await _forwards_subscription_oauth(
-        request, model, route, llm_router, valid_token, _WINDOW_OBJECT.validate_python(request_body)
+    if (
+        not litellm.price_subscriptions_at_api_rates
+        and isinstance(model, str)
+        and await _forwards_subscription_oauth(
+            request, model, route, llm_router, valid_token, _WINDOW_OBJECT.validate_python(request_body)
+        )
     ):
         return None
 
@@ -343,6 +348,7 @@ async def reserve_budget_for_request(
             hold.input_cost, key_customer_cost_margin(valid_token, valid_token.customer_hierarchy)
         ),
         fail_closed_budget_enforcement=fail_closed_budget_enforcement,
+        proxy_logging_obj=proxy_logging_obj,
     )
 
 
@@ -521,6 +527,7 @@ async def _native_budget_plan(
     input_token_counts: Mapping[str, int | None],
     input_cost: float | None,
     fail_closed_budget_enforcement: bool,
+    proxy_logging_obj: ProxyLogging,
 ) -> dict[str, object] | None:  # mutable-ok: settlement stamps finalized on the reservation it returns
     with _counters_batch_scope(frozenset(counter.counter_key for counter in counters)):
         reservable: Final = await _initialize_reservation_counters(
@@ -555,6 +562,12 @@ async def _native_budget_plan(
         },
         valid_token,
         {counter.counter_key: counter.reset_at.isoformat() for counter in reservable if counter.reset_at is not None},
+        on_refusal=partial(
+            alert_budget_refusal,
+            counters=reservable,
+            valid_token=valid_token,
+            proxy_logging_obj=proxy_logging_obj,
+        ),
     )
 
 
