@@ -16,7 +16,7 @@ import threading
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, Protocol, TypeAlias
 
@@ -1239,6 +1239,17 @@ def _generic_attempt(
 _SEARCH_PROTECTED_PARAMS: Final = frozenset({"search_provider", "api_key", "api_base", "search_tool_name"})
 
 
+class _SearchToolNotFoundError(ValueError):
+    status_code: Final = 404
+
+    def __init__(self, tool_name: str) -> None:
+        super().__init__(f"Search tool '{tool_name}' not found in router.search_tools")
+
+
+def _search_tools_named(tools: Iterable[object], name: str) -> Iterator[object]:
+    return (tool for tool in tools if as_dict(tool).get("search_tool_name") == name)
+
+
 def _search_attempt(
     core: EndpointCore,
     plan: Plan,
@@ -1248,9 +1259,9 @@ def _search_attempt(
     """One of the search tools named ``group`` at random, called with its provider, credentials and params under the request's."""
     import random
 
-    tools: Final = [tool for tool in core.endpoints.search_tools if as_dict(tool).get("search_tool_name") == group]
+    tools: Final = tuple(_search_tools_named(core.endpoints.search_tools, group))
     if not tools:
-        raise ValueError(f"Search tool '{group}' not found in router.search_tools")
+        raise _SearchToolNotFoundError(group)
     selected: Final = random.choice(tools)  # load balancing, as the Python router picks
     params: Final = as_dict(as_dict(selected).get("litellm_params"))
     search_provider: Final = params.get("search_provider")
@@ -2731,6 +2742,11 @@ class RustEndpoints:
         search_tool_name: Final = request.get("search_tool_name", request.get("model"))
         if not search_tool_name:
             raise ValueError("search_tool_name or model parameter is required for search")
+        if (
+            isinstance(search_tool_name, str)
+            and next(_search_tools_named(self.search_tools, search_tool_name), None) is None
+        ):
+            raise _SearchToolNotFoundError(search_tool_name)
         request["model"] = search_tool_name
         return await self._core.drive(PLANS["asearch"], request)
 

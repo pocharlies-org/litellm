@@ -407,18 +407,27 @@ def test_unknown_search_tool_is_refused_without_reaching_any_configured_tool(gat
 
 
 def test_unknown_search_tool_is_a_client_error_without_any_upstream_call(gateway: Gateway) -> None:
-    pytest.skip("BUG: POST /v1/search/<unknown or deleted tool> returns 500 internal_server_error instead of a 4xx")
-
     def respond(request: Request) -> Reply:
-        raise AssertionError(f"unknown search tool reached a provider: {request.target}")
+        assert (request.method, request.target) == ("POST", "/exa/search"), request.target
+        return Reply(body=json.dumps(_EXA_RESULTS).encode())
 
-    with wire_server(respond) as wire:
+    with wire_server(respond) as wire, gateway.scenario() as scenario:
+        tool: Final = f"exa-tool-{uuid.uuid4().hex}"
+        _create_exa_tool(gateway, scenario, tool, f"{wire.url}/exa")
         name: Final = f"unknown-tool-{uuid.uuid4().hex}"
-        response: Final = gateway.request("POST", f"/v1/search/{name}", _PERPLEXITY_BODY)
-        assert (response.status_code in (400, 404), response.json()["error"]["message"]) == (True, _not_found(name)), (
-            response.text
+        spellings: Final = (
+            (f"/v1/search/{name}", _PERPLEXITY_BODY),
+            ("/v1/search", {"search_tool_name": name, **_PERPLEXITY_BODY}),
+            (f"/v1/search/{name}", {"fallbacks": [tool], **_PERPLEXITY_BODY}),
         )
-        assert wire.drain() == ()
+        for path, body in spellings:
+            response = gateway.request("POST", path, body)
+            assert response.status_code in (400, 404), f"{path}: {response.status_code} {response.text}"
+            assert response.json()["error"]["message"] == _not_found(name), f"{path}: {response.text}"
+
+        known: Final = gateway.request("POST", f"/v1/search/{tool}", _PERPLEXITY_BODY)
+        assert known.status_code == 200, known.text
+        assert [(request.method, request.target) for request in wire.drain()] == [("POST", "/exa/search")]
 
 
 def test_unpriced_fallback_search_tool_is_billed_at_its_own_price_not_the_failed_primarys(gateway: Gateway) -> None:
