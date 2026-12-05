@@ -564,13 +564,17 @@ def _in_trace(context: SpanContext, trace_id: int) -> SpanContext:
 _NAMED_TRACE_MARKS: Final = frozenset((LiteLLM.NAMED_TRACE_ID, LiteLLM.TRACE_ID_SKIPPED))
 
 
-def without_named_trace_marks(span: ReadableSpan) -> ReadableSpan:
-    """``span`` as an exporter other than Langfuse receives it, with nothing about a trace its caller named."""
+_LANGFUSE_SERVER_ATTRIBUTES: Final = _NAMED_TRACE_MARKS | {LANGFUSE_OBSERVATION_INPUT, LANGFUSE_OBSERVATION_OUTPUT}
+
+
+def without_langfuse_export_attributes(span: ReadableSpan) -> ReadableSpan:
+    """Keep trace naming marks and the request's Langfuse observation I/O off other exporters."""
     attributes: Final = span.attributes or _NO_ATTRIBUTES
-    if attributes.keys().isdisjoint(_NAMED_TRACE_MARKS):
+    dropped: Final = _LANGFUSE_SERVER_ATTRIBUTES if span.kind is SpanKind.SERVER else _NAMED_TRACE_MARKS
+    if attributes.keys().isdisjoint(dropped):
         return span
     return _CountedSpanView(
-        span, MappingProxyType({key: value for key, value in attributes.items() if key not in _NAMED_TRACE_MARKS})
+        span, MappingProxyType({key: value for key, value in attributes.items() if key not in dropped})
     )
 
 
@@ -605,7 +609,7 @@ def with_masked_observations(span: ReadableSpan, observations: frozenset[str]) -
 
 
 def as_exported_to(span: ReadableSpan, langfuse: bool) -> ReadableSpan:
-    return in_named_trace(without_masked_content(span)) if langfuse else without_named_trace_marks(span)
+    return in_named_trace(without_masked_content(span)) if langfuse else without_langfuse_export_attributes(span)
 
 
 class _NamedTraceFilter(SpanProcessor):

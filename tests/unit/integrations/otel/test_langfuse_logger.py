@@ -586,6 +586,18 @@ def _langfuse_and_collector_logger() -> tuple[OpenTelemetryV2, InMemorySpanExpor
     return build_otel_v2_logger(config=cfg), exporters[ExporterOwner.LANGFUSE_OTEL], exporters[None]
 
 
+def test_langfuse_root_observation_io_is_only_exported_to_langfuse() -> None:
+    logger, langfuse, collector = _langfuse_and_collector_logger()
+    response: Final = ModelResponse(choices=[Choices(message=Message(role="assistant", content="pong"))])
+
+    _run_request(logger, CHAT_DATA, "acompletion", response)
+
+    langfuse_root: Final = _root_attrs(langfuse)
+    assert json.loads(langfuse_root[INPUT_ATTR]) == CHAT_DATA["messages"]
+    assert json.loads(langfuse_root[OUTPUT_ATTR]) == [{"role": "assistant", "content": "pong"}]
+    assert {INPUT_ATTR, OUTPUT_ATTR}.isdisjoint(_root_attrs(collector))
+
+
 def _sent_text(attributes: Mapping[str, object]) -> str:
     return " ".join(str(value) for value in attributes.values())
 

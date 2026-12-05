@@ -641,6 +641,9 @@ def test_otel_v2_generic_otel_root_gets_no_langfuse_root_observation_io(v2_after
     _chat(v2_after_otel.rig, marker)
     root: Final = v2_after_otel.otel.root_of_request(marker)
     assert not {"langfuse.observation.input", "langfuse.observation.output"} & set(root.attributes), root.attributes
+    generation: Final = v2_after_otel.rig.sink.one(marker)
+    assert marker in str(generation.attributes.get("langfuse.observation.input")), generation.attributes
+    assert "ok" in str(generation.attributes.get("langfuse.observation.output")), generation.attributes
 
 
 def test_otel_v2_llm_only_root_generation_keeps_its_span_name_as_the_trace_name(v2_llm_only: Rig) -> None:
