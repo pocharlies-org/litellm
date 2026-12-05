@@ -73,6 +73,7 @@ from litellm.cost.realtime.calculator import (
     RealtimeAPITokenUsageProcessor,
     ResponsesWebSocketTokenUsageProcessor,
 )
+from litellm.cost.shared.decisions_pricing import is_decisions_call_type
 from litellm.cost.shared.finalization import FinalizedCost, PreparedCost
 from litellm.cost.shared.guardrail_cost import (
     bedrock_guardrail_trace,
@@ -179,7 +180,6 @@ from litellm.litellm_core_utils.core_helpers import (
     single_log_line,
     subscript,
 )
-from litellm.cost.shared.decisions_pricing import is_decisions_call_type
 from litellm.litellm_core_utils.error_normalization import normalize_error
 from litellm.litellm_core_utils.get_litellm_params import get_litellm_params
 from litellm.litellm_core_utils.hidden_params import (
