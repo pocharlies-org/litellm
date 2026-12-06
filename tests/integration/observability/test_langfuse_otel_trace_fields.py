@@ -1,9 +1,9 @@
 import json
 import threading
 import uuid
-from itertools import product
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import product
 from pathlib import Path
 from typing import Final
 
@@ -296,8 +296,7 @@ class SharedRig:
     otel: OtlpSink
 
 
-@pytest.fixture(scope="module")
-def v2_after_otel(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SharedRig]:
+def _shared_rig(tmp_path_factory: pytest.TempPathFactory, name: str, callbacks: tuple[str, str]) -> Iterator[SharedRig]:
     otel: Final = OtlpSink()
     with wire_server(otel.respond) as destination:
         environment: Final = {
@@ -305,10 +304,18 @@ def v2_after_otel(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SharedRi
             "OTEL_EXPORTER": "otlp_http",
             "OTEL_ENDPOINT": destination.url + "/v1/traces",
         }
-        for rig in _rig(
-            tmp_path_factory, "langfuse-v2-after-otel", environment, {"callbacks": ["otel", "langfuse_otel"]}
-        ):
+        for rig in _rig(tmp_path_factory, name, environment, {"callbacks": list(callbacks)}):
             yield SharedRig(rig, otel)
+
+
+@pytest.fixture(scope="module")
+def v2_after_otel(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SharedRig]:
+    yield from _shared_rig(tmp_path_factory, "langfuse-v2-after-otel", ("otel", "langfuse_otel"))
+
+
+@pytest.fixture(scope="module")
+def v2_before_otel(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SharedRig]:
+    yield from _shared_rig(tmp_path_factory, "langfuse-v2-before-otel", ("langfuse_otel", "otel"))
 
 
 def _chat(
@@ -639,11 +646,31 @@ def test_otel_v2_generic_otel_root_gets_no_derived_langfuse_trace_name(v2_after_
 def test_otel_v2_generic_otel_root_gets_no_langfuse_root_observation_io(v2_after_otel: SharedRig) -> None:
     marker: Final = "v2-after-otel-io-" + uuid.uuid4().hex
     _chat(v2_after_otel.rig, marker)
-    root: Final = v2_after_otel.otel.root_of_request(marker)
-    assert not {"langfuse.observation.input", "langfuse.observation.output"} & set(root.attributes), root.attributes
+    collector_root: Final = v2_after_otel.otel.root_of_request(marker)
+    assert {"langfuse.observation.input", "langfuse.observation.output"}.isdisjoint(collector_root.attributes), (
+        collector_root.attributes
+    )
     generation: Final = v2_after_otel.rig.sink.one(marker)
     assert marker in str(generation.attributes.get("langfuse.observation.input")), generation.attributes
     assert "ok" in str(generation.attributes.get("langfuse.observation.output")), generation.attributes
+
+
+def test_otel_v2_shared_provider_exports_root_observation_io_only_to_langfuse(v2_before_otel: SharedRig) -> None:
+    marker: Final = "v2-before-otel-io-" + uuid.uuid4().hex
+    _chat(v2_before_otel.rig, marker)
+    observation_keys: Final = ("langfuse.observation.input", "langfuse.observation.output")
+    collector_root: Final = v2_before_otel.otel.root_of_request(marker)
+    assert set(observation_keys).isdisjoint(collector_root.attributes), collector_root.attributes
+    generation: Final = v2_before_otel.rig.sink.one(marker)
+    root: Final = v2_before_otel.rig.sink.root_of(generation)
+    assert root.trace_id == collector_root.trace_id, (root, collector_root)
+    observation_io: Final = tuple(
+        json.loads(str(root.attributes[key])) if key in root.attributes else None for key in observation_keys
+    )
+    assert observation_io == (
+        [{"role": "user", "content": marker}],
+        [{"content": "ok", "role": "assistant"}],
+    ), root.attributes
 
 
 def test_otel_v2_llm_only_root_generation_keeps_its_span_name_as_the_trace_name(v2_llm_only: Rig) -> None:
