@@ -860,7 +860,7 @@ def test_none_disables_only_optional_default_thinking(
     model: str, expected: dict[str, str] | None, drop_params: bool
 ) -> None:
     params: Final[dict[str, object]] = {"reasoning_effort": "none", "output_config": {"effort": "high"}}
-    AnthropicMessagesConfig._translate_reasoning_effort_to_anthropic(model, params, 1024, "anthropic", drop_params)
+    AnthropicMessagesConfig()._translate_reasoning_effort_to_anthropic(model, params, 1024, "anthropic", drop_params)
     assert params == ({"thinking": expected} if expected is not None else {})
 
 
@@ -869,12 +869,12 @@ def test_always_on_none_requires_drop_params(drop_params: bool) -> None:
     params: Final[dict[str, object]] = {"reasoning_effort": "none"}
     if not drop_params:
         with pytest.raises(AnthropicError, match=r"cannot disable thinking.*drop_params") as error:
-            AnthropicMessagesConfig._translate_reasoning_effort_to_anthropic(
+            AnthropicMessagesConfig()._translate_reasoning_effort_to_anthropic(
                 "claude-fable-5-1", params, 1024, "anthropic", drop_params
             )
         assert error.value.status_code == 400
         return
-    AnthropicMessagesConfig._translate_reasoning_effort_to_anthropic(
+    AnthropicMessagesConfig()._translate_reasoning_effort_to_anthropic(
         "claude-fable-5-1", params, 1024, "anthropic", drop_params
     )
     assert params == {}

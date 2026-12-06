@@ -9,7 +9,7 @@ from typing import Final, Literal, cast, overload
 
 from pydantic import BaseModel, TypeAdapter
 
-from litellm.constants import VLLM_STREAM_PROMPT_FIELDS
+from litellm.constants import STREAM_USAGE_METRICS_FIELD, VLLM_STREAM_PROMPT_FIELDS
 from litellm.litellm_core_utils.core_helpers import as_str_mapping
 from litellm.litellm_core_utils.prompt_templates.common_utils import (
     fill_empty_content_on_reasoning_only_assistant_messages,
@@ -205,7 +205,7 @@ class HostedVLLMChatConfig(OpenAIGPTConfig):
             streaming_response=streaming_response,
             sync_stream=sync_stream,
             json_mode=json_mode,
-            passthrough_top_level_fields=VLLM_STREAM_PROMPT_FIELDS,
+            passthrough_top_level_fields=(*VLLM_STREAM_PROMPT_FIELDS, STREAM_USAGE_METRICS_FIELD),
         )
 
     def get_supported_openai_params(self, model: str) -> list[str]:
