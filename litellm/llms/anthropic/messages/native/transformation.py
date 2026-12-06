@@ -621,10 +621,7 @@ class AnthropicMessagesConfig(BaseAnthropicMessagesConfig):
         the minimum budget cannot fit.
         """
         from litellm.exceptions import BadRequestError as _BadRequestError
-        from litellm.llms.anthropic.chat.transformation import (
-            REASONING_EFFORT_TO_OUTPUT_CONFIG_EFFORT,
-            AnthropicConfig,
-        )
+        from litellm.llms.anthropic.chat.transformation import AnthropicConfig
 
         reasoning_effort: Final = optional_params.pop("reasoning_effort", None)
         if not isinstance(reasoning_effort, str):
@@ -676,25 +673,36 @@ class AnthropicMessagesConfig(BaseAnthropicMessagesConfig):
                     effort_decided=True,
                 )
             return
-        if AnthropicModelInfo.is_adaptive_thinking_model(model, custom_llm_provider):
-            mapped_effort: Final = REASONING_EFFORT_TO_OUTPUT_CONFIG_EFFORT.get(reasoning_effort)
-            if mapped_effort is None:
-                raise AnthropicError(
-                    message=(
-                        f"Invalid reasoning_effort: {reasoning_effort!r}. "
-                        f"Must be one of: 'minimal', 'low', 'medium', 'high', "
-                        f"'xhigh', 'max', 'none'"
-                    ),
-                    status_code=400,
-                )
-            gate_error: Final = AnthropicConfig.validate_effort_for_model(model, mapped_effort, custom_llm_provider)
-            if gate_error is not None:
-                raise AnthropicError(message=gate_error, status_code=400)
-            existing_output_config = optional_params.get("output_config")
-            if not isinstance(existing_output_config, dict):
-                existing_output_config = {}
-            existing_output_config.setdefault("effort", mapped_effort)
-            optional_params["output_config"] = existing_output_config
+        self._apply_adaptive_output_effort(optional_params, model, custom_llm_provider, reasoning_effort)
+
+    @staticmethod
+    def _apply_adaptive_output_effort(
+        optional_params: dict[str, object], model: str, custom_llm_provider: str, reasoning_effort: str
+    ) -> None:
+        from litellm.llms.anthropic.chat.transformation import (
+            REASONING_EFFORT_TO_OUTPUT_CONFIG_EFFORT,
+            AnthropicConfig,
+        )
+
+        if not AnthropicModelInfo.is_adaptive_thinking_model(model, custom_llm_provider):
+            return
+        mapped_effort: Final = REASONING_EFFORT_TO_OUTPUT_CONFIG_EFFORT.get(reasoning_effort)
+        if mapped_effort is None:
+            raise AnthropicError(
+                message=(
+                    f"Invalid reasoning_effort: {reasoning_effort!r}. "
+                    f"Must be one of: 'minimal', 'low', 'medium', 'high', "
+                    f"'xhigh', 'max', 'none'"
+                ),
+                status_code=400,
+            )
+        gate_error: Final = AnthropicConfig.validate_effort_for_model(model, mapped_effort, custom_llm_provider)
+        if gate_error is not None:
+            raise AnthropicError(message=gate_error, status_code=400)
+        existing_output: Final = optional_params.get("output_config")
+        existing_config: Final = existing_output if isinstance(existing_output, dict) else {}
+        existing_config.setdefault("effort", mapped_effort)
+        optional_params["output_config"] = existing_config
 
     def _translate_adaptive_effort_for_non_adaptive_model(
         self, model: str, optional_params: dict[str, object], max_tokens: int | None, custom_llm_provider: str
