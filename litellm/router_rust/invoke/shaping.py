@@ -309,6 +309,8 @@ def _drop_clear_thinking_edits_the_deployment_cannot_keep(
     kwargs: MutableMapping[str, object],  # mutable-ok: removes the edit from the attempt's request in place
     host: "PythonHost",
 ) -> None:
+    if not kwargs.pop(_EFFORT_NONE_TIER_PIN_KWARG, False) or kwargs.get("reasoning_effort") != "none":
+        return
     from litellm.llms.anthropic.common_utils import (
         drop_clear_thinking_edits,
         effort_none_pin_drops_clear_thinking_edits,
@@ -752,8 +754,7 @@ def update_kwargs_with_deployment(
         deployment_params, kwargs.pop(_ALIAS_MARKER_FORWARDED_PARAMS_KWARG, ())
     ):
         kwargs.pop(key, None)
-    if kwargs.pop(_EFFORT_NONE_TIER_PIN_KWARG, False) and kwargs.get("reasoning_effort") == "none":
-        _drop_clear_thinking_edits_the_deployment_cannot_keep(deployment, kwargs, shaping.host)
+    _drop_clear_thinking_edits_the_deployment_cannot_keep(deployment, kwargs, shaping.host)
     kwargs.pop("daily_reset_time", None)
     defaults: Final = shaping.default_litellm_params
     merge_tools_from_deployment(deployment_params, kwargs, defaults)
