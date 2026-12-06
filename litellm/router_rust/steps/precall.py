@@ -527,7 +527,10 @@ class PreCallFacts:
 
     async def _count_async(self, openai_model: str | None) -> int | None:
         try:
-            counter: Final = _counter(self._host, _tokenizer(openai_model))
+            tokenizer: Final = (
+                await offload_token_count(_tokenizer)(None) if openai_model is None else _tokenizer(openai_model)
+            )
+            counter: Final = _counter(self._host, tokenizer)
             if self._embedding_text is not None:
                 return await offload_token_count(self._count_embedding_text)(
                     self._embedding_text.text, openai_model, counter
@@ -553,7 +556,9 @@ class PreCallFacts:
                         return 0
                     fits_within: Final = self._fits_within()
                     count_slice: Final = offload_token_count(_longest_text_tokens)
-                    exact_counter: Final = _embedding_text_counter(self._host, openai_model, counter)
+                    exact_counter: Final = await offload_token_count(_embedding_text_counter)(
+                        self._host, openai_model, counter
+                    )
                     return max(
                         [
                             await count_slice(exact_counter, texts_in_slice, fits_within)

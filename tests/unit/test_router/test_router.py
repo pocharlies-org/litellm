@@ -4984,6 +4984,7 @@ async def test_an_async_pre_call_check_reads_embedding_media_off_the_event_loop(
     router: Final = _embedding_context_router("vertex_ai/gemini-embedding-2", window=20)
     caption_and_images: Final = ["a red square", *[_EMBEDDING_IMAGE_INPUT] * 400]
 
+    await router.select("embedder", {}, input=["warm the tokenizer"])
     deployment, took, lags = await timed_with_loop_lags(lambda: router.select("embedder", {}, input=caption_and_images))
 
     assert deployment["litellm_params"]["model"] == "vertex_ai/gemini-embedding-2"
