@@ -665,6 +665,7 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
             return
 
         server_tool_call_ids: Final = frozenset(tool_call.id for tool_call in server_tool_calls)
+        custom_tool_names: Final = self._custom_tool_name_set()
 
         for tc in tool_calls:
             call_id_raw = tc.get("id") if isinstance(tc, dict) else getattr(tc, "id", None)
@@ -717,14 +718,13 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
                     )
                 )
                 continue
-            is_custom: Final = fn_name in self._custom_tool_name_set()
-            if is_custom:
+            if fn_name in custom_tool_names:
                 self._queue_custom_tool_input_events(call_id, output_index, final_args)
 
             # Emit delta events for arguments that weren't streamed yet
             # This handles cases where Bedrock sends the complete tool call at the end
             already_streamed = self._tool_args_by_call_id.get(call_id, "")
-            remaining_args = final_args[len(already_streamed) :] if not is_custom else ""
+            remaining_args = final_args[len(already_streamed) :] if fn_name not in custom_tool_names else ""
 
             if remaining_args:
                 # Split into smaller chunks to match OpenAI's streaming behavior
@@ -739,7 +739,7 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
                     )
                     self._pending_tool_events.append(delta_event)
 
-            if not is_custom:
+            if fn_name not in custom_tool_names:
                 self._pending_tool_events.append(
                     FunctionCallArgumentsDoneEvent(
                         type=ResponsesAPIStreamEvents.FUNCTION_CALL_ARGUMENTS_DONE,
