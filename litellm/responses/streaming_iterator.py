@@ -40,7 +40,12 @@ from litellm.constants import (
     RESPONSES_WEBSOCKET_CALL_ID_METADATA_KEY,
     STREAM_SSE_DONE_STRING,
 )
-from litellm.exceptions import MidStreamFallbackError, RateLimitError, ServiceUnavailableError
+from litellm.exceptions import (
+    MidStreamFallbackError,
+    MissingResponsesMessageRoleError,
+    RateLimitError,
+    ServiceUnavailableError,
+)
 from litellm.litellm_core_utils.asyncify import run_async_function
 from litellm.litellm_core_utils.core_helpers import (
     UPSTREAM_USAGE_COST,
@@ -73,6 +78,8 @@ from litellm.litellm_core_utils.thread_pool_executor import executor
 from litellm.llms.azure_ai.common_utils import AZURE_MODEL_ROUTER_SELECTED_MODEL_KEY
 from litellm.llms.base_llm.responses.transformation import BaseResponsesAPIConfig
 from litellm.llms.chatgpt.capacity_retry import CodexCapacityError, CodexCapacityRetry, codex_capacity_event
+from litellm.llms.custom_httpx.stream_close import cut_at_first_output_deadline
+from litellm.responses.litellm_completion_transformation.missing_role import missing_message_role
 from litellm.responses.litellm_completion_transformation.transformation import (
     LiteLLMCompletionResponsesConfig,
 )
@@ -1485,7 +1492,10 @@ class ResponsesAPIStreamingIterator(BaseResponsesAPIStreamingIterator):
             return await self._next_event()
         except (CodexCapacityError, asyncio.CancelledError):
             with anyio.move_on_after(1, shield=True), contextlib.suppress(Exception):
-                await self.aclose()
+                if cut_at_first_output_deadline():
+                    _ = await self.settle_after_consumer_left(drain=False)
+                else:
+                    await self.aclose()
             await self._await_pending_logging()
             raise
         except Exception:
@@ -2683,6 +2693,12 @@ def _openai_error_fields(failure: Exception) -> Mapping[str, str]:
     return MappingProxyType(
         {name: value for name in ("code", "param") if isinstance(value := attribute_or_none(failure, name), str)}
     )
+
+
+def _as_the_client_sent(failure: Exception, client_input: object) -> Exception:
+    if not isinstance(failure, MissingResponsesMessageRoleError) or failure.model is None:
+        return failure
+    return missing_message_role(client_input, failure.model, failure.llm_provider) or failure
 
 
 def _turn_failure_frame(failure: Exception) -> str:
@@ -4166,6 +4182,7 @@ class ManagedResponsesWebSocketHandler:
             self._get_history_messages(previous_response_id, current_messages) if previous_response_id else []
         )
 
+        client_input: Final = call_kwargs.get("input")
         self._apply_history(call_kwargs, previous_response_id, current_messages, prior_history)
         self._inject_credentials(call_kwargs, model=model)
         if guarded.guardrail_information:
@@ -4188,7 +4205,7 @@ class ManagedResponsesWebSocketHandler:
             return
         except Exception as exc:
             verbose_logger.exception("ManagedResponsesWS: error processing response.create: %s", exc)
-            await self._send_frame(_turn_failure_frame(exc))
+            await self._send_frame(_turn_failure_frame(_as_the_client_sent(exc, client_input)))
             return
 
         self._save_turn_history(terminal_event, prior_history, current_messages)

@@ -20,8 +20,13 @@ from litellm.litellm_core_utils.hidden_params import (
 from litellm.litellm_core_utils.litellm_logging import BilledRoundsSpend
 from litellm.litellm_core_utils.prompt_templates.mid_conversation_system import parts_of
 from litellm.litellm_core_utils.streaming_chunk_builder_utils import should_skip_partial_stream_rebuild
-from litellm.llms.anthropic.common_utils import anthropic_server_tool_calls
+from litellm.llms.anthropic.common_utils import (
+    anthropic_server_call_fields,
+    anthropic_server_tool_calls,
+    is_signed_or_visible_thinking_block,
+)
 from litellm.llms.anthropic.messages.native.utils import openai_chat_refusal_text
+from litellm.llms.custom_httpx.stream_close import first_output_arrived
 from litellm.main import stream_chunk_builder
 from litellm.responses.litellm_completion_transformation.compaction_items import compaction_output_item
 from litellm.responses.litellm_completion_transformation.compaction_trigger import CompactionSummaryStream
@@ -166,6 +171,28 @@ def _delta_opens_reasoning(delta: object) -> bool:
 
 def _first_delta(chunk: ModelResponseStream) -> ChatCompletionDelta | None:
     return chunk.choices[0].delta if chunk.choices else None
+
+
+def _delta_fields_carry_output(delta: ChatCompletionDelta) -> bool:
+    fields: Final = (
+        delta.content,
+        getattr(delta, "reasoning_content", None),
+        delta.tool_calls,
+        delta.function_call,
+        getattr(delta, "images", None),
+        getattr(delta, "audio", None),
+        openai_chat_refusal_text(delta),
+        anthropic_server_call_fields(delta),
+    )
+    return any(fields)
+
+
+def _chunk_carries_output(chunk: ModelResponseStream) -> bool:
+    delta: Final = _first_delta(chunk)
+    return delta is not None and (
+        _delta_fields_carry_output(delta)
+        or any(is_signed_or_visible_thinking_block(block) for block in attribute_items(delta, "thinking_blocks"))
+    )
 
 
 def _delta_carries_reasoning_and_answer(delta: ChatCompletionDelta) -> bool:
@@ -638,6 +665,7 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
             return
 
         server_tool_call_ids: Final = frozenset(tool_call.id for tool_call in server_tool_calls)
+        custom_tool_names: Final = self._custom_tool_name_set()
 
         for tc in tool_calls:
             call_id_raw = tc.get("id") if isinstance(tc, dict) else getattr(tc, "id", None)
@@ -690,15 +718,13 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
                     )
                 )
                 continue
-            if fn_name in self._custom_tool_name_set():
+            if fn_name in custom_tool_names:
                 self._queue_custom_tool_input_events(call_id, output_index, final_args)
 
             # Emit delta events for arguments that weren't streamed yet
             # This handles cases where Bedrock sends the complete tool call at the end
             already_streamed = self._tool_args_by_call_id.get(call_id, "")
-            remaining_args = (
-                final_args[len(already_streamed) :] if final_args and fn_name not in self._custom_tool_names else ""
-            )
+            remaining_args = final_args[len(already_streamed) :] if fn_name not in custom_tool_names else ""
 
             if remaining_args:
                 # Split into smaller chunks to match OpenAI's streaming behavior
@@ -713,15 +739,15 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
                     )
                     self._pending_tool_events.append(delta_event)
 
-            done_event = FunctionCallArgumentsDoneEvent(
-                type=ResponsesAPIStreamEvents.FUNCTION_CALL_ARGUMENTS_DONE,
-                item_id=self._tool_item_id_by_call_id.get(call_id, call_id),
-                output_index=output_index,
-                arguments=final_args,
-            )
-
-            if fn_name not in self._custom_tool_names:
-                self._pending_tool_events.append(done_event)
+            if fn_name not in custom_tool_names:
+                self._pending_tool_events.append(
+                    FunctionCallArgumentsDoneEvent(
+                        type=ResponsesAPIStreamEvents.FUNCTION_CALL_ARGUMENTS_DONE,
+                        item_id=self._tool_item_id_by_call_id.get(call_id, call_id),
+                        output_index=output_index,
+                        arguments=final_args,
+                    )
+                )
 
             item_kwargs = self._tool_call_item_kwargs(call_id, fn_name, final_args, "completed")
             item_kwargs["id"] = self._tool_item_id_by_call_id.setdefault(call_id, item_kwargs["id"])
@@ -829,6 +855,12 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         if chunk_id and isinstance(chunk_id, str):
             self._cached_response_id = chunk_id
 
+    async def _read_provider_chunk(self) -> ModelResponseStream | None:
+        chunk: Final = await self.litellm_custom_stream_wrapper.__anext__()
+        if chunk is not None and _chunk_carries_output(chunk):
+            first_output_arrived()
+        return chunk
+
     async def _aprime_response_id(self) -> None:
         """
         Pull the first upstream chunk before `response.created` is emitted so every event
@@ -839,7 +871,7 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
         self._response_id_primed = True
         while True:
             try:
-                chunk = await self.litellm_custom_stream_wrapper.__anext__()
+                chunk = await self._read_provider_chunk()
             except StopAsyncIteration:
                 self._upstream_exhausted = True
                 return
@@ -1473,9 +1505,9 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
                     if chunk is None:
                         if self._upstream_exhausted:
                             raise StopAsyncIteration
-                        chunk = await self.litellm_custom_stream_wrapper.__anext__()
+                        chunk = await self._read_provider_chunk()
                     if chunk is not None:
-                        received, chunk = self._received_and_client_chunks(cast(ModelResponseStream, chunk))
+                        received, chunk = self._received_and_client_chunks(chunk)
                         self._reserve_the_reasoning_index_opening_the_output(chunk)
                         for src in (
                             getattr(chunk, "provider_specific_fields", None),

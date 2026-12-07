@@ -425,7 +425,7 @@ fn fallback_lookup<'a>(
 fn ends_call(error: &Error) -> bool {
     matches!(error, Error::Refused(_))
         || retried_failure(error).is_some_and(|failure| {
-            failure.queue_rejected() || failure.is_unknown_follow_up() || failure.codex_capacity()
+            failure.queue_rejected() || failure.invalid_as_sent() || failure.codex_capacity()
         })
 }
 
@@ -892,8 +892,9 @@ impl<H: RouterHost> Call<'_, H> {
     }
 
     /// `async_function_with_fallbacks_common_utils` raises before looking for any fallback:
-    /// fallbacks are off, the error is a guardrail's or an unresolvable follow-up's, a bad request
-    /// without `fallback_on_unsupported_params`, or no fallback serves the error at all.
+    /// fallbacks are off, the error is a guardrail's or the request is invalid as sent (an unknown
+    /// follow-up, a Responses message without a role), a bad request without
+    /// `fallback_on_unsupported_params`, or no fallback serves the error at all.
     fn raises_without_fallback(
         &self,
         snapshot: &RouterStateSnapshot,

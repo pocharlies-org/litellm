@@ -1492,6 +1492,54 @@ async def test_additional_namespace_tool_stream_preserves_call_identity(custom):
     assert request_input == original
 
 
+@pytest.mark.asyncio
+async def test_short_custom_tool_alias_streams_only_custom_tool_input_events() -> None:
+    tools: Final = [
+        {"type": "namespace", "name": "alpha", "tools": [{"type": "custom", "name": "lookup"}]},
+        {"type": "namespace", "name": "beta", "tools": [{"type": "function", "name": "lookup"}]},
+    ]
+    chat_tools, _ = LiteLLMCompletionResponsesConfig.transform_responses_api_tools_to_chat_completion_tools(tools)
+    chunk: Final = ModelResponseStream(
+        id=CHAT_COMPLETION_ID,
+        model="qwen3.8-flash-next",
+        created=1748575031,
+        choices=[
+            StreamingChoices(
+                index=0,
+                delta=Delta(
+                    role="assistant",
+                    tool_calls=[
+                        {
+                            "index": 0,
+                            "id": "call_lookup",
+                            "type": "function",
+                            "function": {"name": chat_tools[0]["function"]["name"], "arguments": '{"content":"Paris"}'},
+                        },
+                    ],
+                ),
+                finish_reason="tool_calls",
+            ),
+        ],
+    )
+    iterator: Final = LiteLLMCompletionStreamingIterator(
+        model="qwen3.8-flash-next",
+        litellm_custom_stream_wrapper=_FakeStreamWrapper((chunk,)),
+        request_input="Look up Paris",
+        responses_api_request={"tools": tools},
+        custom_llm_provider="hosted_vllm",
+    )
+
+    events: Final = tuple([event async for event in iterator])
+    item: Final = next(event.item for event in events if event.type == "response.output_item.added")
+    assert item.type == "custom_tool_call"
+    argument_events: Final = tuple(event for event in events if getattr(event, "item_id", None) == item.id)
+    assert tuple(event.type for event in argument_events) == (
+        "response.custom_tool_call_input.delta",
+        "response.custom_tool_call_input.done",
+    )
+    assert argument_events[0].delta == argument_events[1].input == "Paris"
+
+
 def _tool_call_chunk(finish_reason: str | None = None) -> ModelResponseStream:
     return ModelResponseStream(
         id=CHAT_COMPLETION_ID,
@@ -1838,6 +1886,9 @@ async def test_done_item_history_replays_signed_thinking_with_tool_results(sync_
     completed_reasoning: Final = next(item for item in completed.response.output if item.type == "reasoning")
     done_reasoning: Final = next(item for item in done_items if item["type"] == "reasoning")
     assert done_reasoning.get("encrypted_content") == completed_reasoning.encrypted_content
+    blocks: Final = json.loads(completed_reasoning.encrypted_content)
+    expected_signatures: Final = ("signed_tool_turn", "signed_after_tool") if interleaved else ("signed_tool_turn",)
+    assert tuple(block["signature"] for block in blocks) == expected_signatures
     tool_call: Final = next(item for item in done_items if item["type"] == "function_call")
     messages: Final = LiteLLMCompletionResponsesConfig.transform_responses_api_input_to_messages(
         input=[
@@ -1848,9 +1899,7 @@ async def test_done_item_history_replays_signed_thinking_with_tool_results(sync_
         replay_reasoning=True,
     )
     assistant: Final = next(message for message in messages if message["role"] == "assistant")
-    assert assistant["thinking_blocks"] == json.loads(completed_reasoning.encrypted_content)
-    expected_signatures: Final = ("signed_tool_turn", "signed_after_tool") if interleaved else ("signed_tool_turn",)
-    assert tuple(block["signature"] for block in assistant["thinking_blocks"]) == expected_signatures
+    assert assistant["thinking_blocks"] == blocks[-1:]
     assert assistant["tool_calls"][0]["id"] == tool_call["call_id"]
     assert messages[-1]["role"] == "tool"
     assert messages[-1]["tool_call_id"] == tool_call["call_id"]

@@ -14,6 +14,7 @@ import random
 import sys
 import threading
 import warnings
+import wave
 from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -47,6 +48,7 @@ from litellm.exceptions import (
 from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
 from litellm.litellm_core_utils.token_counter import (
     PdfDocumentPricing,
+    estimate_media_block_tokens,
     inline_pdf_token_delta,
     inline_pdf_token_deltas,
 )
@@ -62,6 +64,11 @@ from litellm.llms.anthropic.messages.native.agentic_streaming_iterator import (
 from litellm.llms.bedrock.common_utils import BedrockError
 from litellm.models.access_group import LiteLLM_AccessGroupTable
 from litellm.proxy._types import LiteLLM_TeamTable, LitellmUserRoles, Member, ProxyException, UserAPIKeyAuth
+from litellm.redis.stores.connection import RedisStores
+from litellm.redis.stores.router_usage import RouterUsageStore
+from litellm.router import router_arguments
+from litellm.router_config import build_router_config
+from litellm.router_python_host import PythonHost
 from litellm.router_rust.invoke.streaming import (
     MAX_BUFFERED_PRE_CONTENT_ANTHROPIC_CHUNKS,
     MAX_HELD_PRE_OUTPUT_RESPONSES_EVENTS,
@@ -4465,6 +4472,59 @@ async def test_a_pdf_no_deployment_fits_names_each_deployments_own_count():
     assert all(part in str(async_error.value) for part in expected)
 
 
+def _voicemail_prompt(seconds: int) -> list[dict[str, object]]:
+    buffer: Final = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(16000)
+        wav.writeframes(b"\x00\x00" * 16000 * seconds)
+    audio: Final = {"data": base64.b64encode(buffer.getvalue()).decode(), "format": "wav"}
+    return [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Summarize this voicemail in one sentence."},
+                {"type": "input_audio", "input_audio": audio},
+            ],
+        }
+    ]
+
+
+_VOICEMAIL_PROMPT: Final = _voicemail_prompt(4)
+
+
+def _own_audio_rate_tokens(served: str) -> int:
+    audio: Final = _VOICEMAIL_PROMPT[0]["content"][1]
+    openai_rate_audio: Final = estimate_media_block_tokens(audio, (), None)
+    return _stand_in_tokens(_VOICEMAIL_PROMPT) - openai_rate_audio + estimate_media_block_tokens(audio, (served,), None)
+
+
+@pytest.mark.parametrize("gemini", _GEMINI_MODELS)
+async def test_gemini_counts_audio_at_its_own_rate_against_its_window(gemini: str):
+    own: Final = _own_audio_rate_tokens(gemini)
+    fitting: Final = _window_router(own, gemini)
+    overflowing: Final = _window_router(own - 1, gemini)
+
+    assert own > _stand_in_tokens(_VOICEMAIL_PROMPT)
+    assert _kept_models(fitting, messages=_VOICEMAIL_PROMPT) == [gemini]
+    assert (await fitting.acompletion(model="docs", messages=_VOICEMAIL_PROMPT)).choices[0].message.content == gemini
+    with pytest.raises(litellm.ContextWindowExceededError, match=f"Got={own}"):
+        _kept_models(overflowing, messages=_VOICEMAIL_PROMPT)
+    with pytest.raises(litellm.ContextWindowExceededError, match=f"Got={own}"):
+        await overflowing.acompletion(model="docs", messages=_VOICEMAIL_PROMPT)
+
+
+async def test_gemini_audio_is_not_counted_against_its_window_when_token_counting_is_disabled(monkeypatch):
+    monkeypatch.setattr(litellm, "disable_token_counter", True)
+    router: Final = _window_router(1, _GEMINI_MODELS[0])
+
+    assert _kept_models(router, messages=_VOICEMAIL_PROMPT) == [_GEMINI_MODELS[0]]
+    assert (await router.acompletion(model="docs", messages=_VOICEMAIL_PROMPT)).choices[0].message.content == (
+        _GEMINI_MODELS[0]
+    )
+
+
 @pytest.mark.parametrize(
     "served", [*_CLAUDE_MODELS, "mistral/mistral-large-latest", "openrouter/google/gemini-3.5-flash-lite"]
 )
@@ -5017,26 +5077,26 @@ async def test_a_wildcard_route_checks_the_context_window_with_the_requested_ope
     assert (sync_response.choices[0].message.content, async_response.choices[0].message.content) == ("ok", "ok")
 
 
-_AUDIO_PROMPT: Final = [
+_VIDEO_PROMPT: Final = [
     {
         "role": "user",
         "content": [
-            {"type": "text", "text": "What do you hear? One word."},
-            {"type": "input_audio", "input_audio": {"data": "UklGRiQAAABXQVZF", "format": "wav"}},
+            {"type": "text", "text": "What happens in this clip? One word."},
+            {"type": "video_url", "video_url": {"url": "https://example.com/clip.mp4"}},
         ],
     }
 ]
 
 
 async def test_a_prompt_the_pre_call_check_cannot_count_is_served_with_one_debug_line_and_no_error(caplog):
-    """The token counter does not read `input_audio` parts, so the context window check is skipped and
+    """The token counter does not read `video_url` parts, so the context window check is skipped and
     the request goes through. That skip used to log at ERROR on every such request, which a log pipeline
     counted as a proxy error although the request succeeded."""
     router: Final = litellm.Router(
         model_list=[
             {
-                "model_name": "audio",
-                "litellm_params": {"model": "openai/gpt-audio-1.5", "api_key": "sk-test"},
+                "model_name": "video",
+                "litellm_params": {"model": "gemini/gemini-3.8-flash", "api_key": "<API_KEY>"},
                 "model_info": {"max_input_tokens": 128000},
             }
         ],
@@ -5044,8 +5104,8 @@ async def test_a_prompt_the_pre_call_check_cannot_count_is_served_with_one_debug
     )
 
     with caplog.at_level(logging.DEBUG, logger="LiteLLM Router"):
-        sync_response: Final = router.completion(model="audio", messages=_AUDIO_PROMPT, mock_response="ok")
-        async_response: Final = await router.acompletion(model="audio", messages=_AUDIO_PROMPT, mock_response="ok")
+        sync_response: Final = router.completion(model="video", messages=_VIDEO_PROMPT, mock_response="ok")
+        async_response: Final = await router.acompletion(model="video", messages=_VIDEO_PROMPT, mock_response="ok")
 
     assert (sync_response.choices[0].message.content, async_response.choices[0].message.content) == ("ok", "ok")
     count_failures: Final = [record for record in caplog.records if "failed to count tokens" in record.getMessage()]
@@ -15618,33 +15678,48 @@ def test_router_get_model_info_wildcard_routes():
 
 @pytest.mark.usefixtures("_vcr_outcome_gate", "isolate_litellm_state", "setup_and_teardown")
 @pytest.mark.asyncio
-@pytest.mark.flaky(retries=3, delay=1)
-async def test_router_get_model_group_usage_wildcard_routes():
-    os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
-    litellm.model_cost = litellm.get_model_cost_map(url="")
-    router = Router(
-        model_list=[
-            {
-                "model_name": "gemini/*",
-                "litellm_params": {"model": "gemini/*"},
-                "model_info": {"id": 1},
-            },
-        ]
+async def test_router_get_model_group_usage_wildcard_routes() -> None:
+    class UsageWithRecordedMinute(RouterUsageStore):
+        minute: str | None = None
+
+        async def increment_deployment(
+            self, deployment_id: str, model: str | None, minute: str, tokens: float, requests: int
+        ) -> None:
+            await super().increment_deployment(deployment_id, model, minute, tokens, requests)
+            self.minute = minute
+
+    class UsageHost(PythonHost):
+        def router_usage(self, redis: RedisStores) -> UsageWithRecordedMinute:
+            self.store = UsageWithRecordedMinute(redis.router_usage())
+            return self.store
+
+    host: Final = UsageHost()
+    router: Final = Router.from_config(
+        build_router_config(
+            router_arguments(
+                model_list=[
+                    {
+                        "model_name": "gemini/*",
+                        "litellm_params": {"model": "gemini/*", "tpm": 1000, "rpm": 100},
+                        "model_info": {"id": "gemini-wildcard"},
+                    },
+                ]
+            )
+        ),
+        host,
     )
 
-    resp = await router.acompletion(
-        model="gemini/gemini-2.5-flash",
+    model: Final = "gemini/gemini-2.5-flash"
+    response: Final = await router.acompletion(
+        model=model,
         messages=[{"role": "user", "content": "Hello, how are you?"}],
         mock_response="Hello, I'm good.",
     )
-    print(resp)
-
-    await asyncio.sleep(2)
-
-    tpm, rpm = await router.get_model_group_usage(model_group="gemini/gemini-2.5-flash")
-
-    assert tpm is not None, "tpm is None"
-    assert rpm is not None, "rpm is None"
+    minute: Final = host.store.minute
+    assert minute is not None
+    written_at: Final = datetime.fromisoformat(f"2026-01-01T{minute.replace('-', ':')}:00+00:00")
+    with time_machine.travel(written_at, tick=False):
+        assert await router.get_model_group_usage(model) == (response.usage.total_tokens, 1)
 
 
 @pytest.mark.usefixtures("_vcr_outcome_gate", "isolate_litellm_state", "setup_and_teardown")

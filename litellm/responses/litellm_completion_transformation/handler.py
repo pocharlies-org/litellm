@@ -37,6 +37,7 @@ from litellm.responses.litellm_completion_transformation.hosted_vllm_codex_summa
     summarize_response,
     summary_requested,
 )
+from litellm.responses.litellm_completion_transformation.missing_role import missing_message_role
 from litellm.responses.litellm_completion_transformation.session_handler import ResponsesSessionHandler, StoredTurns
 from litellm.responses.litellm_completion_transformation.streaming_iterator import (
     LiteLLMCompletionStreamingIterator,
@@ -257,6 +258,9 @@ class LiteLLMCompletionTransformationHandler:
         | BaseResponsesAPIStreamingIterator
         | Coroutine[object, object, ResponsesAPIResponse | BaseResponsesAPIStreamingIterator]
     ):
+        missing_role: Final = missing_message_role(input, model, custom_llm_provider)
+        if missing_role is not None:
+            raise missing_role
         summarizes: Final = ends_in_compaction_trigger(input)
         request: Final = without_a_forced_tool(responses_api_request) if summarizes else responses_api_request
         hoisted: Final = hoist_additional_tools(
