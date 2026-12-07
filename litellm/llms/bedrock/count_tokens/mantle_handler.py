@@ -36,7 +36,10 @@ _TOOLS: Final = TypeAdapter(list[dict[str, JsonValue]])
 
 def _count_request_problem(error: ValidationError) -> str:
     first: Final = error.errors()[0]
-    return f"{'.'.join(map(str, first['loc']))}: {first['msg']}"
+    location: Final = ".".join(map(str, first["loc"]))
+    invalid_array: Final = location in ("messages", "tools") and first["type"] in ("sequence_str", "is_instance_of")
+    message: Final = "Input should be a valid list" if invalid_array else first["msg"]
+    return f"{location}: {message}"
 
 
 class BedrockMantleCountTokensHandler(BaseAWSLLM):
