@@ -1508,7 +1508,7 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
                             raise StopAsyncIteration
                         chunk = await self._read_provider_chunk()
                     if chunk is not None:
-                        received, chunk = self._received_and_client_chunks(cast(ModelResponseStream, chunk))
+                        received, chunk = self._received_and_client_chunks(chunk)
                         self._reserve_the_reasoning_index_opening_the_output(chunk)
                         for src in (
                             getattr(chunk, "provider_specific_fields", None),
