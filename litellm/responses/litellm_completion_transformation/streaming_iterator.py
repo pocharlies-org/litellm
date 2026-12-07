@@ -717,15 +717,14 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
                     )
                 )
                 continue
-            if fn_name in self._custom_tool_name_set():
+            is_custom: Final = fn_name in self._custom_tool_name_set()
+            if is_custom:
                 self._queue_custom_tool_input_events(call_id, output_index, final_args)
 
             # Emit delta events for arguments that weren't streamed yet
             # This handles cases where Bedrock sends the complete tool call at the end
             already_streamed = self._tool_args_by_call_id.get(call_id, "")
-            remaining_args = (
-                final_args[len(already_streamed) :] if final_args and fn_name not in self._custom_tool_names else ""
-            )
+            remaining_args = final_args[len(already_streamed) :] if not is_custom else ""
 
             if remaining_args:
                 # Split into smaller chunks to match OpenAI's streaming behavior
@@ -740,15 +739,15 @@ class LiteLLMCompletionStreamingIterator(ResponsesAPIStreamingIterator):
                     )
                     self._pending_tool_events.append(delta_event)
 
-            done_event = FunctionCallArgumentsDoneEvent(
-                type=ResponsesAPIStreamEvents.FUNCTION_CALL_ARGUMENTS_DONE,
-                item_id=self._tool_item_id_by_call_id.get(call_id, call_id),
-                output_index=output_index,
-                arguments=final_args,
-            )
-
-            if fn_name not in self._custom_tool_names:
-                self._pending_tool_events.append(done_event)
+            if not is_custom:
+                self._pending_tool_events.append(
+                    FunctionCallArgumentsDoneEvent(
+                        type=ResponsesAPIStreamEvents.FUNCTION_CALL_ARGUMENTS_DONE,
+                        item_id=self._tool_item_id_by_call_id.get(call_id, call_id),
+                        output_index=output_index,
+                        arguments=final_args,
+                    )
+                )
 
             item_kwargs = self._tool_call_item_kwargs(call_id, fn_name, final_args, "completed")
             item_kwargs["id"] = self._tool_item_id_by_call_id.setdefault(call_id, item_kwargs["id"])
