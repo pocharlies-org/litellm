@@ -32,6 +32,7 @@ from litellm.llms.bedrock.common_utils import (
     bedrock_capability_model,
     get_bedrock_base_model,
     is_bedrock_mantle_route,
+    split_bedrock_region_path,
     strip_bedrock_routing_prefix,
 )
 from litellm.llms.bedrock.count_tokens.handler import (
@@ -369,10 +370,16 @@ class BedrockTokenCounter(BaseTokenCounter):
             **native_context_management,
         }
         mantle_request: Final = {**runtime_request, **options}
+        path_region, _ = split_bedrock_region_path(counted_model)
+        mantle_params: Final = (
+            {**litellm_params, "aws_region_name": path_region}
+            if path_region is not None and litellm_params.get("aws_region_name") is None
+            else litellm_params
+        )
 
         primary: Final = (
             await self._count_with(
-                self._mantle_handler, primary_tokenizer, mantle_request, litellm_params, resolved_model
+                self._mantle_handler, primary_tokenizer, mantle_request, mantle_params, resolved_model
             )
             if use_mantle
             else await self._count_with(

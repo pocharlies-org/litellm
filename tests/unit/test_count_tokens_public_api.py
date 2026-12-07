@@ -292,12 +292,20 @@ def test_acount_tokens_counts_mistral_on_the_mistral_count_endpoint(httpx_transp
 
 
 @pytest.mark.parametrize(
-    "api_base",
-    ("https://vpce-0a1b2c3d.bedrock-mantle.us-east-1.vpce.amazonaws.com", None),
-    ids=("private-api-base", "no-api-base"),
+    ("model", "api_base", "region"),
+    (
+        (
+            "bedrock/mantle/anthropic.claude-opus-5-5",
+            "https://vpce-0a1b2c3d.bedrock-mantle.us-east-1.vpce.amazonaws.com",
+            "us-east-1",
+        ),
+        ("bedrock/mantle/anthropic.claude-opus-5-5", None, "us-east-1"),
+        ("bedrock/mantle/us-west-2/anthropic.claude-opus-5-5", None, "us-west-2"),
+    ),
+    ids=("private-api-base", "environment-region", "model-path-region"),
 )
 def test_acount_tokens_counts_a_bedrock_mantle_route_model_on_mantle_in_one_request(
-    httpx_transport_clients: None, monkeypatch: pytest.MonkeyPatch, api_base: str | None
+    httpx_transport_clients: None, monkeypatch: pytest.MonkeyPatch, model: str, api_base: str | None, region: str
 ) -> None:
     for name in ("AWS_BEARER_TOKEN_BEDROCK", "BEDROCK_MANTLE_API_BASE", "AWS_BEDROCK_RUNTIME_ENDPOINT", "AWS_PROFILE"):
         monkeypatch.delenv(name, raising=False)
@@ -311,7 +319,7 @@ def test_acount_tokens_counts_a_bedrock_mantle_route_model_on_mantle_in_one_requ
         )
         result: Final = asyncio.run(
             litellm.acount_tokens(
-                model="bedrock/mantle/anthropic.claude-opus-5-5",
+                model=model,
                 messages=[{"role": "user", "content": "Hello, how many tokens is this?"}],
                 api_base=api_base,
             )
@@ -320,4 +328,8 @@ def test_acount_tokens_counts_a_bedrock_mantle_route_model_on_mantle_in_one_requ
 
     assert (result.error, result.total_tokens, result.tokenizer_type) == (False, 20, "bedrock_mantle_api")
     assert sent_paths == ["/anthropic/v1/messages/count_tokens"]
-    assert json.loads(route.calls.last.request.content)["model"] == "anthropic.claude-opus-5-5"
+    sent: Final = route.calls.last.request
+    if api_base is None:
+        assert sent.url.host == f"bedrock-mantle.{region}.api.aws"
+    assert sent.headers["authorization"].split("/")[2] == region
+    assert json.loads(sent.content)["model"] == "anthropic.claude-opus-5-5"
