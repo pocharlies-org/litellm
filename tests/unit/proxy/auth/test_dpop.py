@@ -1,5 +1,7 @@
 import json
 import time
+from functools import partial
+from typing import Final
 
 import jwt
 import pytest
@@ -16,6 +18,7 @@ from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
 URL = "https://llm.example.com/v1/chat/completions"
 KEY = ec.generate_private_key(ec.SECP256R1())
 OTHER_KEY = ec.generate_private_key(ec.SECP256R1())
+INVALID_PROOF_TEST_NOW: Final = 1_800_000_000
 
 
 def dpop_proof(key=KEY, *, method="POST", url=URL, access_token=None, header=None, **claims):
@@ -54,8 +57,11 @@ def test_a_server_behind_a_tls_ending_proxy_accepts_only_the_https_form_of_its_o
 
 
 def _signed_by_another_key():
-    header, payload, _ = dpop_proof().split(".")
-    return ".".join((header, payload, dpop_proof(OTHER_KEY).split(".")[2]))
+    header, payload, _ = dpop_proof(iat=INVALID_PROOF_TEST_NOW).split(".")
+    return ".".join((header, payload, dpop_proof(OTHER_KEY, iat=INVALID_PROOF_TEST_NOW).split(".")[2]))
+
+
+_proof_for_fixed_time: Final = partial(dpop_proof, iat=INVALID_PROOF_TEST_NOW)
 
 
 @pytest.mark.parametrize(
@@ -63,18 +69,18 @@ def _signed_by_another_key():
     [
         (None, None),
         ("not-a-jwt", None),
-        (dpop_proof(method="GET"), None),
-        (dpop_proof(url="https://llm.example.com/v1/models"), None),
-        (dpop_proof(iat=int(time.time()) - 600), None),
-        (dpop_proof(iat=int(time.time()) + 600), None),
-        (dpop_proof(iat="now"), None),
-        (dpop_proof(jti=""), None),
-        (dpop_proof(header={"typ": "JWT"}), None),
-        (dpop_proof(header={"jwk": {"kty": "oct", "k": "c2VjcmV0"}}), None),
-        (dpop_proof(header={"jwk": json.loads(jwt.algorithms.ECAlgorithm.to_jwk(KEY))}), None),
+        (_proof_for_fixed_time(method="GET"), None),
+        (_proof_for_fixed_time(url="https://llm.example.com/v1/models"), None),
+        (_proof_for_fixed_time(iat=INVALID_PROOF_TEST_NOW - 600), None),
+        (_proof_for_fixed_time(iat=INVALID_PROOF_TEST_NOW + 600), None),
+        (_proof_for_fixed_time(iat="now"), None),
+        (_proof_for_fixed_time(jti=""), None),
+        (_proof_for_fixed_time(header={"typ": "JWT"}), None),
+        (_proof_for_fixed_time(header={"jwk": {"kty": "oct", "k": "c2VjcmV0"}}), None),
+        (_proof_for_fixed_time(header={"jwk": json.loads(jwt.algorithms.ECAlgorithm.to_jwk(KEY))}), None),
         (_signed_by_another_key(), None),
-        (dpop_proof(), "tok"),
-        (dpop_proof(access_token="another-token"), "tok"),
+        (_proof_for_fixed_time(), "tok"),
+        (_proof_for_fixed_time(access_token="another-token"), "tok"),
     ],
     ids=[
         "missing",
@@ -93,8 +99,10 @@ def _signed_by_another_key():
         "hash of another token",
     ],
 )
-def test_anything_but_a_fresh_proof_for_this_request_and_token_is_refused(proof, access_token):
-    assert _open(proof, access_token) is None
+def test_anything_but_a_fresh_proof_for_this_request_and_token_is_refused(
+    proof: str | None, access_token: str | None
+) -> None:
+    assert open_dpop_proof(proof, method="POST", url=URL, now=INVALID_PROOF_TEST_NOW, access_token=access_token) is None
 
 
 def _request(headers):
