@@ -1886,6 +1886,9 @@ async def test_done_item_history_replays_signed_thinking_with_tool_results(sync_
     completed_reasoning: Final = next(item for item in completed.response.output if item.type == "reasoning")
     done_reasoning: Final = next(item for item in done_items if item["type"] == "reasoning")
     assert done_reasoning.get("encrypted_content") == completed_reasoning.encrypted_content
+    blocks: Final = json.loads(completed_reasoning.encrypted_content)
+    expected_signatures: Final = ("signed_tool_turn", "signed_after_tool") if interleaved else ("signed_tool_turn",)
+    assert tuple(block["signature"] for block in blocks) == expected_signatures
     tool_call: Final = next(item for item in done_items if item["type"] == "function_call")
     messages: Final = LiteLLMCompletionResponsesConfig.transform_responses_api_input_to_messages(
         input=[
@@ -1896,9 +1899,7 @@ async def test_done_item_history_replays_signed_thinking_with_tool_results(sync_
         replay_reasoning=True,
     )
     assistant: Final = next(message for message in messages if message["role"] == "assistant")
-    assert assistant["thinking_blocks"] == json.loads(completed_reasoning.encrypted_content)
-    expected_signatures: Final = ("signed_tool_turn", "signed_after_tool") if interleaved else ("signed_tool_turn",)
-    assert tuple(block["signature"] for block in assistant["thinking_blocks"]) == expected_signatures
+    assert assistant["thinking_blocks"] == blocks[-1:]
     assert assistant["tool_calls"][0]["id"] == tool_call["call_id"]
     assert messages[-1]["role"] == "tool"
     assert messages[-1]["tool_call_id"] == tool_call["call_id"]

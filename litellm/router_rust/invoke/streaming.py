@@ -105,7 +105,12 @@ MAX_BUFFERED_PRE_CONTENT_ANTHROPIC_CHUNKS: Final = 200
 MAX_HELD_PRE_OUTPUT_RESPONSES_EVENTS: Final = 200
 MAX_HELD_PRE_OUTPUT_CHAT_CHUNKS: Final = 200
 _RESPONSES_EMPTY_ANNOUNCEMENT_EVENT_TYPES: Final = frozenset(
-    {"response.output_item.added", "response.content_part.added", "response.reasoning_summary_part.added"}
+    {
+        "response.output_item.added",
+        "response.content_part.added",
+        "response.reasoning_part.added",
+        "response.reasoning_summary_part.added",
+    }
 )
 
 _RESPONSES_TERMINAL_EVENT_TYPES: Final = (
