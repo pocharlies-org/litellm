@@ -64,6 +64,11 @@ from litellm.llms.anthropic.messages.native.agentic_streaming_iterator import (
 from litellm.llms.bedrock.common_utils import BedrockError
 from litellm.models.access_group import LiteLLM_AccessGroupTable
 from litellm.proxy._types import LiteLLM_TeamTable, LitellmUserRoles, Member, ProxyException, UserAPIKeyAuth
+from litellm.redis.stores.connection import RedisStores
+from litellm.redis.stores.router_usage import RouterUsageStore
+from litellm.router import router_arguments
+from litellm.router_config import build_router_config
+from litellm.router_python_host import PythonHost
 from litellm.router_rust.invoke.streaming import (
     MAX_BUFFERED_PRE_CONTENT_ANTHROPIC_CHUNKS,
     MAX_HELD_PRE_OUTPUT_RESPONSES_EVENTS,
@@ -15673,33 +15678,48 @@ def test_router_get_model_info_wildcard_routes():
 
 @pytest.mark.usefixtures("_vcr_outcome_gate", "isolate_litellm_state", "setup_and_teardown")
 @pytest.mark.asyncio
-@pytest.mark.flaky(retries=3, delay=1)
-async def test_router_get_model_group_usage_wildcard_routes():
-    os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
-    litellm.model_cost = litellm.get_model_cost_map(url="")
-    router = Router(
-        model_list=[
-            {
-                "model_name": "gemini/*",
-                "litellm_params": {"model": "gemini/*"},
-                "model_info": {"id": 1},
-            },
-        ]
+async def test_router_get_model_group_usage_wildcard_routes() -> None:
+    class UsageWithRecordedMinute(RouterUsageStore):
+        minute: str | None = None
+
+        async def increment_deployment(
+            self, deployment_id: str, model: str | None, minute: str, tokens: float, requests: int
+        ) -> None:
+            await super().increment_deployment(deployment_id, model, minute, tokens, requests)
+            self.minute = minute
+
+    class UsageHost(PythonHost):
+        def router_usage(self, redis: RedisStores) -> UsageWithRecordedMinute:
+            self.store = UsageWithRecordedMinute(redis.router_usage())
+            return self.store
+
+    host: Final = UsageHost()
+    router: Final = Router.from_config(
+        build_router_config(
+            router_arguments(
+                model_list=[
+                    {
+                        "model_name": "gemini/*",
+                        "litellm_params": {"model": "gemini/*", "tpm": 1000, "rpm": 100},
+                        "model_info": {"id": "gemini-wildcard"},
+                    },
+                ]
+            )
+        ),
+        host,
     )
 
-    resp = await router.acompletion(
-        model="gemini/gemini-2.5-flash",
+    model: Final = "gemini/gemini-2.5-flash"
+    response: Final = await router.acompletion(
+        model=model,
         messages=[{"role": "user", "content": "Hello, how are you?"}],
         mock_response="Hello, I'm good.",
     )
-    print(resp)
-
-    await asyncio.sleep(2)
-
-    tpm, rpm = await router.get_model_group_usage(model_group="gemini/gemini-2.5-flash")
-
-    assert tpm is not None, "tpm is None"
-    assert rpm is not None, "rpm is None"
+    minute: Final = host.store.minute
+    assert minute is not None
+    written_at: Final = datetime.fromisoformat(f"2026-01-01T{minute.replace('-', ':')}:00+00:00")
+    with time_machine.travel(written_at, tick=False):
+        assert await router.get_model_group_usage(model) == (response.usage.total_tokens, 1)
 
 
 @pytest.mark.usefixtures("_vcr_outcome_gate", "isolate_litellm_state", "setup_and_teardown")
