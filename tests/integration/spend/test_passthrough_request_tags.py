@@ -87,12 +87,14 @@ def _spend_logs_metadata(row: Mapping[str, JsonValue]) -> JsonValue:
     return object_value(json.loads(metadata) if isinstance(metadata, str) else metadata).get("spend_logs_metadata")
 
 
-def _tagged_key(scenario: Scenario, marker: str, **fields: JsonValue) -> tuple[str, str]:
+def _tagged_key(scenario: Scenario, marker: str, *, with_project: bool = True, **fields: JsonValue) -> tuple[str, str]:
     team: Final = scenario.team(metadata={"tags": [f"team-{marker}"], "spend_logs_metadata": {"team_field": marker}})
-    project: Final = scenario.project(team, metadata={"tags": [f"project-{marker}"]})
+    project: Final = (
+        {"project_id": scenario.project(team, metadata={"tags": [f"project-{marker}"]})} if with_project else {}
+    )
     key: Final = scenario.key(
         team_id=team,
-        project_id=project,
+        **project,
         metadata={"tags": [f"key-{marker}"], "spend_logs_metadata": {"cost_center": marker}},
         **fields,
     )
@@ -346,15 +348,16 @@ def test_configured_passthrough_body_cannot_forge_user_api_key_attribution_field
         assert read_rows('SELECT api_key FROM "LiteLLM_SpendLogs" WHERE team_id=%s', (forged_team,)) == [], forged_team
 
 
+@pytest.mark.parametrize("with_project", [True, False], ids=["with-project", "without-project"])
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("route", ["/v1/chat/completions", "/v1/messages"])
 def test_native_routes_carry_key_team_project_and_caller_tags_and_key_over_team_spend_logs_metadata(
-    gateway: Gateway, route: str, stream: bool
+    gateway: Gateway, route: str, stream: bool, with_project: bool
 ) -> None:
     marker: Final = uuid.uuid4().hex
     with wire_server(_echo_upstream(marker)) as wire, gateway.scenario() as scenario:
         model: Final = scenario.model(api_base=wire.url + "/v1")
-        key, digest = _tagged_key(scenario, marker, models=[model])
+        key, digest = _tagged_key(scenario, marker, with_project=with_project, models=[model])
         body: Final[dict[str, JsonValue]] = {
             "model": model,
             "max_tokens": 16,
@@ -374,18 +377,34 @@ def test_native_routes_carry_key_team_project_and_caller_tags_and_key_over_team_
             lambda values: len(values) == 1,
             seconds=70,
         )
+        project_tags: Final = (f"project-{marker}",) if with_project else ()
         assert _policy_tags(rows[0]) == [
             f"key-{marker}",
             f"team-{marker}",
-            f"project-{marker}",
+            *project_tags,
             f"caller-{marker}",
             "litellm:ai-tool:user-agent:integration-tags",
         ], rows
         assert _spend_logs_metadata(rows[0]) == {"cost_center": marker, "team_field": marker}, rows
 
 
+def test_project_creation_is_forbidden_without_an_enterprise_license(gateway: Gateway, tmp_path: Path) -> None:
+    with (
+        owned_proxy(gateway, tmp_path, {}, remove_environment=("LITELLM_LICENSE",)) as unlicensed,
+        unlicensed.scenario() as scenario,
+    ):
+        team: Final = scenario.team()
+        alias: Final = f"integration-{uuid.uuid4().hex}"
+        response: Final = unlicensed.request("POST", "/project/new", {"team_id": team, "project_alias": alias})
+
+        assert response.status_code == 403, response.text
+        assert "Project management is an enterprise feature" in response.json()["error"]["message"], response.text
+        assert unlicensed.rows('SELECT project_id FROM "LiteLLM_ProjectTable" WHERE project_alias=%s', (alias,)) == []
+
+
+@pytest.mark.parametrize("with_project", [True, False], ids=["with-project", "without-project"])
 def test_anthropic_passthrough_spend_row_carries_key_team_project_tags_and_spend_logs_metadata(
-    gateway: Gateway, tmp_path: Path
+    gateway: Gateway, tmp_path: Path, with_project: bool
 ) -> None:
     marker: Final = uuid.uuid4().hex
 
@@ -409,7 +428,7 @@ def test_anthropic_passthrough_spend_row_carries_key_team_project_tags_and_spend
     with wire_server(respond) as wire:
         overrides: Final = {"ANTHROPIC_API_BASE": wire.url, "ANTHROPIC_API_KEY": "synthetic-anthropic-key"}
         with owned_proxy(gateway, tmp_path, overrides, config=config) as candidate, candidate.scenario() as scenario:
-            key, digest = _tagged_key(scenario, marker)
+            key, digest = _tagged_key(scenario, marker, with_project=with_project)
             response: Final = candidate.request(
                 "POST",
                 "/anthropic/v1/messages",
@@ -424,9 +443,8 @@ def test_anthropic_passthrough_spend_row_carries_key_team_project_tags_and_spend
             assert response.status_code == 200, response.text
             assert json.loads(response.content) == _anthropic_reply(marker)
             row: Final = _spend_row(digest, "pass_through_endpoint")
-            assert _policy_tags(row) == [f"key-{marker}", f"team-{marker}", f"project-{marker}", f"caller-{marker}"], (
-                row
-            )
+            project_tags: Final = (f"project-{marker}",) if with_project else ()
+            assert _policy_tags(row) == [f"key-{marker}", f"team-{marker}", *project_tags, f"caller-{marker}"], row
             assert _spend_logs_metadata(row) == {"cost_center": marker, "team_field": marker}, row
 
 
