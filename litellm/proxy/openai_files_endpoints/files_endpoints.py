@@ -74,6 +74,7 @@ from litellm.proxy.common_utils.openai_error_payload import (
     error_status_code,
     openai_error_param,
     openai_error_type,
+    relayable_raised_headers,
     with_notice_when_the_create_may_exist,
 )
 from litellm.proxy.openai_files_endpoints.batch_file_validation import (
@@ -1059,6 +1060,7 @@ async def create_file(
                 message=getattr(e, "message", str(e.detail)),
                 type=openai_error_type(e, error_status_code(e, status.HTTP_400_BAD_REQUEST)),
                 param=openai_error_param(e),
+                headers=relayable_raised_headers(e),
                 code=error_status_code(e, status.HTTP_400_BAD_REQUEST),
             )
         else:
@@ -1377,6 +1379,7 @@ async def get_file_content(
                 message=getattr(e, "message", str(e.detail)),
                 type=openai_error_type(e, error_status_code(e, status.HTTP_400_BAD_REQUEST)),
                 param=openai_error_param(e),
+                headers=relayable_raised_headers(e),
                 code=error_status_code(e, status.HTTP_400_BAD_REQUEST),
             )
         else:
@@ -1576,6 +1579,7 @@ async def get_file(
                 message=getattr(e, "message", str(e.detail)),
                 type=openai_error_type(e, error_status_code(e, status.HTTP_400_BAD_REQUEST)),
                 param=openai_error_param(e),
+                headers=relayable_raised_headers(e),
                 code=error_status_code(e, status.HTTP_400_BAD_REQUEST),
             )
         else:
@@ -1797,6 +1801,7 @@ async def delete_file(
                 message=getattr(e, "message", str(e.detail)),
                 type=openai_error_type(e, error_status_code(e, status.HTTP_400_BAD_REQUEST)),
                 param=openai_error_param(e),
+                headers=relayable_raised_headers(e),
                 code=error_status_code(e, status.HTTP_400_BAD_REQUEST),
             )
         else:
@@ -2232,6 +2237,7 @@ async def list_files(
                 message=getattr(e, "message", str(e.detail)),
                 type=openai_error_type(e, error_status_code(e, status.HTTP_400_BAD_REQUEST)),
                 param=openai_error_param(e),
+                headers=relayable_raised_headers(e),
                 code=error_status_code(e, status.HTTP_400_BAD_REQUEST),
             )
         else:

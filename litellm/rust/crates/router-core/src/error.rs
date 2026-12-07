@@ -526,11 +526,12 @@ impl AttemptError {
     /// No retry can clear the failure: a failed agentic follow-up reruns every paid round, a
     /// request alone over every deployment's tpm limit (`RequestOverDeploymentTpmError`) stays
     /// over it, and a follow-up whose earlier turns cannot be found stays unanswerable. Queue
-    /// rejections, unknown follow-ups, and Codex capacity failures also end the fallback walk.
+    /// rejections, requests invalid as sent, and exhausted Codex capacity also end the fallback walk.
     pub fn ends_retries(&self) -> bool {
         self.agentic_followup
             || self.is_a("RequestOverDeploymentTpmError")
             || self.is_a("UnresolvablePreviousResponseError")
+            || self.invalid_as_sent()
             || self.queue_rejected()
             || self.codex_capacity()
     }
@@ -539,8 +540,11 @@ impl AttemptError {
         self.is_a("CodexCapacityError")
     }
 
-    pub fn is_unknown_follow_up(&self) -> bool {
-        self.is_a("UnknownPreviousResponseError")
+    /// The request itself is invalid as sent: a follow-up to a response no provider holds, or a
+    /// Responses message without a role, which OpenAI's API refuses too. A lenient deployment
+    /// would answer what the error refused, so neither a retry nor a fallback runs.
+    pub fn invalid_as_sent(&self) -> bool {
+        self.is_a("UnknownPreviousResponseError") || self.is_a("MissingResponsesMessageRoleError")
     }
 
     /// The dynamic queue refused the attempt: the request ends with this error and runs no fallback.
