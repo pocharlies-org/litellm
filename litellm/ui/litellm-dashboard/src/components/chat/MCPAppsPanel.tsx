@@ -21,6 +21,7 @@ import {
   handleTransport,
   isLovableLoopbackOAuthServer,
   getMcpOAuthMode,
+  mcpServerDisplayName,
   isUnsupportedOnGatewayConnect,
 } from "../mcp_tools/types";
 import { Logo } from "@/components/molecules/logo/Logo";
@@ -408,7 +409,7 @@ const MCPAppsPanel: React.FC<Props> = ({
         checked={isOn(server)}
         disabled={isLockedOn(lockedOn, server.server_id)}
         onCheckedChange={(checked) => setServerOn(server, checked)}
-        aria-label={t("chat.mcpAppsPanel.useServer", { serverName: nameOf(server) })}
+        aria-label={t("chat.mcpAppsPanel.useServer", { serverName: mcpServerDisplayName(server) })}
       />
     </span>
   );
@@ -474,11 +475,10 @@ const MCPAppsPanel: React.FC<Props> = ({
   const detailTools: MCPTool[] = Array.isArray(detailToolsResult?.tools) ? detailToolsResult.tools : [];
 
   const filtered = servers.filter((s) => {
-    const name = nameOf(s);
-    const matchesQuery =
-      !query.trim() ||
-      name.toLowerCase().includes(query.toLowerCase()) ||
-      (s.description ?? "").toLowerCase().includes(query.toLowerCase());
+    const needle = query.trim().toLowerCase();
+    const matchesQuery = [mcpServerDisplayName(s), nameOf(s), s.description ?? ""].some((value) =>
+      value.toLowerCase().includes(needle),
+    );
     const matchesTab = activeTab === "all" || isOn(s);
     return matchesQuery && matchesTab;
   });
@@ -508,9 +508,10 @@ const MCPAppsPanel: React.FC<Props> = ({
   const totalTools = Object.values(toolCounts).reduce((sum, n) => sum + n, 0);
 
   if (detailServer) {
-    const name = nameOf(detailServer);
+    const name = mcpServerDisplayName(detailServer);
+    const routeName = nameOf(detailServer);
     const isConnected = isOn(detailServer);
-    const isTogglingOn = togglingOn.has(name);
+    const isTogglingOn = togglingOn.has(routeName);
     const color = getAvatarColor(name);
 
     const renderDetailLogin = () => {
@@ -546,7 +547,7 @@ const MCPAppsPanel: React.FC<Props> = ({
                 n.delete(detailServer.server_id);
                 return n;
               });
-              if (!connectMode) onChangeRef.current(selectedServersRef.current.filter((s) => s !== name));
+              if (!connectMode) onChangeRef.current(selectedServersRef.current.filter((s) => s !== routeName));
             }}
             className="font-semibold h-[38px] min-w-[110px]"
           >
@@ -746,10 +747,10 @@ const MCPAppsPanel: React.FC<Props> = ({
       ) : (
         <div className="grid grid-cols-2 border rounded-lg overflow-hidden">
           {filtered.map((server, idx) => {
-            const name = nameOf(server);
+            const name = mcpServerDisplayName(server);
             const color = getAvatarColor(name);
             const isLeftCol = idx % 2 === 0;
-            const count = toolCounts[name];
+            const count = toolCounts[nameOf(server)];
             const unavailable = connectUnavailabilityLabel(server) !== null;
 
             return (

@@ -338,6 +338,7 @@ export interface MCPServerCostInfo {
 // Define MCP provider info
 export interface MCPInfo {
   server_name: string;
+  display_name?: string;
   is_public?: boolean;
   is_public_explicit?: boolean;
   description?: string;
@@ -536,6 +537,13 @@ export const isLovableLoopbackOAuthServer = (
     server.registration_url === "https://lovable.dev/oauth/register";
   return matchesServer && matchesAuthorization && matchesTokenEndpoints;
 };
+
+export function mcpServerDisplayName(server: MCPServer): string {
+  const title = server.mcp_info?.display_name;
+  const displayName = typeof title === "string" ? title.trim() : "";
+  if (displayName) return displayName;
+  return server.server_name || server.alias || server.server_id;
+}
 
 /** One environment variable entry on an MCP server. */
 export type MCPEnvVarScope = "global" | "user";

@@ -46,10 +46,13 @@ from litellm.proxy.guardrails.guardrail_hooks.custom_code.sandbox import (
 )
 from litellm.proxy.guardrails.guardrail_registry import (
     GuardrailRegistry,
+    MountedGuardrailError,
     configured_event_hooks,
     contains_encrypted_marker,
     decrypt_guardrail_litellm_params,
     encrypt_guardrail_litellm_params,
+    guardrail_from_db_row,
+    mounted_guardrail_class,
     parse_tolerant_litellm_params,
 )
 from litellm.proxy.guardrails.response_handlers import (
@@ -489,6 +492,41 @@ def _validate_create_guardrail_scope(guardrail: Guardrail) -> Guardrail:
     return {**guardrail, "litellm_params": {**params, **validated["litellm_params"]}}
 
 
+async def _save_admin_guardrail(
+    guardrail: Guardrail,
+    prisma_client: "PrismaClient",
+    *,
+    guardrail_id: str | None = None,
+    preserve_activation: bool = False,
+) -> Guardrail:
+    from litellm.proxy.guardrails.guardrail_registry import IN_MEMORY_GUARDRAIL_HANDLER
+
+    mounted: Final = mounted_guardrail_class(guardrail)
+    prepared: Final = (
+        IN_MEMORY_GUARDRAIL_HANDLER.prepare_mounted_guardrail(guardrail, guardrail_id=guardrail_id)
+        if mounted is not None and not preserve_activation
+        else None
+    )
+    activation: Final = prepared.class_name if prepared is not None else None
+    saved: Final = (
+        await GUARDRAIL_REGISTRY.add_guardrail_to_db(
+            guardrail=guardrail, prisma_client=prisma_client, activated_mounted_class=activation
+        )
+        if guardrail_id is None
+        else await GUARDRAIL_REGISTRY.update_guardrail_in_db(
+            guardrail_id=guardrail_id,
+            guardrail=guardrail,
+            prisma_client=prisma_client,
+            activated_mounted_class=activation,
+            preserve_activation=mounted is not None and preserve_activation,
+        )
+    )
+    saved_id: Final = _as_str_object_mapping(saved).get("guardrail_id")
+    if prepared is not None and isinstance(saved_id, str):
+        IN_MEMORY_GUARDRAIL_HANDLER.install_mounted_guardrail(saved_id, guardrail, prepared)
+    return saved
+
+
 class CreateGuardrailRequest(LiteLLMBaseModel):
     guardrail: Annotated[Guardrail, AfterValidator(_validate_create_guardrail_scope)]
 
@@ -563,14 +601,14 @@ async def create_guardrail(
     _reject_encrypted_litellm_params(request.guardrail.get("litellm_params"))
 
     try:
-        result = await GUARDRAIL_REGISTRY.add_guardrail_to_db(guardrail=request.guardrail, prisma_client=prisma_client)
+        result = await _save_admin_guardrail(guardrail=request.guardrail, prisma_client=prisma_client)
 
         guardrail_name: Final = result.get("guardrail_name", "Unknown")
         guardrail_id: Final = result.get("guardrail_id", "Unknown")
 
         try:
             IN_MEMORY_GUARDRAIL_HANDLER.initialize_guardrail(
-                guardrail=cast(Guardrail, result),
+                guardrail=result,
                 source="db",
                 reject_invalid_logging_only_scope=True,
             )
@@ -603,6 +641,8 @@ async def create_guardrail(
             after={**result, "status": _NEW_GUARDRAIL_STATUS},
         )
         return result
+    except MountedGuardrailError as exc:
+        raise HTTPException(status_code=400, detail=f"Guardrail configuration error: {exc}") from exc
     except HTTPException:
         raise
     except Exception as e:
@@ -694,7 +734,7 @@ async def update_guardrail(
             raise HTTPException(status_code=404, detail=f"Guardrail with ID {guardrail_id} not found")
 
         result: Final = _as_str_object_mapping(
-            await GUARDRAIL_REGISTRY.update_guardrail_in_db(
+            await _save_admin_guardrail(
                 guardrail_id=guardrail_id,
                 guardrail=request.guardrail,
                 prisma_client=prisma_client,
@@ -744,6 +784,8 @@ async def update_guardrail(
             after=saved_guardrail,
         )
         return result
+    except MountedGuardrailError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid guardrail configuration, update rejected: {exc}") from exc
     except HTTPException as e:
         raise e
     except Exception as e:
@@ -1262,15 +1304,19 @@ async def approve_guardrail_submission(
                 status_code=500,
                 detail="Guardrail litellm_params is missing or invalid",
             )
-        guardrail_dict: Final = {
+        guardrail_fields: Final = {
             "guardrail_id": row.guardrail_id,
             "guardrail_name": row.guardrail_name,
-            "litellm_params": decrypted_params,
+            "litellm_params": litellm_params,
             "guardrail_info": guardrail_info or {},
             "team_id": row.team_id,
         }
+        guardrail: Final = guardrail_from_db_row(guardrail_fields.items())
         try:
-            IN_MEMORY_GUARDRAIL_HANDLER.initialize_guardrail(guardrail=cast(Guardrail, guardrail_dict), source="db")
+            if decrypted_params.get("guardrail") == GENERIC_GUARDRAIL_API:
+                IN_MEMORY_GUARDRAIL_HANDLER.initialize_guardrail(guardrail=guardrail, source="db")
+            else:
+                IN_MEMORY_GUARDRAIL_HANDLER.sync_guardrail_from_db(guardrail=guardrail)
             verbose_proxy_logger.info(
                 "Approved guardrail %s (ID: %s) and initialized in memory",
                 row.guardrail_name,
@@ -1498,13 +1544,14 @@ async def patch_guardrail(
             guardrail_info=guardrail_info,
         )
         result: Final = _as_str_object_mapping(
-            await GUARDRAIL_REGISTRY.update_guardrail_in_db(
+            await _save_admin_guardrail(
                 guardrail_id=guardrail_id,
                 guardrail={
                     **guardrail,
                     "litellm_params": _as_str_object_mapping(litellm_params.model_dump(exclude_unset=True)),
                 },
                 prisma_client=prisma_client,
+                preserve_activation=not requested_litellm_params,
             )
         )
 
@@ -1519,7 +1566,7 @@ async def patch_guardrail(
 
         try:
             IN_MEMORY_GUARDRAIL_HANDLER.sync_guardrail_from_db(
-                guardrail=guardrail,
+                guardrail=cast(Guardrail, result) if mounted_guardrail_class(guardrail) else guardrail,
                 reject_invalid_logging_only_scope=changes_logging_only_settings or changes_tool_description_scan_mode,
             )
             verbose_proxy_logger.info(
@@ -1557,6 +1604,8 @@ async def patch_guardrail(
             after=result,
         )
         return result
+    except MountedGuardrailError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid guardrail configuration, update rejected: {exc}") from exc
     except HTTPException as e:
         raise e
     except Exception as e:
