@@ -257,8 +257,7 @@ def _activation(guardrail: object) -> str | None:
 
 def mounted_guardrail_class(guardrail: Guardrail) -> str | None:
     params: Final = guardrail["litellm_params"]
-    mapping: Final = as_str_mapping(params)
-    provider: Final = mapping.get("guardrail") if mapping is not None else params.guardrail
+    provider: Final = params.guardrail if isinstance(params, LitellmParams) else params.get("guardrail")
     return (
         provider
         if isinstance(provider, str) and "." in provider and provider not in guardrail_initializer_registry

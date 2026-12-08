@@ -668,9 +668,13 @@ def add_missing_spend_metadata_to_litellm_metadata(
     """
     potential_spend_tracking_metadata_substring: Final = "user_api_key"
     carried_agent_keys: Final = _agent_attribution_keys_to_carry(litellm_metadata, metadata)
+    carry_receive_stamp: Final = "litellm_received_at" not in litellm_metadata
     for key, value in dict(metadata).items():
-        carry_receive_stamp: Final = key == "litellm_received_at" and key not in litellm_metadata
-        if potential_spend_tracking_metadata_substring in key or carry_receive_stamp or key in carried_agent_keys:
+        if (
+            potential_spend_tracking_metadata_substring in key
+            or (carry_receive_stamp and key == "litellm_received_at")
+            or key in carried_agent_keys
+        ):
             litellm_metadata[key] = value
     return litellm_metadata
 
