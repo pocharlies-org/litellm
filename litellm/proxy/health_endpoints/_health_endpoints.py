@@ -2737,6 +2737,7 @@ async def test_model_connection(
                 "model_info": _OBJECT_MAPPING.validate_python(resolved_model_info or {}),
             },
             deployment_model=stored_model if isinstance(stored_model, str) else None,
+            explicit_mode=mode,
         )
 
         ## Auth check, on the final probe params so health_check_params cannot retarget it afterwards

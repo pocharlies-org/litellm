@@ -1419,11 +1419,6 @@
       "count": 1
     }
   },
-  "src/components/chat/MCPConnectPicker.tsx": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "src/components/chat/MCPCredentialsTab.tsx": {
     "no-nested-ternary": {
       "count": 1

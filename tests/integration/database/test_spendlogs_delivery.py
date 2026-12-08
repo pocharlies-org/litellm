@@ -35,6 +35,7 @@ _RUST_DELIVERY_INSERT: Final = (
 @pytest.fixture
 def delivery_database(request: pytest.FixtureRequest) -> Iterator[psycopg.Connection[tuple[object, ...]]]:
     with scratch_database("spendlogs_delivery") as url, psycopg.connect(url, autocommit=True) as connection:
+        connection.execute("SET TIME ZONE 'UTC'")
         if getattr(request, "param", "public") == "ledger_tenant":
             connection.execute("CREATE SCHEMA ledger_tenant")
             connection.execute("SET search_path TO ledger_tenant")

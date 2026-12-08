@@ -73,6 +73,7 @@ from litellm.constants import (
     MCP_UPSTREAM_SESSION_SHUTDOWN_TIMEOUT_SECONDS,
 )
 from litellm.exceptions import BlockedPiiEntityError, GuardrailRaisedException
+from litellm.integrations.custom_guardrail import MCP_SERVER_GUARDRAILS_KEY
 from litellm.litellm_core_utils.core_helpers import as_object_list
 from litellm.litellm_core_utils.url_utils import SSRFError, async_safe_get
 from litellm.llms.custom_httpx.http_handler import get_async_httpx_client
@@ -191,8 +192,10 @@ from litellm.proxy.mcp_server.tool_catalog_guard import (
     BlockedTool,
     CatalogAlert,
     apply_description_overrides,
+    guardrails_skipped_on_openapi_tools,
     pin_tool_catalog,
     scan_tool_descriptions,
+    unresolved_guardrails_reason,
 )
 from litellm.proxy.mcp_server.tool_catalog_guard import (
     record_mcp_guardrail_evaluations as _record_mcp_guardrail_evaluations,
@@ -252,6 +255,7 @@ from litellm.types.mcp_server.mcp_server_manager import (
     MCPServer,
     MCPServerEventsConfig,
     parse_pinned_tools,
+    resolve_configured_oauth2_flow,
 )
 from litellm.types.utils import CallTypes
 
@@ -303,6 +307,7 @@ _USER_ENV_VARS_CACHE_MAX_SIZE: Final = 4096  # cap to prevent unbounded growth
 _ListedToolsByCaller: TypeAlias = Mapping[str | None, Mapping[str, MCPTool]]
 _LISTED_TOOLS_CALLERS_PER_SERVER: Final = 256
 _UNTYPED_VALUE: Final = TypeAdapter(object)
+_GUARDRAIL_NAMES: Final[TypeAdapter[tuple[str, ...] | None]] = TypeAdapter(tuple[str, ...] | None)
 _TOOLSET_PERMISSIONS: Final[TypeAdapter[dict[str, list[str]] | None]] = TypeAdapter(dict[str, list[str]] | None)
 
 
@@ -456,6 +461,7 @@ class MCPServerConfig(TypedDict, total=False):
     tool_name_to_display_name: ReadOnly[_StringMap]
     tool_name_to_description: ReadOnly[_StringMap]
     allowed_params: _ToolParamMap
+    guardrails: ReadOnly[_StringList]
     access_groups: _StringList
     static_headers: _StringMap
     env_vars: _EnvVarList
@@ -1899,6 +1905,25 @@ def _warn_overlapping_tool_policies(server: MCPServer) -> None:
         )
 
 
+def _warn_unknown_server_guardrails(server: MCPServer) -> None:
+    reason: Final = unresolved_guardrails_reason(server)
+    if reason is not None:
+        verbose_logger.warning(
+            "%s. Its tools are refused until each one is loaded with an MCP mode. "
+            "Guardrails added through the UI load after this check.",
+            reason,
+        )
+        return
+    skipped: Final = guardrails_skipped_on_openapi_tools(server)
+    if skipped:
+        verbose_logger.warning(
+            "MCP server %s lists %s, which run only during_mcp_call. On /mcp and REST its OpenAPI tools have no "
+            "during-call phase, so those calls skip these checks.",
+            server.name,
+            ", ".join(skipped),
+        )
+
+
 def _warn_legacy_delegate_auth_if_applicable(server: MCPServer, *, source: str) -> None:
     """Point legacy delegated OAuth configurations at the client-forwarded replacements."""
     if not is_legacy_upstream_delegate(server):
@@ -2092,8 +2117,10 @@ class _UpstreamToolListing(BaseModel):
         return self.page.model_copy(update={"ttl_ms": self.ttl_ms})
 
 
-def _tool_page_cursor(params: PaginatedRequestParams | None) -> tuple[str | None] | None:
-    return None if params is None else (params.cursor,)
+def _tool_page_cursor(
+    params: PaginatedRequestParams | None, gateway_session_id: str | None
+) -> tuple[str | None, str | None] | None:
+    return None if params is None else (params.cursor, gateway_session_id)
 
 
 def _mcp_tools_list_cache_ttl() -> int | None:
@@ -2159,42 +2186,6 @@ class MCPServerManager:
         return None
 
     @staticmethod
-    def _resolve_oauth2_flow(
-        *,
-        auth_type: MCPAuthType | None,
-        oauth2_flow: str | None,
-        token_url: str | None,
-        authorization_url: str | None,
-        client_id: str | None,
-        client_secret: str | None,
-    ) -> Literal["client_credentials", "authorization_code"] | None:
-        """Infer oauth2_flow from field shape when the value is omitted.
-
-        SECURITY-SENSITIVE: this is the shape-inference engine both request-time security
-        helpers delegate to, so it is what decides M2M-vs-interactive for an unstamped row.
-        Always access it through ``effective_oauth2_flow`` (boolean/enum decisions) or
-        ``resolve_oauth2_flow_for_request`` (the egress object backstop), which are the single
-        choke points for request-time resolution; do not call it directly from security sites
-        and do not weaken its M2M-shape branch without accounting for those callers. DB rows
-        are stamped at write time and by the startup backfill, config servers must declare
-        oauth2_flow (validated at load), and both builds read the value verbatim via
-        ``_explicit_oauth2_flow``. Delete this whole request-time layer only once the backstop
-        warning stays silent in production.
-        """
-        if oauth2_flow in ("client_credentials", "authorization_code"):
-            return cast(Literal["client_credentials", "authorization_code"], oauth2_flow)
-        if oauth2_flow:
-            # Ignore unknown/untyped values and continue legacy inference.
-            return None
-        if auth_type != MCPAuth.oauth2:
-            return None
-        if authorization_url:
-            return None
-        if token_url and client_id and client_secret:
-            return "client_credentials"
-        return None
-
-    @staticmethod
     def effective_oauth2_flow(server: "MCPServer") -> Literal["client_credentials", "authorization_code"] | None:
         """The oauth2_flow a security decision must use for ``server`` this request.
 
@@ -2205,7 +2196,7 @@ class MCPServerManager:
         resolution) goes through this one helper rather than reading the bare
         ``has_client_credentials`` column, which is unreliable for null rows.
         """
-        return MCPServerManager._resolve_oauth2_flow(
+        return resolve_configured_oauth2_flow(
             auth_type=server.auth_type,
             oauth2_flow=server.oauth2_flow,
             token_url=server.token_url,
@@ -3103,6 +3094,7 @@ class MCPServerManager:
                 ),
                 allowed_params=server_config.get("allowed_params", None),
                 pinned_tools=server_config.get("pinned_tools", None),
+                guardrails=_GUARDRAIL_NAMES.validate_python(server_config.get("guardrails")),
                 access_groups=server_config.get("access_groups", None),
                 static_headers=server_config.get("static_headers", None),
                 env_vars=server_config.get("env_vars", None),
@@ -3152,6 +3144,7 @@ class MCPServerManager:
             )
             self.assign_unique_short_prefix(new_server)
             _warn_overlapping_tool_policies(new_server)
+            _warn_unknown_server_guardrails(new_server)
             _warn_legacy_delegate_auth_if_applicable(new_server, source="config")
             _warn_config_id_jag_server_outruns_sso(new_server)
             self.invalidate_server_definition_caches(server_id)
@@ -3684,6 +3677,7 @@ class MCPServerManager:
             oauth_passthrough=bool(getattr(mcp_server, "oauth_passthrough", False)),
             dcr_bridge=getattr(mcp_server, "dcr_bridge", None),
             per_server_oauth_discovery=bool(getattr(mcp_server, "per_server_oauth_discovery", False)),
+            oauth_identity_binding=mcp_server.oauth_identity_binding,
             forward_client_meta=bool(getattr(mcp_server, "forward_client_meta", False)),
             created_at=getattr(mcp_server, "created_at", None),
             updated_at=getattr(mcp_server, "updated_at", None),
@@ -4915,6 +4909,11 @@ class MCPServerManager:
                     tools=[t.model_copy(update={"name": registered_names[t.name]}) for t in guarded_openapi]
                 )
             else:
+                gateway_session_id: Final = (
+                    self._tracked_gateway_session_id(raw_headers)
+                    if params is not None and server.protocol_version != "2026-07-28"
+                    else None
+                )
                 page: Final = await self._list_upstream_tools(
                     server,
                     client,
@@ -4928,9 +4927,10 @@ class MCPServerManager:
                         stdio_env,
                         subject_token,
                         raw_headers=raw_headers,
-                        page_cursor=_tool_page_cursor(params),
+                        page_cursor=_tool_page_cursor(params, gateway_session_id),
                     ),
                     use_cache=use_tool_list_cache and extra_headers is headers_before_signing,
+                    gateway_session_id=gateway_session_id,
                 )
                 tools = page.tools
                 self._remember_upstream_initialize_instructions(server, client)
@@ -5000,13 +5000,17 @@ class MCPServerManager:
         return self._tools_list_cache_ttl if per_server is None else per_server
 
     def _tools_fetch(
-        self, client: MCPClient, server: MCPServer, params: PaginatedRequestParams | None
+        self,
+        client: MCPClient,
+        server: MCPServer,
+        params: PaginatedRequestParams | None,
+        gateway_session_id: str | None,
     ) -> Callable[[], Awaitable[ListToolsResult]]:
         if params is None:
             return partial(self._fetch_tools_with_timeout, client, server.name)
         return partial(
             retry_upstream_rate_limit,
-            partial(self._fetch_tools_page_with_timeout, client, server, params),
+            partial(self._fetch_tools_page_with_timeout, client, server, params, gateway_session_id),
             server.name,
             deadline_seconds=MCP_TOOL_LISTING_TIMEOUT,
         )
@@ -5019,8 +5023,9 @@ class MCPServerManager:
         key_for_credential: Callable[[str], _DiscoveryKey],
         *,
         use_cache: bool,
+        gateway_session_id: str | None,
     ) -> ListToolsResult:
-        fetch_page: Final = self._tools_fetch(client, server, params)
+        fetch_page: Final = self._tools_fetch(client, server, params, gateway_session_id)
 
         async def fetch() -> _UpstreamToolListing:
             return _UpstreamToolListing.fetched_by(client, await fetch_page())
@@ -5193,7 +5198,7 @@ class MCPServerManager:
         subject_token: str | None,
         credential_fingerprint: str | None = None,
         raw_headers: Mapping[str, str] | None = None,
-        page_cursor: tuple[str | None] | None = None,
+        page_cursor: tuple[str | None, str | None] | None = None,
     ) -> _DiscoveryKey:
         identity: Final = (
             user_api_key_auth.model_dump(
@@ -6157,14 +6162,17 @@ class MCPServerManager:
             raise_classified_list_failure(e, server_name)
 
     async def _fetch_tools_page_with_timeout(
-        self, client: MCPClient, server: MCPServer, params: PaginatedRequestParams
+        self, client: MCPClient, server: MCPServer, params: PaginatedRequestParams, gateway_session_id: str | None
     ) -> ListToolsResult:
         deadline: Final = (
             MCP_TOOL_LISTING_TIMEOUT if server.timeout is None else max(server.timeout, MCP_TOOL_LISTING_TIMEOUT)
         )
         try:
             with anyio.fail_after(deadline):
-                return await client.list_tools_page(params)
+                session: Final = await self._tracked_upstream_session(client, server, gateway_session_id)
+                if session is None:
+                    return await client.list_tools_page(params)
+                return await client.list_tools_page(params, persistent_session=session)
         except TimeoutError as e:
             verbose_logger.warning("Timeout while listing tools from %s", server.name)
             raise MCPServerListError(ServerListFault(tag="timeout"), server.name) from e
@@ -6679,6 +6687,10 @@ class MCPServerManager:
             user_api_key_auth=user_api_key_auth,
         )
 
+        unresolved_reason: Final = unresolved_guardrails_reason(server)
+        if unresolved_reason is not None:
+            raise HTTPException(status_code=403, detail={"error": unresolved_reason})
+
         ## filter parameters based on allowed_params configuration
         self.validate_allowed_params(
             tool_name=name,
@@ -6764,6 +6776,7 @@ class MCPServerManager:
             and proxy_logging_obj.has_pre_call_guardrails(
                 TypeAdapter(Mapping[str, object]).validate_python(initial_data.get("metadata") or {}),
                 event_type=GuardrailEventHooks.pre_mcp_call,
+                server_guardrails=tuple(server.guardrails or ()),
             )
             else tool
         )
@@ -6782,6 +6795,7 @@ class MCPServerManager:
                 else {}
             ),
             "litellm_logging_obj": litellm_logging_obj,
+            MCP_SERVER_GUARDRAILS_KEY: list(server.guardrails or ()),
         }
 
         try:
@@ -6834,9 +6848,10 @@ class MCPServerManager:
         user_api_key_auth: UserAPIKeyAuth | None,
         proxy_logging_obj: ProxyLogging,
         start_time: datetime.datetime,
+        server_guardrails: tuple[str, ...],
         litellm_logging_obj: "LiteLLMLoggingObj | None" = None,
         guardrail_context: Mapping[str, object] | None = None,
-    ):
+    ) -> "asyncio.Task[Mapping[str, object] | None]":
         """Create and return a during hook task for MCP tool calls.
 
         ``litellm_logging_obj`` is the request's logger; see ``pre_call_tool_check``.
@@ -6865,6 +6880,7 @@ class MCPServerManager:
         # Seeded for the same reason as in ``pre_call_tool_check``.
         synthetic_llm_data: Final = proxy_logging_obj.convert_mcp_to_llm_format(request_obj, during_hook_kwargs)
         synthetic_llm_data["litellm_logging_obj"] = litellm_logging_obj
+        synthetic_llm_data[MCP_SERVER_GUARDRAILS_KEY] = list(server_guardrails)
 
         # Wrapped so the bridge runs inside the task: the caller only holds the task and
         # gathers it later, so there is no other point that still sees a block here.
@@ -6909,12 +6925,9 @@ class MCPServerManager:
             return nullcontext()
         return self._limit_outbound_concurrency(mcp_server)
 
-    async def _upstream_session_for(
-        self,
-        client: MCPClient,
-        mcp_server: MCPServer,
-        raw_headers: Mapping[str, str] | None,
-    ) -> PersistentMCPSession | None:
+    def _tracked_gateway_session_id(self, raw_headers: Mapping[str, str] | None) -> str | None:
+        if not has_active_mcp_request_context():
+            return None
         gateway_session_id: Final = next(
             (
                 value
@@ -6923,11 +6936,26 @@ class MCPServerManager:
             ),
             None,
         )
+        return gateway_session_id if gateway_session_id in self._live_gateway_sessions else None
+
+    async def _upstream_session_for(
+        self,
+        client: MCPClient,
+        mcp_server: MCPServer,
+        raw_headers: Mapping[str, str] | None,
+    ) -> PersistentMCPSession | None:
+        return await self._tracked_upstream_session(client, mcp_server, self._tracked_gateway_session_id(raw_headers))
+
+    async def _tracked_upstream_session(
+        self,
+        client: MCPClient,
+        mcp_server: MCPServer,
+        gateway_session_id: str | None,
+    ) -> PersistentMCPSession | None:
         if isinstance(mcp_server, BuiltinLensServer):
             return None
         if (
-            not has_active_mcp_request_context()
-            or gateway_session_id is None
+            gateway_session_id is None
             or gateway_session_id not in self._live_gateway_sessions
             or mcp_server.transport == MCPTransport.stdio
         ):
@@ -7365,6 +7393,13 @@ class MCPServerManager:
             else cast("CallToolResult", result)
         )
 
+    # interface-ok: the model tool loop's post-call checks must follow the server call_tool resolves
+    def guardrails_for_tool_call(self, server_name: str, name: str) -> tuple[str, ...]:
+        """Guardrails listed by the server ``call_tool`` sends this call to.
+
+        Raises ValueError for an unknown tool and a 403 HTTPException for a blocked stdio server."""
+        return tuple(self._resolve_mcp_server_for_tool_call(server_name, name).guardrails or ())
+
     def _resolve_mcp_server_for_tool_call(
         self,
         server_name: str,
@@ -7670,6 +7705,7 @@ class MCPServerManager:
                 start_time=start_time,
                 litellm_logging_obj=litellm_logging_obj,
                 guardrail_context=guardrail_context,
+                server_guardrails=tuple(mcp_server.guardrails or ()),
             )
             tasks.append(during_hook_task)
 
@@ -8225,6 +8261,7 @@ class MCPServerManager:
             oauth2_flow=server.oauth2_flow,
             dcr_bridge=server.dcr_bridge,
             per_server_oauth_discovery=server.per_server_oauth_discovery,
+            oauth_identity_binding=server.oauth_identity_binding,
             forward_client_meta=server.forward_client_meta,
             token_exchange_endpoint=server.token_exchange_endpoint,
             audience=server.audience,
@@ -8352,6 +8389,7 @@ class MCPServerManager:
             oauth_passthrough=getattr(server, "oauth_passthrough", False),
             dcr_bridge=server.dcr_bridge,
             per_server_oauth_discovery=server.per_server_oauth_discovery,
+            oauth_identity_binding=server.oauth_identity_binding,
             forward_client_meta=server.forward_client_meta,
             is_byok=server.is_byok,
             byok_description=server.byok_description,

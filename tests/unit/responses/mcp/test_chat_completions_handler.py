@@ -2808,6 +2808,7 @@ def _served_by_a_recording_mcp_server(
     )
     manager: Final = mcp_server_manager.MCPServerManager()
     manager.config_mcp_servers = {mcp_server.server_id: mcp_server}
+    manager.tool_name_to_mcp_server_name_mapping = {listed.name: mcp_server.name}
     monkeypatch.setattr(manager, "call_tool", call_tool)
     monkeypatch.setattr(manager, "get_allowed_mcp_servers", AsyncMock(return_value=[mcp_server.server_id]))
     monkeypatch.setattr(mcp_server_manager, "global_mcp_server_manager", manager)

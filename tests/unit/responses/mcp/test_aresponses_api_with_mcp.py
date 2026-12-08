@@ -1665,6 +1665,7 @@ def _served_by_a_recording_mcp_server(monkeypatch: pytest.MonkeyPatch, call_tool
     )
     manager: Final = mcp_server_manager.MCPServerManager()
     manager.registry = {_DEMO_MCP_SERVER.server_id: _DEMO_MCP_SERVER}
+    manager.tool_name_to_mcp_server_name_mapping = {"echo": _DEMO_MCP_SERVER.name}
     monkeypatch.setattr(manager, "call_tool", call_tool)
     monkeypatch.setattr(manager, "get_allowed_mcp_servers", AsyncMock(return_value=[_DEMO_MCP_SERVER.server_id]))
     monkeypatch.setattr(mcp_server_manager, "global_mcp_server_manager", manager)
@@ -2325,6 +2326,7 @@ def _serve_the_demo_mcp_listing(monkeypatch: pytest.MonkeyPatch) -> _ListingReco
             catalog=SimpleNamespace(operation=nullcontext),
             get_registry=MagicMock(return_value={}),
             call_tool=AsyncMock(return_value=CallToolResult(content=[TextContent(type="text", text="PING")])),
+            guardrails_for_tool_call=MagicMock(return_value=()),
             get_mcp_server_from_tool_name=MagicMock(return_value=None),
             get_mcp_server_by_name=MagicMock(return_value=None),
             get_allowed_mcp_servers=AsyncMock(return_value=["demo"]),

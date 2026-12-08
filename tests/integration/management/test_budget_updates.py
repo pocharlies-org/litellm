@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Final
@@ -6,7 +7,7 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from tests.integration._support.client import Gateway, string_value
-from tests.integration._support.database import read_rows
+from tests.integration._support.database import read_rows, write_rows
 from tests.integration._support.process import owned_proxy
 
 pytestmark: Final = pytest.mark.shares_worker_state
@@ -42,6 +43,7 @@ BUDGET_COLUMNS: Final = (
 VOLATILE_INFO_FIELDS: Final = frozenset({"created_at", "updated_at", "budget_reset_at"})
 UNLOADED_RELATIONS: Final[dict[str, JsonValue]] = dict.fromkeys(
     (
+        "scopes",
         "apps",
         "app_groups",
         "app_group_org_budgets",
@@ -215,7 +217,11 @@ def test_partial_update_keeps_sibling_budget_fields(gateway: Gateway) -> None:
 def test_model_max_budget_update_is_refused_by_the_handler_without_a_license(gateway: Gateway, tmp_path: Path) -> None:
     model_budget: Final[dict[str, JsonValue]] = {"openai/gpt-4o-mini": {"max_budget": 1, "budget_duration": "1d"}}
     with gateway.scenario() as scenario:
-        budget_id: Final = scenario.budget(max_budget=10.0, model_max_budget=model_budget)
+        budget_id: Final = scenario.budget(max_budget=10.0)
+        write_rows(
+            'UPDATE "LiteLLM_BudgetTable" SET model_max_budget = %s::jsonb WHERE budget_id = %s',
+            (json.dumps(model_budget), budget_id),
+        )
         before: Final = _budget_row(budget_id)
         with owned_proxy(gateway, tmp_path, {}, remove_environment=("LITELLM_LICENSE",)) as unlicensed:
             rejected: Final = unlicensed.request(

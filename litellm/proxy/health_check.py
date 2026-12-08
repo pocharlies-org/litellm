@@ -960,7 +960,7 @@ def _same_health_check_model(deployment_model: str | None, probe_params: Mapping
 
 
 def update_litellm_params_for_health_check(
-    model_info: dict, litellm_params: dict, deployment_model: str | None = None
+    model_info: dict, litellm_params: dict, deployment_model: str | None = None, *, explicit_mode: str | None = None
 ) -> dict[str, object]:
     """
     Update the litellm params for health check.
@@ -988,7 +988,7 @@ def update_litellm_params_for_health_check(
     """
     incoming_model: Final = _PROBE_PARAMS_ADAPTER.validate_python(litellm_params).get("model")
     base_model_owner: Final = deployment_model or (incoming_model if isinstance(incoming_model, str) else None)
-    mode: Final = resolve_health_check_mode(
+    mode: Final = explicit_mode or resolve_health_check_mode(
         model_info,
         litellm_params,  # any-ok: untyped router config dict
     )
