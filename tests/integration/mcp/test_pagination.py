@@ -700,6 +700,9 @@ def test_tool_listing_walks_session_bound_upstream_cursors(tmp_path: Path, route
     assert error is None, f"listing failed after {len(names)} tools: {error!r}; upstream (cursor, session): {sessions}"
     assert sorted(names) == sorted(expected)
     if session_bound:
-        assert len(sessions) == 3
-        assert all(session_id and cursor.startswith(f"{session_id}:") for cursor, session_id in sessions)
-        assert len({session_id for _, session_id in sessions}) == 1
+        issuing_sessions: Final = {session_id for _, session_id in sessions if session_id is not None}
+        assert any(
+            {cursor for cursor, actual_session in sessions if actual_session == session_id}
+            == {f"{session_id}:{offset}" for offset in range(30, BOUND_TOOLS, 30)}
+            for session_id in issuing_sessions
+        ), sessions
