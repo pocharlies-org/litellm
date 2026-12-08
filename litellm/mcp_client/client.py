@@ -1170,9 +1170,16 @@ class MCPClient:
         with anyio.fail_after(max(self.timeout, MCP_TOOL_LISTING_TIMEOUT)):
             return await self.run_with_session(fetch, quiet_on_error=True)
 
-    async def list_tools_page(self, params: PaginatedRequestParams) -> ListToolsResult:
+    async def list_tools_page(
+        self, params: PaginatedRequestParams, *, persistent_session: "PersistentMCPSession | None" = None
+    ) -> ListToolsResult:
+        async def fetch(session: ClientSession) -> ListToolsResult:
+            return await session.list_tools(params=params)
+
         with anyio.fail_after(max(self.timeout, MCP_TOOL_LISTING_TIMEOUT)):
-            return await self.run_with_session(lambda session: session.list_tools(params=params), quiet_on_error=True)
+            if persistent_session is None:
+                return await self.run_with_session(fetch, quiet_on_error=True)
+            return await persistent_session.run(fetch, quiet_on_error=True, callbacks=self.session_callbacks())
 
     async def list_tools(self, raise_on_error: bool = False) -> list[MCPTool]:
         return (await self.list_tools_result(raise_on_error=raise_on_error)).tools

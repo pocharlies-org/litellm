@@ -2117,8 +2117,10 @@ class _UpstreamToolListing(BaseModel):
         return self.page.model_copy(update={"ttl_ms": self.ttl_ms})
 
 
-def _tool_page_cursor(params: PaginatedRequestParams | None) -> tuple[str | None] | None:
-    return None if params is None else (params.cursor,)
+def _tool_page_cursor(
+    params: PaginatedRequestParams | None, gateway_session_id: str | None
+) -> tuple[str | None, str | None] | None:
+    return None if params is None else (params.cursor, gateway_session_id)
 
 
 def _mcp_tools_list_cache_ttl() -> int | None:
@@ -4907,6 +4909,11 @@ class MCPServerManager:
                     tools=[t.model_copy(update={"name": registered_names[t.name]}) for t in guarded_openapi]
                 )
             else:
+                gateway_session_id: Final = (
+                    self._tracked_gateway_session_id(raw_headers)
+                    if params is not None and server.protocol_version != "2026-07-28"
+                    else None
+                )
                 page: Final = await self._list_upstream_tools(
                     server,
                     client,
@@ -4920,9 +4927,10 @@ class MCPServerManager:
                         stdio_env,
                         subject_token,
                         raw_headers=raw_headers,
-                        page_cursor=_tool_page_cursor(params),
+                        page_cursor=_tool_page_cursor(params, gateway_session_id),
                     ),
                     use_cache=use_tool_list_cache and extra_headers is headers_before_signing,
+                    gateway_session_id=gateway_session_id,
                 )
                 tools = page.tools
                 self._remember_upstream_initialize_instructions(server, client)
@@ -4992,13 +5000,17 @@ class MCPServerManager:
         return self._tools_list_cache_ttl if per_server is None else per_server
 
     def _tools_fetch(
-        self, client: MCPClient, server: MCPServer, params: PaginatedRequestParams | None
+        self,
+        client: MCPClient,
+        server: MCPServer,
+        params: PaginatedRequestParams | None,
+        gateway_session_id: str | None,
     ) -> Callable[[], Awaitable[ListToolsResult]]:
         if params is None:
             return partial(self._fetch_tools_with_timeout, client, server.name)
         return partial(
             retry_upstream_rate_limit,
-            partial(self._fetch_tools_page_with_timeout, client, server, params),
+            partial(self._fetch_tools_page_with_timeout, client, server, params, gateway_session_id),
             server.name,
             deadline_seconds=MCP_TOOL_LISTING_TIMEOUT,
         )
@@ -5011,8 +5023,9 @@ class MCPServerManager:
         key_for_credential: Callable[[str], _DiscoveryKey],
         *,
         use_cache: bool,
+        gateway_session_id: str | None,
     ) -> ListToolsResult:
-        fetch_page: Final = self._tools_fetch(client, server, params)
+        fetch_page: Final = self._tools_fetch(client, server, params, gateway_session_id)
 
         async def fetch() -> _UpstreamToolListing:
             return _UpstreamToolListing.fetched_by(client, await fetch_page())
@@ -5185,7 +5198,7 @@ class MCPServerManager:
         subject_token: str | None,
         credential_fingerprint: str | None = None,
         raw_headers: Mapping[str, str] | None = None,
-        page_cursor: tuple[str | None] | None = None,
+        page_cursor: tuple[str | None, str | None] | None = None,
     ) -> _DiscoveryKey:
         identity: Final = (
             user_api_key_auth.model_dump(
@@ -6149,14 +6162,17 @@ class MCPServerManager:
             raise_classified_list_failure(e, server_name)
 
     async def _fetch_tools_page_with_timeout(
-        self, client: MCPClient, server: MCPServer, params: PaginatedRequestParams
+        self, client: MCPClient, server: MCPServer, params: PaginatedRequestParams, gateway_session_id: str | None
     ) -> ListToolsResult:
         deadline: Final = (
             MCP_TOOL_LISTING_TIMEOUT if server.timeout is None else max(server.timeout, MCP_TOOL_LISTING_TIMEOUT)
         )
         try:
             with anyio.fail_after(deadline):
-                return await client.list_tools_page(params)
+                session: Final = await self._tracked_upstream_session(client, server, gateway_session_id)
+                if session is None:
+                    return await client.list_tools_page(params)
+                return await client.list_tools_page(params, persistent_session=session)
         except TimeoutError as e:
             verbose_logger.warning("Timeout while listing tools from %s", server.name)
             raise MCPServerListError(ServerListFault(tag="timeout"), server.name) from e
@@ -6909,12 +6925,9 @@ class MCPServerManager:
             return nullcontext()
         return self._limit_outbound_concurrency(mcp_server)
 
-    async def _upstream_session_for(
-        self,
-        client: MCPClient,
-        mcp_server: MCPServer,
-        raw_headers: Mapping[str, str] | None,
-    ) -> PersistentMCPSession | None:
+    def _tracked_gateway_session_id(self, raw_headers: Mapping[str, str] | None) -> str | None:
+        if not has_active_mcp_request_context():
+            return None
         gateway_session_id: Final = next(
             (
                 value
@@ -6923,11 +6936,26 @@ class MCPServerManager:
             ),
             None,
         )
+        return gateway_session_id if gateway_session_id in self._live_gateway_sessions else None
+
+    async def _upstream_session_for(
+        self,
+        client: MCPClient,
+        mcp_server: MCPServer,
+        raw_headers: Mapping[str, str] | None,
+    ) -> PersistentMCPSession | None:
+        return await self._tracked_upstream_session(client, mcp_server, self._tracked_gateway_session_id(raw_headers))
+
+    async def _tracked_upstream_session(
+        self,
+        client: MCPClient,
+        mcp_server: MCPServer,
+        gateway_session_id: str | None,
+    ) -> PersistentMCPSession | None:
         if isinstance(mcp_server, BuiltinLensServer):
             return None
         if (
-            not has_active_mcp_request_context()
-            or gateway_session_id is None
+            gateway_session_id is None
             or gateway_session_id not in self._live_gateway_sessions
             or mcp_server.transport == MCPTransport.stdio
         ):

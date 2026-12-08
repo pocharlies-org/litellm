@@ -671,9 +671,6 @@ def continuation_sessions(peer: McpPeer) -> tuple[tuple[str, str | None], ...]:
 )
 @pytest.mark.parametrize("route", ["aggregate", "single-server"])
 def test_tool_listing_walks_session_bound_upstream_cursors(tmp_path: Path, route: str, session_bound: bool) -> None:
-    if session_bound:
-        pytest.skip("BUG: tools/list continues a session-bound upstream cursor on a fresh upstream session (LIT-11169)")
-
     async def exercise(gateway: Gateway) -> tuple[tuple[str, ...], MCPError | None]:
         async with catalog_session(gateway, path="/mcp/" if route == "aggregate" else "/bound/mcp") as session:
             return await list_pages(session, None, MAX_PAGES)
@@ -702,3 +699,7 @@ def test_tool_listing_walks_session_bound_upstream_cursors(tmp_path: Path, route
     sessions: Final = continuation_sessions(bound)
     assert error is None, f"listing failed after {len(names)} tools: {error!r}; upstream (cursor, session): {sessions}"
     assert sorted(names) == sorted(expected)
+    if session_bound:
+        assert len(sessions) == 3
+        assert all(session_id and cursor.startswith(f"{session_id}:") for cursor, session_id in sessions)
+        assert len({session_id for _, session_id in sessions}) == 1
