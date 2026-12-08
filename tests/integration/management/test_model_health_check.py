@@ -926,12 +926,10 @@ def _health_connection_response(
                     "max_output_tokens": 16,
                 }, request.body.decode()
             else:
-                assert body == {
-                    "model": model,
-                    "messages": _CONNECTION_CHAT_MESSAGES,
-                    "max_tokens": 16,
-                    "stream": False,
-                }, request.body.decode()
+                assert body in tuple(
+                    {"model": model, "messages": messages, "max_tokens": 16, "stream": False}
+                    for messages in _HEALTH_CHAT_MESSAGES
+                ), request.body.decode()
     if request.target == "/v1/messages":
         assert request.headers["x-api-key"] == "synthetic-health-credential", request.headers
         assert request.headers["anthropic-version"] == "2023-06-01", request.headers
