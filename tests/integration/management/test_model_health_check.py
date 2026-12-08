@@ -80,6 +80,8 @@ _HEALTH_CHAT_MESSAGES: Final = (
     [{"role": "user", "content": "What's 1 + 1?"}],
 )
 
+_CONNECTION_CHAT_MESSAGES: Final = [{"role": "user", "content": "test from litellm"}]
+
 
 def _multipart_parts(request: Request) -> tuple[Message, ...]:
     envelope: Final = f"content-type: {request.headers['content-type']}\r\n\r\n".encode() + request.body
@@ -904,20 +906,12 @@ def _health_connection_response(
         else:
             body: Final = JSON_OBJECT.validate_json(request.body)
             if request.target == "/v1/chat/completions":
-                assert body in (
-                    {
-                        "model": model,
-                        "messages": _HEALTH_CHAT_MESSAGES[0],
-                        "max_tokens": 16,
-                        **({"temperature": expected_temperature} if expected_temperature is not None else {}),
-                    },
-                    {
-                        "model": model,
-                        "messages": _HEALTH_CHAT_MESSAGES[1],
-                        "max_tokens": 16,
-                        **({"temperature": expected_temperature} if expected_temperature is not None else {}),
-                    },
-                ), request.body.decode()
+                assert body == {
+                    "model": model,
+                    "messages": _CONNECTION_CHAT_MESSAGES,
+                    "max_tokens": 16,
+                    **({"temperature": expected_temperature} if expected_temperature is not None else {}),
+                }, request.body.decode()
             elif request.target == "/v1/embeddings":
                 assert body == {
                     "model": model,
@@ -928,24 +922,16 @@ def _health_connection_response(
             elif request.target == "/v1/responses":
                 assert body == {
                     "model": model,
-                    "input": "test from litellm",
+                    "input": [{"role": "user", "content": [{"type": "input_text", "text": "test from litellm"}]}],
                     "max_output_tokens": 16,
                 }, request.body.decode()
             else:
-                assert body in (
-                    {
-                        "model": model,
-                        "messages": _HEALTH_CHAT_MESSAGES[0],
-                        "max_tokens": 16,
-                        "stream": False,
-                    },
-                    {
-                        "model": model,
-                        "messages": _HEALTH_CHAT_MESSAGES[1],
-                        "max_tokens": 16,
-                        "stream": False,
-                    },
-                ), request.body.decode()
+                assert body == {
+                    "model": model,
+                    "messages": _CONNECTION_CHAT_MESSAGES,
+                    "max_tokens": 16,
+                    "stream": False,
+                }, request.body.decode()
     if request.target == "/v1/messages":
         assert request.headers["x-api-key"] == "synthetic-health-credential", request.headers
         assert request.headers["anthropic-version"] == "2023-06-01", request.headers
@@ -1048,20 +1034,12 @@ def test_health_test_connection_modes_use_stored_credentials_and_reject_environm
             assert submitted_requests[0].headers["authorization"] == "Bearer synthetic-health-credential", (
                 submitted.text
             )
-            assert JSON_OBJECT.validate_json(submitted_requests[0].body) in (
-                {
-                    "model": configured_provider_model,
-                    "messages": _HEALTH_CHAT_MESSAGES[0],
-                    "max_tokens": 16,
-                    "temperature": 0.2,
-                },
-                {
-                    "model": configured_provider_model,
-                    "messages": _HEALTH_CHAT_MESSAGES[1],
-                    "max_tokens": 16,
-                    "temperature": 0.2,
-                },
-            ), submitted.text
+            assert JSON_OBJECT.validate_json(submitted_requests[0].body) == {
+                "model": configured_provider_model,
+                "messages": _CONNECTION_CHAT_MESSAGES,
+                "max_tokens": 16,
+                "temperature": 0.2,
+            }, submitted.text
             assert configured_wire.drain() == ()
 
             rejected: Final = gateway.request(
@@ -1156,19 +1134,11 @@ def test_health_test_connection_uses_model_info_id_for_duplicate_provider_models
                 requests_a[0].target,
                 requests_a[0].headers["authorization"],
                 JSON_OBJECT.validate_json(requests_a[0].body),
-            ) in (
-                (
-                    "POST",
-                    "/v1/chat/completions",
-                    f"Bearer {api_key_a}",
-                    {"model": provider_model, "messages": _HEALTH_CHAT_MESSAGES[0], "max_tokens": 16},
-                ),
-                (
-                    "POST",
-                    "/v1/chat/completions",
-                    f"Bearer {api_key_a}",
-                    {"model": provider_model, "messages": _HEALTH_CHAT_MESSAGES[1], "max_tokens": 16},
-                ),
+            ) == (
+                "POST",
+                "/v1/chat/completions",
+                f"Bearer {api_key_a}",
+                {"model": provider_model, "messages": _CONNECTION_CHAT_MESSAGES, "max_tokens": 16},
             ), requests_a[0].body.decode()
             assert wire_b.drain() == ()
 
@@ -1189,19 +1159,11 @@ def test_health_test_connection_uses_model_info_id_for_duplicate_provider_models
                 requests_b[0].target,
                 requests_b[0].headers["authorization"],
                 JSON_OBJECT.validate_json(requests_b[0].body),
-            ) in (
-                (
-                    "POST",
-                    "/v1/chat/completions",
-                    f"Bearer {api_key_b}",
-                    {"model": provider_model, "messages": _HEALTH_CHAT_MESSAGES[0], "max_tokens": 16},
-                ),
-                (
-                    "POST",
-                    "/v1/chat/completions",
-                    f"Bearer {api_key_b}",
-                    {"model": provider_model, "messages": _HEALTH_CHAT_MESSAGES[1], "max_tokens": 16},
-                ),
+            ) == (
+                "POST",
+                "/v1/chat/completions",
+                f"Bearer {api_key_b}",
+                {"model": provider_model, "messages": _CONNECTION_CHAT_MESSAGES, "max_tokens": 16},
             ), requests_b[0].body.decode()
             assert wire_a.drain() == ()
 
@@ -1217,10 +1179,6 @@ def test_health_test_connection_uses_model_info_id_for_duplicate_provider_models
 def test_health_test_connection_non_chat_modes_do_not_receive_chat_max_tokens(
     gateway: Gateway, mode: str, expected_path: str
 ) -> None:
-    pytest.skip(
-        "BUG: /health/test_connection sends chat max_tokens 16 to embedding, "
-        "image_generation and audio_transcription probes"
-    )
     with gateway.scenario() as scenario:
         provider_model: Final = f"health-{mode}-{uuid.uuid4().hex[:8]}"
         model: Final = f"openai/{provider_model}"
