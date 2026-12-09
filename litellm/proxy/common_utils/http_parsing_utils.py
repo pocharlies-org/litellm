@@ -408,9 +408,7 @@ async def read_request_body(request: Request | None, *, uncapped_form_fields: bo
         elif kind == "form":
             form: Final = await _read_form_data(request, uncapped_form_fields)
             form_body: Final = (
-                _transcription_form_tags(dict(form), form)
-                if _is_transcription_form(request)
-                else dict(form)
+                _transcription_form_tags(dict(form), form) if _is_transcription_form(request) else dict(form)
             )
             raw_metadata: Final = form_body.get("metadata")
             parsed_body = (
