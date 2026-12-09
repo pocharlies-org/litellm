@@ -96,6 +96,76 @@ class TestChatGPTResponsesAPITransformation:
         assert request["input"] == [user_item]
         assert request["tools"] == [caller_tool, *codex_tools]
 
+    def test_codex_reasoning_item_drops_rejected_content(self) -> None:
+        # Codex 0.174.0 replays reasoning items carrying a `content` field the ChatGPT backend
+        # rejects as "Unknown parameter: 'input[N].content'". Reasoning semantics ride in
+        # summary/encrypted_content, so the stray content is never semantic and must be dropped.
+        reasoning_item: Final = {
+            "type": "reasoning",
+            "id": "rs_1",
+            "summary": [{"type": "summary_text", "text": "thinking"}],
+            "encrypted_content": "enc",
+            "content": "leaked reasoning text",
+        }
+        user_item: Final = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}
+        request: Final = ChatGPTResponsesAPIConfig().transform_responses_api_request(
+            model="gpt-6.2-sol",
+            input=[reasoning_item, user_item],
+            response_api_optional_request_params={},
+            litellm_params=GenericLiteLLMParams(),
+            headers={},
+        )
+        out_reasoning, out_user = request["input"]
+        assert "content" not in out_reasoning
+        assert out_reasoning["summary"] == [{"type": "summary_text", "text": "thinking"}]
+        assert out_reasoning["encrypted_content"] == "enc"
+        assert out_user == user_item
+
+    def test_codex_continuation_strips_content_from_non_message_items(self) -> None:
+        # A replayed Codex turn. Only message items carry `content` in the Responses contract;
+        # the backend 400s on it elsewhere. Tool payload lives in arguments/output, so those
+        # fields and every message must survive while the rejected content is dropped.
+        reasoning_item: Final = {
+            "type": "reasoning",
+            "id": "rs_1",
+            "summary": [{"type": "summary_text", "text": "plan"}],
+            "encrypted_content": "enc",
+            "content": "plan text",
+        }
+        assistant_item: Final = {
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": "running pwd"}],
+        }
+        call_item: Final = {
+            "type": "function_call",
+            "call_id": "c1",
+            "name": "shell",
+            "arguments": '{"cmd":"pwd"}',
+            "content": "stray",
+        }
+        result_item: Final = {
+            "type": "function_call_output",
+            "call_id": "c1",
+            "output": "/app",
+            "content": "stray",
+        }
+        user_item: Final = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "next"}]}
+        request: Final = ChatGPTResponsesAPIConfig().transform_responses_api_request(
+            model="gpt-6.2-sol",
+            input=[reasoning_item, assistant_item, call_item, result_item, user_item],
+            response_api_optional_request_params={},
+            litellm_params=GenericLiteLLMParams(),
+            headers={},
+        )
+        assert request["input"] == [
+            {k: v for k, v in reasoning_item.items() if k != "content"},
+            assistant_item,
+            {k: v for k, v in call_item.items() if k != "content"},
+            {k: v for k, v in result_item.items() if k != "content"},
+            user_item,
+        ]
+
     @pytest.mark.parametrize(
         ("requested_tier", "expected_tier"),
         [("default", "default"), ("priority", "priority"), ("fast", "priority")],

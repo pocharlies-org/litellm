@@ -128,6 +128,17 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
                 {**item, "role": "developer"} if isinstance(item, dict) and item.get("role") == "system" else item
                 for item in request["input"]
             ]
+        # Codex replays non-message items (reasoning, function_call, function_call_output) with a
+        # `content` field the ChatGPT backend rejects as "Unknown parameter: 'input[N].content'".
+        # Only message items carry content in the Responses contract; these keep their payload in
+        # summary/encrypted_content and output, so the stray content is dropped without loss.
+        if isinstance(request.get("input"), list):
+            request["input"] = [
+                {k: v for k, v in item.items() if k != "content"}
+                if isinstance(item, dict) and "role" not in item and "content" in item
+                else item
+                for item in request["input"]
+            ]
         request["store"] = False
         request["stream"] = True
         include: Final = list(request.get("include") or [])
