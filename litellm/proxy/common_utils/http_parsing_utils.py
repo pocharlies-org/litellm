@@ -744,20 +744,24 @@ def check_file_size_under_limit(
     return True
 
 
+def _merge_transcription_tags(raw: object, form: FormData, form_key: str) -> object:
+    tags: Final = tuple(
+        value for key, value in form.multi_items() if key.removesuffix("[]") == form_key and isinstance(value, str)
+    )
+    if not tags:
+        return raw
+    metadata: Final = as_str_mapping(parse_form_metadata(raw) if isinstance(raw, str) else raw)
+    if raw is not None and metadata is None:
+        return raw
+    existing: Final = as_object_list(metadata.get("tags")) if metadata is not None else None
+    return {**(metadata or {}), "tags": [*(existing or ()), *tags]}
+
+
 def _transcription_form_tags(fields: Mapping[str, object], form: FormData) -> dict[str, object]:
     result: Final = {key: value for key, value in fields.items() if key.removesuffix("[]") not in _FORM_TAG_FIELDS}
     for form_key, metadata_key in _FORM_TAG_FIELDS.items():
-        tags: Final = tuple(
-            value for key, value in form.multi_items() if key.removesuffix("[]") == form_key and isinstance(value, str)
-        )
-        if not tags:
-            continue
-        raw: Final = fields.get(metadata_key)
-        metadata: Final = as_str_mapping(parse_form_metadata(raw) if isinstance(raw, str) else raw)
-        if raw is not None and metadata is None:
-            continue
-        existing: Final = as_object_list(metadata.get("tags")) if metadata is not None else None
-        result[metadata_key] = {**(metadata or {}), "tags": [*(existing or ()), *tags]}
+        if (merged := _merge_transcription_tags(fields.get(metadata_key), form, form_key)) is not None:
+            result[metadata_key] = merged
     return result
 
 

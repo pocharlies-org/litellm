@@ -217,8 +217,7 @@ def _validate_push_notification_params(params: object) -> None:
     for field in ("pushNotificationConfig", "config"):
         if field not in params:
             continue
-        config: Final = params[field]
-        if not is_str_keyed_dict(config):
+        if not is_str_keyed_dict(config := params[field]):
             raise HTTPException(status_code=400, detail=f"{field} must be an object")
         _validate_push_notification_url_field(config)
 
