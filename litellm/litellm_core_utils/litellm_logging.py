@@ -5558,6 +5558,80 @@ class Logging(LiteLLMLoggingBaseClass):
         finally:
             self._restore_correlation_context()
 
+    async def _price_batch_for_success_logging(
+        self, result: LiteLLMBatch, fields: Mapping[str, object]
+    ) -> float | None:
+        recorded_cost: Final = self._recorded_batch_cost()
+        batch_cost: Final = recorded_cost.cost if recorded_cost else fields.get("batch_cost", None)
+        batch_usage: Final = recorded_cost.usage if recorded_cost else fields.get("batch_usage", None)
+        batch_models: Final = list(recorded_cost.models) if recorded_cost else fields.get("batch_models", None)
+        batch_successful_requests: Final = (
+            recorded_cost.successful_requests if recorded_cost else fields.get("batch_successful_requests", None)
+        )
+        batch_failed_requests: Final = (
+            recorded_cost.failed_requests if recorded_cost else fields.get("batch_failed_requests", None)
+        )
+        has_explicit_batch_data: Final = all(x is not None for x in (batch_cost, batch_usage, batch_models))
+        if has_explicit_batch_data:
+            set_hidden_param(result, "response_cost", batch_cost)
+            set_hidden_param(result, "batch_models", batch_models)
+            set_hidden_param(result, "batch_successful_requests", batch_successful_requests)
+            set_hidden_param(result, "batch_failed_requests", batch_failed_requests)
+            setattr(result, "usage", batch_usage)
+            self._attribute_batch_without_a_model(recorded_cost.models if recorded_cost else ())
+            batch_prompt_cost: Final = (
+                recorded_cost.prompt_cost if recorded_cost else fields.get("batch_prompt_cost", None)
+            )
+            batch_completion_cost: Final = (
+                recorded_cost.completion_cost if recorded_cost else fields.get("batch_completion_cost", None)
+            )
+            if (
+                isinstance(batch_prompt_cost, float)
+                and isinstance(batch_completion_cost, float)
+                and isinstance(batch_cost, float)
+            ):
+                self.set_cost_breakdown(
+                    input_cost=batch_prompt_cost,
+                    output_cost=batch_completion_cost,
+                    total_cost=batch_cost,
+                    cost_for_built_in_tools_cost_usd_dollar=0.0,
+                )
+
+            return finite_cost(batch_cost) if recorded_cost is None else None
+
+        if not batch_cost_is_final(result):
+            return None
+
+        batch_result: Final = await handle_completed_batch(
+            batch=result,
+            custom_llm_provider=self.custom_llm_provider,
+            model_name=self.get_deployment_model_for_cost(),
+            litellm_params=self.litellm_params,
+            model_info=self.get_router_deployment_model_info(),
+            vertex_location=resolve_vertex_location_for_cost(
+                custom_llm_provider=self.custom_llm_provider,
+                litellm_params=_LITELLM_PARAMS.validate_python(
+                    self.litellm_params  # pyright: ignore[reportUnknownMemberType]  # Logging.litellm_params is untyped
+                ),
+                optional_params=None,
+                model=self.get_deployment_model_for_cost() or self.model,
+            ),
+        )
+
+        set_hidden_param(result, "response_cost", batch_result.cost)
+        set_hidden_param(result, "batch_models", batch_result.models)
+        set_hidden_param(result, "batch_successful_requests", batch_result.successful_requests)
+        set_hidden_param(result, "batch_failed_requests", batch_result.failed_requests)
+        setattr(result, "usage", batch_result.usage)
+        self._attribute_batch_without_a_model(batch_result.models)
+        self.set_cost_breakdown(
+            input_cost=batch_result.prompt_cost,
+            output_cost=batch_result.completion_cost,
+            total_cost=batch_result.cost,
+            cost_for_built_in_tools_cost_usd_dollar=0.0,
+        )
+        return batch_result.cost
+
     async def _async_success_handler_body(
         self,
         result: object = None,  # heterogeneous response object; varies by call type (ANN401 ignored, see ruff-strict.toml)
@@ -5575,84 +5649,14 @@ class Logging(LiteLLMLoggingBaseClass):
         ):  # prevent double logging (non-streaming)
             return
 
-        ## CALCULATE COST FOR BATCH JOBS
-        batch_response_cost: Final[float | None]
-        if self.call_type == CallTypes.aretrieve_batch.value and isinstance(result, LiteLLMBatch):
-            if self._is_batch_poll_without_logging(result):
-                return
-
-            recorded_cost: Final = self._recorded_batch_cost()
-            batch_cost: Final = recorded_cost.cost if recorded_cost else kwargs.get("batch_cost", None)
-            batch_usage = recorded_cost.usage if recorded_cost else kwargs.get("batch_usage", None)
-            batch_models = list(recorded_cost.models) if recorded_cost else kwargs.get("batch_models", None)
-            batch_successful_requests: Final = (
-                recorded_cost.successful_requests if recorded_cost else kwargs.get("batch_successful_requests", None)
-            )
-            batch_failed_requests: Final = (
-                recorded_cost.failed_requests if recorded_cost else kwargs.get("batch_failed_requests", None)
-            )
-            has_explicit_batch_data: Final = all(x is not None for x in (batch_cost, batch_usage, batch_models))
-            should_compute_batch_data: Final = not has_explicit_batch_data and batch_cost_is_final(result)
-            if has_explicit_batch_data:
-                batch_response_cost = finite_cost(batch_cost) if recorded_cost is None else None
-                set_hidden_param(result, "response_cost", batch_cost)
-                set_hidden_param(result, "batch_models", batch_models)
-                set_hidden_param(result, "batch_successful_requests", batch_successful_requests)
-                set_hidden_param(result, "batch_failed_requests", batch_failed_requests)
-                result.usage = batch_usage
-                self._attribute_batch_without_a_model(recorded_cost.models if recorded_cost else ())
-                batch_prompt_cost: Final = (
-                    recorded_cost.prompt_cost if recorded_cost else kwargs.get("batch_prompt_cost", None)
-                )
-                batch_completion_cost: Final = (
-                    recorded_cost.completion_cost if recorded_cost else kwargs.get("batch_completion_cost", None)
-                )
-                if (
-                    isinstance(batch_prompt_cost, float)
-                    and isinstance(batch_completion_cost, float)
-                    and isinstance(batch_cost, float)
-                ):
-                    self.set_cost_breakdown(
-                        input_cost=batch_prompt_cost,
-                        output_cost=batch_completion_cost,
-                        total_cost=batch_cost,
-                        cost_for_built_in_tools_cost_usd_dollar=0.0,
-                    )
-
-            elif should_compute_batch_data:
-                batch_result: Final = await handle_completed_batch(
-                    batch=result,
-                    custom_llm_provider=self.custom_llm_provider,
-                    model_name=self.get_deployment_model_for_cost(),
-                    litellm_params=self.litellm_params,
-                    model_info=self.get_router_deployment_model_info(),
-                    vertex_location=resolve_vertex_location_for_cost(
-                        custom_llm_provider=self.custom_llm_provider,
-                        litellm_params=_LITELLM_PARAMS.validate_python(
-                            self.litellm_params  # pyright: ignore[reportUnknownMemberType]  # Logging.litellm_params is untyped
-                        ),
-                        optional_params=None,
-                        model=self.get_deployment_model_for_cost() or self.model,
-                    ),
-                )
-
-                batch_response_cost = batch_result.cost
-                set_hidden_param(result, "response_cost", batch_result.cost)
-                set_hidden_param(result, "batch_models", batch_result.models)
-                set_hidden_param(result, "batch_successful_requests", batch_result.successful_requests)
-                set_hidden_param(result, "batch_failed_requests", batch_result.failed_requests)
-                result.usage = batch_result.usage
-                self._attribute_batch_without_a_model(batch_result.models)
-                self.set_cost_breakdown(
-                    input_cost=batch_result.prompt_cost,
-                    output_cost=batch_result.completion_cost,
-                    total_cost=batch_result.cost,
-                    cost_for_built_in_tools_cost_usd_dollar=0.0,
-                )
-            else:
-                batch_response_cost = None
-        else:
-            batch_response_cost = None
+        batch: Final = (
+            result if self.call_type == CallTypes.aretrieve_batch.value and isinstance(result, LiteLLMBatch) else None
+        )
+        if batch is not None and self._is_batch_poll_without_logging(batch):
+            return
+        batch_response_cost: Final = (
+            await self._price_batch_for_success_logging(batch, kwargs) if batch is not None else None
+        )
 
         self.truncated_messages_for_logging = await truncate_base64_in_messages_async(
             StandardLoggingPayloadSetup.append_system_prompt_messages(
