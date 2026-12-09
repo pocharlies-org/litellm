@@ -12,6 +12,8 @@ import pytest
 from mcp.server.context import ServerRequestContext
 from mcp.shared.exceptions import MCPError
 from mcp.types import (
+    JSONRPCMessage,
+    JSONRPCRequest,
     ListPromptsRequest,
     ListPromptsResult,
     ListResourcesRequest,
@@ -23,6 +25,7 @@ from mcp.types import (
     PaginatedRequestParams,
     Tool,
 )
+from pydantic import TypeAdapter
 from starlette.requests import Request
 from starlette.types import Message, Receive, Scope, Send
 
@@ -46,6 +49,7 @@ from litellm.proxy.mcp_server.operations import prepare_context
 from litellm.proxy.mcp_server.scope_challenge import SCOPE_RESPONSE_KEY, OAuthScopeResponse
 from litellm.types.mcp import MCPAuth, MCPTransport
 from litellm.types.mcp_server.mcp_server_manager import MCPServer
+from tests._support.clock_loops import AutojumpClockLoop
 from tests._support.mcp_auth_profiles import tickets_server
 from tests.unit.proxy.rust_auth_stores import install_rust_auth_stores
 
@@ -651,6 +655,78 @@ async def test_failed_page_cancels_and_drains_other_upstream_requests(monkeypatc
     with pytest.raises(ValueError, match="upstream unavailable"):
         await listing(fetch)
     assert pending_closed.is_set()
+
+
+def test_gateway_tools_keeps_healthy_results_when_one_server_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    message: Final = TypeAdapter(JSONRPCMessage)
+    slow_request_started: Final = asyncio.Event()
+    monkeypatch.setattr(catalog, "MCP_TOOL_LISTING_TIMEOUT", 1.0)
+    monkeypatch.setattr("litellm.proxy.proxy_server.prisma_client", None)
+
+    async def upstream(request: httpx2.Request) -> httpx2.Response:
+        if request.method != "POST":
+            return httpx2.Response(405)
+        payload: Final = message.validate_json(request.content)
+        if not isinstance(payload, JSONRPCRequest):
+            return httpx2.Response(202)
+        if payload.method == "initialize":
+            version: Final[object] = (payload.params or {}).get("protocolVersion")
+            assert isinstance(version, str)
+            return httpx2.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": payload.id,
+                    "result": {
+                        "protocolVersion": version,
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "upstream", "version": "1"},
+                    },
+                },
+            )
+        assert payload.method == "tools/list"
+        if request.url.host == "slow.example" and not slow_request_started.is_set():
+            slow_request_started.set()
+            await asyncio.sleep(2)
+        return httpx2.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": payload.id,
+                "result": {"tools": [{"name": "read", "inputSchema": {"type": "object"}}], "ttlMs": 9000},
+            },
+        )
+
+    servers: Final = tuple(
+        MCPServer(
+            server_id=name,
+            name=name,
+            url=f"https://{name}.example/mcp",
+            transport=MCPTransport.http,
+            protocol_version="2025-03-26",
+        )
+        for name in ("healthy", "slow")
+    )
+    manager: Final = MCPServerManager(upstream_transport=httpx2.MockTransport(upstream))
+    for server in servers:
+        monkeypatch.setitem(manager.registry, server.server_id, server)
+    monkeypatch.setattr(mcp_operations, "global_mcp_server_manager", manager)
+    context: Final = prepare_context()
+    params: Final = PaginatedRequestParams()
+
+    with asyncio.Runner(loop_factory=AutojumpClockLoop) as runner:
+        first: Final = runner.run(
+            catalog.aggregate_gateway_tools(context, params, servers, {}, enforce_rate_limits=False)
+        )
+        assert [tool.name for tool in first.tools] == ["healthy-read"]
+        assert first.outcomes == {"healthy": ServerListOk(tool_count=1), "slow": ServerListFault(tag="timeout")}
+        assert first.ttl_ms == 0
+
+        recovered: Final = runner.run(
+            catalog.aggregate_gateway_tools(context, params, servers, {}, enforce_rate_limits=False)
+        )
+        assert sorted(tool.name for tool in recovered.tools) == ["healthy-read", "slow-read"]
+        assert recovered.ttl_ms > 0
 
 
 @pytest.mark.asyncio

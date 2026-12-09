@@ -1033,7 +1033,11 @@ async def get_filtered_server_tools(
     use_tool_list_cache: bool = True,
 ) -> tuple[ListToolsResult, ServerOutcome]:
     """Bound each server listing while preserving its scoped auth/catalog behavior."""
-    with anyio.fail_after(MCP_TOOL_LISTING_TIMEOUT):
+    from mcp.types import ListToolsResult
+
+    from litellm.proxy.mcp_server.faults.list_outcomes import ServerListFault
+
+    with anyio.move_on_after(MCP_TOOL_LISTING_TIMEOUT):
         return await _get_filtered_server_tools_unbounded(
             server,
             context=context,
@@ -1044,6 +1048,8 @@ async def get_filtered_server_tools(
             listing_updates=listing_updates,
             use_tool_list_cache=use_tool_list_cache,
         )
+    verbose_logger.warning("MCP server %s tool listing exceeded its deadline", server.name)
+    return ListToolsResult(tools=[]), ServerListFault(tag="timeout")
 
 
 def _caller_scope(context: OperationContext, servers: Sequence[MCPServer]) -> str:
