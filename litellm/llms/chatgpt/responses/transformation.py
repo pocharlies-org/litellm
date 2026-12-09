@@ -42,6 +42,37 @@ if TYPE_CHECKING:
 
 _CHATGPT_SERVICE_TIERS: Final = {"default": "default", "priority": "priority", "fast": "priority"}
 
+# openai SDK ResponseInputItemParam members that declare no `content`; the ChatGPT backend 400s on a
+# stray one ("Unknown parameter: 'input[N].content'"), even null. Unlisted types are left untouched.
+_CONTENT_FORBIDDEN_ITEM_TYPES: Final = frozenset(
+    {
+        "apply_patch_call",
+        "apply_patch_call_output",
+        "code_interpreter_call",
+        "compaction",
+        "computer_call",
+        "computer_call_output",
+        "custom_tool_call",
+        "custom_tool_call_output",
+        "file_search_call",
+        "function_call",
+        "function_call_output",
+        "image_generation_call",
+        "item_reference",
+        "local_shell_call",
+        "local_shell_call_output",
+        "mcp_approval_request",
+        "mcp_approval_response",
+        "mcp_call",
+        "mcp_list_tools",
+        "shell_call",
+        "shell_call_output",
+        "tool_search_call",
+        "tool_search_output",
+        "web_search_call",
+    }
+)
+
 
 def _chatgpt_replay_item(item: object) -> object | None:
     if not isinstance(item, Mapping):
@@ -49,12 +80,18 @@ def _chatgpt_replay_item(item: object) -> object | None:
     fields: Final = cast(  # cast-ok: item is a Mapping after the isinstance guard
         "Mapping[str, object]", item
     )
-    if fields.get("type") != "reasoning" or not fields.get("content"):
-        return fields
-    encrypted = fields.get("encrypted_content")
-    if not isinstance(encrypted, str) or not encrypted:
-        return None
-    return {key: value for key, value in fields.items() if key != "content"}
+    item_type: Final = fields.get("type")
+    if item_type == "reasoning":
+        if not fields.get("content"):
+            return fields
+        # Reasoning replays through encrypted_content; without it the raw content is all there is to send.
+        encrypted: Final = fields.get("encrypted_content")
+        if not isinstance(encrypted, str) or not encrypted:
+            return None
+        return {key: value for key, value in fields.items() if key != "content"}
+    if item_type in _CONTENT_FORBIDDEN_ITEM_TYPES and "content" in fields:
+        return {key: value for key, value in fields.items() if key != "content"}
+    return fields
 
 
 class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
@@ -142,9 +179,6 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
                 {**item, "role": "developer"} if isinstance(item, dict) and item.get("role") == "system" else item
                 for item in request["input"]
             ]
-        # Codex replays reasoning items with a raw `content` field the ChatGPT backend rejects as
-        # "Unknown parameter: 'input[N].content'". Reasoning rides in encrypted_content/summary, so
-        # strip the raw content; a reasoning item with no encrypted_content has nothing to send.
         if isinstance(request.get("input"), list):
             request["input"] = [
                 replayed for item in request["input"] if (replayed := _chatgpt_replay_item(item)) is not None

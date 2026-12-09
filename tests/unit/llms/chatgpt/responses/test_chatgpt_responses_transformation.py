@@ -166,6 +166,98 @@ class TestChatGPTResponsesAPITransformation:
         assert request["input"] == original
         assert history == original
 
+    def test_codex_tool_history_through_proxy_hook_drops_null_content(self) -> None:
+        # Codex 0.174 rollout that hit "Unknown parameter: 'input[5].content'": the proxy's pre-call
+        # scrub sets content=None on every input item, so the tool call and its output carried it.
+        history: Final = [
+            {"type": "message", "id": "m0", "role": "developer", "content": [{"type": "input_text", "text": "rules"}]},
+            {"type": "message", "id": "m1", "role": "user", "content": [{"type": "input_text", "text": "env"}]},
+            {"type": "message", "id": "m2", "role": "user", "content": [{"type": "input_text", "text": "run pwd"}]},
+            {
+                "type": "message",
+                "id": "m3",
+                "status": "completed",
+                "role": "assistant",
+                "phase": "commentary",
+                "content": [{"type": "output_text", "text": "Running."}],
+            },
+            {
+                "type": "function_call",
+                "id": "fc_1",
+                "status": "completed",
+                "name": "exec_command",
+                "arguments": '{"cmd":"pwd"}',
+                "call_id": "c1",
+                "content": None,
+            },
+            {"type": "function_call_output", "id": "fco_1", "call_id": "c1", "output": "/workspace", "content": None},
+        ]
+        request: Final = ChatGPTResponsesAPIConfig().transform_responses_api_request(
+            model="gpt-6.2-sol",
+            input=deepcopy(history),
+            response_api_optional_request_params={},
+            litellm_params=GenericLiteLLMParams(),
+            headers={},
+        )
+        assert request["input"] == [
+            *history[:4],
+            {key: value for key, value in history[4].items() if key != "content"},
+            {key: value for key, value in history[5].items() if key != "content"},
+        ]
+
+    @pytest.mark.parametrize("stray_content", [None, "rejected", [{"type": "input_text", "text": "x"}]])
+    @pytest.mark.parametrize(
+        "item",
+        [
+            {"type": "function_call", "call_id": "c1", "name": "exec_command", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c1", "output": "/workspace"},
+            {"type": "custom_tool_call", "call_id": "c2", "name": "apply_patch", "input": "*** Begin Patch"},
+            {"type": "custom_tool_call_output", "call_id": "c2", "output": "patched"},
+            {"type": "local_shell_call_output", "id": "ls_1", "output": "ok"},
+            {"type": "computer_call_output", "call_id": "c3", "output": {"type": "computer_screenshot"}},
+            {"type": "web_search_call", "id": "ws_1", "status": "completed", "action": {"type": "search"}},
+            {"type": "mcp_call", "id": "mcp_1", "server_label": "s", "name": "search", "arguments": "{}"},
+            {"type": "mcp_list_tools", "id": "mcpl_1", "server_label": "s", "tools": []},
+            {"type": "item_reference", "id": "msg_prev"},
+        ],
+    )
+    def test_codex_content_forbidden_types_drop_only_content(
+        self, item: dict[str, object], stray_content: object
+    ) -> None:
+        request: Final = ChatGPTResponsesAPIConfig().transform_responses_api_request(
+            model="gpt-6.2-sol",
+            input=[{**item, "content": stray_content}],
+            response_api_optional_request_params={},
+            litellm_params=GenericLiteLLMParams(),
+            headers={},
+        )
+        assert request["input"] == [item]
+
+    def test_codex_message_content_is_preserved(self) -> None:
+        # Message is the content-bearing type the backend accepts, so its content must never be stripped.
+        message: Final = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}
+        request: Final = ChatGPTResponsesAPIConfig().transform_responses_api_request(
+            model="gpt-6.2-sol",
+            input=[message],
+            response_api_optional_request_params={},
+            litellm_params=GenericLiteLLMParams(),
+            headers={},
+        )
+        assert request["input"][0] == message
+
+    def test_codex_unknown_item_type_content_is_untouched(self) -> None:
+        # A type outside the known contract set is left exactly as sent, content included, so a future
+        # item type is never silently mangled by this adapter.
+        item: Final = {"type": "some_future_item", "content": "keep me"}
+        request: Final = ChatGPTResponsesAPIConfig().transform_responses_api_request(
+            model="gpt-6.2-sol",
+            input=[item],
+            response_api_optional_request_params={},
+            litellm_params=GenericLiteLLMParams(),
+            headers={},
+        )
+        assert request["input"][0] == item
+
     @pytest.mark.parametrize(
         ("requested_tier", "expected_tier"),
         [("default", "default"), ("priority", "priority"), ("fast", "priority")],
