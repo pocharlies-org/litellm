@@ -1741,13 +1741,13 @@ async def test_get_tools_for_single_server():
         _get_tools_for_single_server,
     )
 
-    # Create a mock server (pin allowlist fields; MagicMock auto-attrs are truthy)
-    mock_server = MagicMock()
-    mock_server.mcp_info = {"server_name": "zapier"}
-    mock_server.server_id = "zapier_id"
-    mock_server.alias = "zapier_alias"
-    mock_server.allowed_tools = None
-    mock_server.disallowed_tools = None
+    server: Final = MCPServer(
+        name="zapier",
+        server_id="zapier_id",
+        alias="zapier_alias",
+        transport=MCPTransport.http,
+        mcp_info={"server_name": "zapier"},
+    )
 
     # Create mock tools
     mock_tools = [
@@ -1762,11 +1762,11 @@ async def test_get_tools_for_single_server():
     with patch("litellm.proxy.mcp_server.rest_endpoints.global_mcp_server_manager") as mock_manager:
         mock_manager.get_tools_from_server = AsyncMock(return_value=mock_tools)
 
-        result = await _get_tools_for_single_server(mock_server, "Bearer test_token")
+        result = await _get_tools_for_single_server(server, "Bearer test_token")
 
         # Verify the manager was called with correct parameters
         mock_manager.get_tools_from_server.assert_called_once_with(
-            server=mock_server,
+            server=server,
             mcp_auth_header="Bearer test_token",
             extra_headers=None,
             add_prefix=False,
@@ -1797,15 +1797,13 @@ async def test_get_tools_for_single_server_applies_disallowed_tools_without_allo
         _get_tools_for_single_server,
     )
 
-    mock_server = MagicMock()
-    mock_server.mcp_info = {"server_name": "zapier"}
-    mock_server.name = "zapier"
-    mock_server.server_id = "zapier"
-    mock_server.server_name = "zapier"
-    mock_server.alias = None
-    mock_server.short_prefix = None
-    mock_server.allowed_tools = None
-    mock_server.disallowed_tools = ["send_email"]
+    server: Final = MCPServer(
+        name="zapier",
+        server_id="zapier",
+        transport=MCPTransport.http,
+        mcp_info={"server_name": "zapier"},
+        disallowed_tools=["send_email"],
+    )
 
     mock_tools = [
         MCPTool(
@@ -1823,7 +1821,7 @@ async def test_get_tools_for_single_server_applies_disallowed_tools_without_allo
     with patch("litellm.proxy.mcp_server.rest_endpoints.global_mcp_server_manager") as mock_manager:
         mock_manager.get_tools_from_server = AsyncMock(return_value=mock_tools)
 
-        result = await _get_tools_for_single_server(mock_server, "Bearer test_token")
+        result = await _get_tools_for_single_server(server, "Bearer test_token")
 
     assert [tool.name for tool in result] == ["read_email"]
 
@@ -1847,17 +1845,13 @@ async def test_rest_listing_hides_key_grants_dispatch_would_refuse():
         _get_tools_for_single_server,
     )
 
-    server_id = "3c6f6617-d23c-4f48-bfb0-f205e3b27bab"
-    mock_server = MagicMock()
-    mock_server.mcp_info = {"server_name": server_id}
-    mock_server.name = server_id
-    mock_server.server_id = server_id
-    mock_server.server_name = None
-    mock_server.alias = None
-    mock_server.short_prefix = None
-    mock_server.allowed_tools = None
-    mock_server.disallowed_tools = None
-    mock_server.tool_name_to_display_name = None
+    server_id: Final = "3c6f6617-d23c-4f48-bfb0-f205e3b27bab"
+    server: Final = MCPServer(
+        name=server_id,
+        server_id=server_id,
+        transport=MCPTransport.http,
+        mcp_info={"server_name": server_id},
+    )
 
     mock_tools = [
         MCPTool(
@@ -1877,10 +1871,10 @@ async def test_rest_listing_hides_key_grants_dispatch_would_refuse():
         ),
     ):
         mock_manager.get_tools_from_server = AsyncMock(return_value=mock_tools)
-        mock_server_manager.get_mcp_server_by_id.return_value = mock_server
+        mock_server_manager.get_mcp_server_by_id.return_value = server
 
         result = await _get_tools_for_single_server(
-            mock_server,
+            server,
             "Bearer test_token",
             user_api_key_auth=UserAPIKeyAuth(api_key="sk-test"),
         )
