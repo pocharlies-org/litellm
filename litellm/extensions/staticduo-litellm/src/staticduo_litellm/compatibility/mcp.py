@@ -13,7 +13,7 @@ from litellm._logging import verbose_logger
 from litellm.caching.in_memory_cache import InMemoryCache
 from litellm.proxy.mcp_server.auth_profile_selection import resolve_effective_servers
 from litellm.types.mcp import MCPAuth
-from staticduo_litellm.lazy.ports import AuthContext, CatalogIdentity
+from staticduo_litellm.lazy.ports import AuthContext, CatalogIdentity, CatalogServerScope
 from staticduo_litellm.lazy.schema import (
     LAZYMCP_CACHE_TTL_SECONDS,
     LAZYMCP_PERMISSION_MAP_ADAPTER,
@@ -28,18 +28,19 @@ _CACHE_JSON: Final = TypeAdapter(JsonValue)
 _CATALOG_CACHE: Final = InMemoryCache(default_ttl=LAZYMCP_CACHE_TTL_SECONDS)
 
 
-async def _usable_servers(
+async def _catalog_server_scope(
     core: CoreMCPBindings,
     user_api_key_auth: UserAPIKeyAuth | None,
     mcp_servers: Sequence[str] | None,
     client_ip: str | None,
-) -> ServerList:
+) -> CatalogServerScope:
     allowed: Final = await core._get_allowed_mcp_servers(  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
         user_api_key_auth=user_api_key_auth,
         mcp_servers=mcp_servers,
         client_ip=client_ip,
     )
-    return list((await resolve_effective_servers(allowed, user_api_key_auth, preflight_token=False)).usable)
+    resolutions: Final = await resolve_effective_servers(allowed, user_api_key_auth, preflight_token=False)
+    return CatalogServerScope(authorized=tuple(allowed), usable=resolutions.usable)
 
 
 class CoreMCPAdapter:
@@ -112,7 +113,8 @@ class CoreMCPAdapter:
         user_api_key_auth = await self.core._merge_toolset_permissions(  # rebind-ok: framework flow intentionally updates request or lifecycle state  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
             user_api_key_auth
         )
-        return await _usable_servers(self.core, user_api_key_auth, mcp_servers, client_ip)
+        scope: Final = await _catalog_server_scope(self.core, user_api_key_auth, mcp_servers, client_ip)
+        return list(scope.usable)
 
     async def server_tools(
         self,
@@ -193,13 +195,13 @@ class LegacyMCPPorts:
     def consume_listing_task(self) -> Callable[..., None]:
         return self.core._consume_lazymcp_listing_task  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
 
-    async def allowed_servers(
+    async def catalog_server_scope(
         self,
         user_api_key_auth: UserAPIKeyAuth | None,
         mcp_servers: Sequence[str] | None,
-        client_ip: str | None,
-    ) -> ServerList:
-        return await _usable_servers(self.core, user_api_key_auth, mcp_servers, client_ip)
+        client_ip: str | None = None,
+    ) -> CatalogServerScope:
+        return await _catalog_server_scope(self.core, user_api_key_auth, mcp_servers, client_ip)
 
     @property
     def catalog_entry(self) -> Callable[..., Awaitable[CatalogEntry]]:

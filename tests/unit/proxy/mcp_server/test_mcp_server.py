@@ -3345,6 +3345,44 @@ async def test_lazymcp_catalog_follows_the_current_profile_grant(monkeypatch: py
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("grants_database")
+async def test_lazymcp_discovery_keeps_the_authorized_scope_when_a_profile_is_unusable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from litellm.proxy import proxy_server
+    from litellm.proxy.mcp_server import server as mcp_server
+
+    upstream: Final = ProfileUpstream()
+    manager: Final = profile_manager(tickets_server(), upstream)
+    manager.config_mcp_servers = {**manager.config_mcp_servers, "plain": plain_server()}
+    install_profile_manager(monkeypatch, manager)
+    monkeypatch.setattr(mcp_server, "global_mcp_server_manager", manager)
+    monkeypatch.setattr(proxy_server, "prisma_client", MagicMock())
+    caller: Final = stored_caller_granted("ghost")
+
+    with patch.object(
+        mcp_server, "_prepare_mcp_server_headers", wraps=mcp_server._prepare_mcp_server_headers
+    ) as prepare:
+        async with manager.catalog.operation():
+            mcp_server.set_auth_context(caller)
+            discovery: Final = await mcp_server._lazymcp_describe({})
+            qualified: Final = await mcp_server._lazymcp_describe({"server": "plain"})
+            result: Final = await mcp_server._lazymcp_call(
+                {"server": "plain", "tool": "tool_anonymous", "arguments": {}}
+            )
+
+        assert discovery == {
+            "servers": [{"name": "plain", "description": "No description configured.", "tool_count": 1}]
+        }
+        assert qualified["server"] == "plain"
+        assert result.content == [TextContent(type="text", text="added")]
+        discovery_headers, qualified_headers, call_headers = prepare.call_args_list
+        assert {server.server_id for server in discovery_headers.kwargs["scope_servers"]} == {"plain", "tickets"}
+        assert tuple(server.server_id for server in qualified_headers.kwargs["scope_servers"]) == ("plain",)
+        assert call_headers.kwargs["scope_servers"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("grants_database")
 async def test_lazymcp_scoped_describe_checks_oauth_for_the_selected_profile(monkeypatch: pytest.MonkeyPatch) -> None:
     from litellm.proxy import proxy_server
     from litellm.proxy.mcp_server import server as mcp_server
