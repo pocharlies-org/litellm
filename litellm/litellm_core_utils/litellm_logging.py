@@ -4292,6 +4292,7 @@ class Logging(LiteLLMLoggingBaseClass):
         end_time: datetime.datetime,
         build_logging_payload: bool = True,
         publish_logging_payload: bool = True,
+        batch_response_cost: float | None = None,
     ) -> StandardLoggingPayload | None:
         """Resolve hidden params, compute response cost, and emit the standard logging payload."""
         self._surface_response_headers_from_result(logging_result)
@@ -4319,6 +4320,9 @@ class Logging(LiteLLMLoggingBaseClass):
             self._add_failed_attempts_spend(_billed_usage(logging_result))
         elif self._uses_memory_luna_pricing():
             self.model_call_details["response_cost"] = self._response_cost_calculator(result=logging_result)
+        elif batch_response_cost is not None:
+            self.model_call_details["response_cost"] = self._recorded_response_cost(batch_response_cost)
+            self._add_failed_attempts_spend(_billed_usage(logging_result))
         elif "response_cost" in hidden_params and (
             (hidden_response_cost := subscript(hidden_params, "response_cost")) is None
             or not self.custom_pricing_for(logging_result)
@@ -4553,6 +4557,7 @@ class Logging(LiteLLMLoggingBaseClass):
         cache_hit: bool | None = None,
         standard_logging_object: StandardLoggingPayload | None = None,
         build_logging_payload: bool = True,
+        batch_response_cost: float | None = None,
     ) -> tuple[datetime.datetime, datetime.datetime, object]:
         prepared: Final = self.prepare_success_logging(
             result=result,
@@ -4562,6 +4567,7 @@ class Logging(LiteLLMLoggingBaseClass):
             standard_logging_object=standard_logging_object,
             build_logging_payload=build_logging_payload,
             publish_logging_payload=True,
+            batch_response_cost=batch_response_cost,
         )
         return prepared[0], prepared[1], prepared[2]
 
@@ -4574,6 +4580,8 @@ class Logging(LiteLLMLoggingBaseClass):
         standard_logging_object: StandardLoggingPayload | None,
         build_logging_payload: bool,
         publish_logging_payload: bool,
+        *,
+        batch_response_cost: float | None = None,
     ) -> tuple[datetime.datetime, datetime.datetime, object, StandardLoggingPayload | None]:
         try:
             self._copy_logged_provider_to_litellm_params()
@@ -4626,6 +4634,7 @@ class Logging(LiteLLMLoggingBaseClass):
                 standard_logging_object=standard_logging_object,
                 build_logging_payload=build_logging_payload,
                 publish_logging_payload=publish_logging_payload,
+                batch_response_cost=batch_response_cost,
             )
 
             result = (
@@ -4665,6 +4674,7 @@ class Logging(LiteLLMLoggingBaseClass):
         standard_logging_object: StandardLoggingPayload | None,
         build_logging_payload: bool,
         publish_logging_payload: bool,
+        batch_response_cost: float | None,
     ) -> StandardLoggingPayload | None:
         if standard_logging_object is not None:
             effective_payload: Final = (
@@ -4698,6 +4708,7 @@ class Logging(LiteLLMLoggingBaseClass):
             end_time=end_time,
             build_logging_payload=build_logging_payload,
             publish_logging_payload=publish_logging_payload,
+            batch_response_cost=batch_response_cost,
         )
 
     def _is_recognized_call_type_for_logging(
@@ -5565,6 +5576,7 @@ class Logging(LiteLLMLoggingBaseClass):
             return
 
         ## CALCULATE COST FOR BATCH JOBS
+        batch_response_cost: Final[float | None]
         if self.call_type == CallTypes.aretrieve_batch.value and isinstance(result, LiteLLMBatch):
             if self._is_batch_poll_without_logging(result):
                 return
@@ -5582,6 +5594,7 @@ class Logging(LiteLLMLoggingBaseClass):
             has_explicit_batch_data: Final = all(x is not None for x in (batch_cost, batch_usage, batch_models))
             should_compute_batch_data: Final = not has_explicit_batch_data and batch_cost_is_final(result)
             if has_explicit_batch_data:
+                batch_response_cost = finite_cost(batch_cost) if recorded_cost is None else None
                 set_hidden_param(result, "response_cost", batch_cost)
                 set_hidden_param(result, "batch_models", batch_models)
                 set_hidden_param(result, "batch_successful_requests", batch_successful_requests)
@@ -5623,6 +5636,7 @@ class Logging(LiteLLMLoggingBaseClass):
                     ),
                 )
 
+                batch_response_cost = batch_result.cost
                 set_hidden_param(result, "response_cost", batch_result.cost)
                 set_hidden_param(result, "batch_models", batch_result.models)
                 set_hidden_param(result, "batch_successful_requests", batch_result.successful_requests)
@@ -5635,6 +5649,10 @@ class Logging(LiteLLMLoggingBaseClass):
                     total_cost=batch_result.cost,
                     cost_for_built_in_tools_cost_usd_dollar=0.0,
                 )
+            else:
+                batch_response_cost = None
+        else:
+            batch_response_cost = None
 
         self.truncated_messages_for_logging = await truncate_base64_in_messages_async(
             StandardLoggingPayloadSetup.append_system_prompt_messages(
@@ -5649,6 +5667,7 @@ class Logging(LiteLLMLoggingBaseClass):
             cache_hit=cache_hit,
             standard_logging_object=kwargs.get("standard_logging_object", None),
             build_logging_payload=self.baseline_cache_context is None,
+            batch_response_cost=batch_response_cost,
         )
 
         if self.stream is not True and self.baseline_cache_context is not None:

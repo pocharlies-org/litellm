@@ -17226,6 +17226,77 @@ async def test_a_retrieve_of_an_already_charged_batch_reports_its_recorded_cost_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("complete", [True, False], ids=["priced_batch", "hidden_cost_only"])
+async def test_batch_callbacks_keep_the_aggregate_price_with_a_custom_priced_deployment(
+    monkeypatch: pytest.MonkeyPatch, complete: bool
+) -> None:
+    from litellm.types.utils import LiteLLMBatch
+
+    class CostRecorder(CustomLogger):
+        def __init__(self) -> None:
+            super().__init__()
+            self.payloads: tuple[Mapping[str, object], ...] = ()
+
+        async def async_log_success_event(
+            self, kwargs: Mapping[str, object], response_obj: object, start_time: object, end_time: object
+        ) -> None:
+            payload: Final = TypeAdapter(Mapping[str, object]).validate_python(kwargs["standard_logging_object"])
+            self.payloads = (*self.payloads, payload)
+
+    recorder: Final = CostRecorder()
+    deployment: Final = "batch-callback-custom-rates"
+    monkeypatch.setitem(
+        litellm.model_cost,
+        deployment,
+        {"input_cost_per_token": 0.001, "output_cost_per_token": 0.002, "litellm_provider": "openai"},
+    )
+    monkeypatch.setattr(litellm, "_async_success_callback", [])
+    monkeypatch.setattr(litellm, "success_callback", [])
+    logging_obj: Final = LitellmLogging(
+        model="gpt-4o-mini",
+        messages=[],
+        stream=False,
+        call_type="aretrieve_batch",
+        start_time=datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc),
+        litellm_call_id="batch-priced-callback",
+        function_id="batch-priced-callback",
+        dynamic_async_success_callbacks=[recorder],
+    )
+    logging_obj.update_environment_variables(
+        litellm_params={"metadata": {"model_info": {"id": deployment}, "response_cost": 8.0}},
+        optional_params={},
+        custom_llm_provider="openai",
+    )
+    batch: Final = LiteLLMBatch(
+        id="batch_priced",
+        completion_window="24h",
+        created_at=1,
+        endpoint="/v1/chat/completions",
+        input_file_id="file-in",
+        status="completed" if complete else "in_progress",
+        output_file_id="file-out" if complete else None,
+    )
+    batch.hidden_params = {"response_cost": 9.0}
+
+    await logging_obj.async_success_handler(
+        result=batch,
+        batch_cost=0.1 if complete else None,
+        batch_usage=Usage(prompt_tokens=100, completion_tokens=50, total_tokens=150),
+        batch_models=["gpt-4o-mini"],
+        batch_prompt_cost=0.05,
+        batch_completion_cost=0.05,
+    )
+
+    (payload,) = recorder.payloads
+    assert payload["response_cost"] == (0.1 if complete else 0.0)
+    breakdown: Final = TypeAdapter(CostBreakdown | None).validate_python(payload["cost_breakdown"])
+    costs: Final = (
+        None if breakdown is None else (breakdown["input_cost"], breakdown["output_cost"], breakdown["total_cost"])
+    )
+    assert costs == ((0.05, 0.05, 0.1) if complete else None)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("status", "output_file_id", "deferred", "charged"),
     [("in_progress", None, True, False), ("completed", "file-out", False, True)],
