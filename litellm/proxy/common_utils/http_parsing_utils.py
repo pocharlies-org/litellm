@@ -408,7 +408,7 @@ async def read_request_body(request: Request | None, *, uncapped_form_fields: bo
         elif kind == "form":
             form: Final = await _read_form_data(request, uncapped_form_fields)
             form_body: Final = (
-                _transcription_form_tags(dict(form), form) if _is_transcription_form(request) else dict(form)
+                dict(_transcription_form_tags(dict(form), form)) if _is_transcription_form(request) else dict(form)
             )
             raw_metadata: Final = form_body.get("metadata")
             parsed_body = (
@@ -757,12 +757,14 @@ def _merge_transcription_tags(raw: object, form: FormData, form_key: str) -> obj
     return {**(metadata or {}), "tags": [*(existing or ()), *tags]}
 
 
-def _transcription_form_tags(fields: Mapping[str, object], form: FormData) -> dict[str, object]:
-    result: Final = {key: value for key, value in fields.items() if key.removesuffix("[]") not in _FORM_TAG_FIELDS}
-    for form_key, metadata_key in _FORM_TAG_FIELDS.items():
-        if (merged := _merge_transcription_tags(fields.get(metadata_key), form, form_key)) is not None:
-            result[metadata_key] = merged
-    return result
+def _transcription_form_tags(fields: Mapping[str, object], form: FormData) -> Mapping[str, object]:
+    kept_fields: Final = {key: value for key, value in fields.items() if key.removesuffix("[]") not in _FORM_TAG_FIELDS}
+    merged_fields: Final = {
+        metadata_key: merged
+        for form_key, metadata_key in _FORM_TAG_FIELDS.items()
+        if (merged := _merge_transcription_tags(fields.get(metadata_key), form, form_key)) is not None
+    }
+    return MappingProxyType({**kept_fields, **merged_fields})
 
 
 async def get_form_data(request: Request) -> dict[str, Any]:
@@ -783,7 +785,7 @@ async def get_form_data(request: Request) -> dict[str, Any]:
         for key in normalized_keys
     }
     if _is_transcription_form(request):
-        return _transcription_form_tags(fields, form)
+        return dict(_transcription_form_tags(fields, form))
     return fields
 
 
