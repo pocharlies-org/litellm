@@ -112,7 +112,7 @@ TURN_GUARDRAIL_CONFIGS: Final[tuple[dict[str, JsonValue], ...]] = (
         "litellm_params": {
             "guardrail": "litellm_content_filter",
             "mode": "pre_call",
-            "default_on": False,
+            "default_on": True,
             "blocked_words": [{"keyword": BLOCKED_WORD, "action": "BLOCK"}],
         },
     },
@@ -121,7 +121,7 @@ TURN_GUARDRAIL_CONFIGS: Final[tuple[dict[str, JsonValue], ...]] = (
         "litellm_params": {
             "guardrail": "faulting_turn_check.PassthroughTurnGuardrail",
             "mode": "pre_call",
-            "default_on": False,
+            "default_on": True,
         },
     },
     {
@@ -129,7 +129,7 @@ TURN_GUARDRAIL_CONFIGS: Final[tuple[dict[str, JsonValue], ...]] = (
         "litellm_params": {
             "guardrail": "faulting_turn_check.CrashingTurnGuardrail",
             "mode": "pre_call",
-            "default_on": False,
+            "default_on": True,
         },
     },
 )
@@ -222,8 +222,14 @@ def limited(tmp_path_factory: pytest.TempPathFactory, cert: tuple[Path, Path]) -
 
 @pytest.fixture(scope="module")
 def faulting(tmp_path_factory: pytest.TempPathFactory, cert: tuple[Path, Path]) -> Iterator[Gateway]:
+    with _admitting_proxy(tmp_path_factory, cert, {}, {"faulting_turn_check": FAULTING_TURN_CHECK}) as proxy:
+        yield proxy
+
+
+@pytest.fixture(scope="module")
+def guarded(tmp_path_factory: pytest.TempPathFactory, cert: tuple[Path, Path]) -> Iterator[Gateway]:
     with _admitting_proxy(
-        tmp_path_factory, cert, {}, {"faulting_turn_check": FAULTING_TURN_CHECK}, TURN_GUARDRAIL_CONFIGS
+        tmp_path_factory, cert, {}, {"faulting_turn_check": FAULTING_TURN_CHECK}, guardrails=TURN_GUARDRAIL_CONFIGS
     ) as proxy:
         yield proxy
 
@@ -672,30 +678,29 @@ def _relay_deployment(relay: str, scenario: Scenario, cert: tuple[Path, Path]) -
 
 @pytest.mark.parametrize("relay", ("managed", "native"))
 @pytest.mark.parametrize(
-    ("guardrail", "blocked_word", "status", "error_type"),
+    ("blocked_word", "status", "error_type"),
     (
-        (TURN_GUARDRAIL, BLOCKED_WORD, 400, "invalid_request_error"),
-        (PASSTHROUGH_GUARDRAIL, PASSTHROUGH_WORD, 400, "invalid_request_error"),
-        (CRASHING_GUARDRAIL, CRASH_WORD, 500, "server_error"),
+        (BLOCKED_WORD, 400, "invalid_request_error"),
+        (PASSTHROUGH_WORD, 400, "invalid_request_error"),
+        (CRASH_WORD, 500, "server_error"),
     ),
     ids=("raising", "passthrough", "crashing"),
 )
 def test_a_turn_a_guardrail_stops_gets_an_error_frame_with_its_status_and_the_socket_serves_the_next_turn(
-    faulting: Gateway,
+    guarded: Gateway,
     cert: tuple[Path, Path],
     relay: str,
-    guardrail: str,
     blocked_word: str,
     status: int,
     error_type: str,
 ) -> None:
     """Regression: Codex ignores the guardrail's error frame without a numeric status and hangs on the open socket,
     retries a passthrough block sent as a 5xx, and should not read a crashed guardrail as a bad request."""
-    with faulting.scenario() as scenario, _relay_deployment(relay, scenario, cert) as deployment:
-        key: Final = scenario.key(models=[deployment.name], guardrails=[guardrail])
+    with guarded.scenario() as scenario, _relay_deployment(relay, scenario, cert) as deployment:
+        key: Final = scenario.key(models=[deployment.name])
 
         async def session() -> tuple[tuple[dict[str, JsonValue], ...], ...]:
-            async with _socket(faulting, key, deployment.name) as connection:
+            async with _socket(guarded, key, deployment.name) as connection:
                 return (
                     await _say(connection, deployment.name),
                     await _say(connection, deployment.name, f"{blocked_word} {uuid.uuid4().hex}"),
