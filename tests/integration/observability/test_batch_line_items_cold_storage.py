@@ -1,11 +1,8 @@
 """Finished batches write their lines to cold storage.
 
-An owned two-worker proxy lists ``s3_v2`` and ``gcs_bucket`` under ``batch_line_item_callbacks``. Once the batch-cost
-poller logs a finished batch, each sink gets the batch's lines as NDJSON part objects holding one record per line, a
-single part for these small batches. The proxy runs on its own database so the shared rig's pollers never claim these
-batches first, and accepts JWTs signed by a local key next to virtual keys. Four more owned proxies list an unsupported
-name next to ``s3_v2``, list a null list, check OAuth2 tokens against a local token info endpoint, and close a part
-after every line
+Owned two-worker proxies list ``s3_v2`` under ``batch_line_item_callbacks``. The dual-sink variants also configure
+``gcs_bucket``. Once the batch-cost poller logs a finished batch, each sink gets NDJSON part objects holding one
+record per line. Each proxy uses its own database so the shared rig's pollers never claim its batches first.
 """
 
 import json
@@ -132,6 +129,7 @@ class Rig:
     s3: ObjectSink
     gcs: ObjectSink
     signing_key: rsa.RSAPrivateKey
+    has_gcs: bool
 
 
 def _jwks_peer(signing_key: rsa.RSAPrivateKey) -> Callable[[Request], Reply]:
@@ -265,12 +263,19 @@ def _owned_rig(
             remove_environment=("DATABASE_URL_READ_REPLICA",),
             workers=2,
         ) as candidate:
-            yield Rig(candidate, database_url, s3, gcs, signing_key)
+            has_gcs: Final = isinstance(line_item_callbacks, list) and "gcs_bucket" in line_item_callbacks
+            yield Rig(candidate, database_url, s3, gcs, signing_key, has_gcs)
 
 
 @pytest.fixture(scope="module")
 def rig(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Rig]:
-    with _owned_rig(tmp_path_factory, "batch-line-items", ["s3_v2", "gcs_bucket"]) as owned:
+    with _owned_rig(tmp_path_factory, "batch-line-items", ["s3_v2"]) as owned:
+        yield owned
+
+
+@pytest.fixture(scope="module")
+def dual_sink_rig(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Rig]:
+    with _owned_rig(tmp_path_factory, "batch-line-items-dual-sink", ["s3_v2", "gcs_bucket"]) as owned:
         yield owned
 
 
@@ -292,9 +297,20 @@ def rig_with_oauth2(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Rig]:
         yield owned
 
 
+@pytest.fixture(scope="module", params=[False, True], ids=["s3", "s3_and_gcs"])
+def sinks(request: pytest.FixtureRequest) -> JsonValue:
+    return ["s3_v2", "gcs_bucket"] if request.param is True else ["s3_v2"]
+
+
 @pytest.fixture(scope="module")
-def rig_with_one_line_parts(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Rig]:
-    with _owned_rig(tmp_path_factory, "batch-line-items-parts", ["s3_v2", "gcs_bucket"], max_part_bytes=1) as owned:
+def rig_with_one_line_parts(tmp_path_factory: pytest.TempPathFactory, sinks: JsonValue) -> Iterator[Rig]:
+    with _owned_rig(tmp_path_factory, "batch-line-items-parts", sinks, max_part_bytes=1) as owned:
+        yield owned
+
+
+@pytest.fixture(scope="module")
+def completion_rig(tmp_path_factory: pytest.TempPathFactory, sinks: JsonValue) -> Iterator[Rig]:
+    with _owned_rig(tmp_path_factory, "batch-line-items-completion", sinks) as owned:
         yield owned
 
 
@@ -529,7 +545,8 @@ def _by_custom_id(records: tuple[dict[str, JsonValue], ...]) -> Mapping[JsonValu
     return MappingProxyType(keyed)
 
 
-def test_a_finished_batch_writes_every_line_with_its_request_and_result_to_s3_and_gcs(rig: Rig) -> None:
+def test_a_finished_batch_writes_every_line_with_its_request_and_result(completion_rig: Rig) -> None:
+    rig: Final = completion_rig
     lines: Final = Lines(
         inputs=(_input_line("ok-1", "first question"), _input_line("bad-1", "second question")),
         outputs=(_success_line("ok-1"),),
@@ -538,15 +555,16 @@ def test_a_finished_batch_writes_every_line_with_its_request_and_result_to_s3_an
     batch: Final = _submit(rig, lines, {})
     try:
         s3_records: Final = _written(rig.s3, _object_name(f"{S3_PREFIX}/", batch.batch_id))
-        gcs_body: Final = eventually(
-            lambda: rig.gcs.objects().get(_object_name("", batch.batch_id)), lambda body: body is not None
-        )
+        if rig.has_gcs:
+            gcs_body: Final = eventually(
+                lambda: rig.gcs.objects().get(_object_name("", batch.batch_id)), lambda body: body is not None
+            )
+            assert gcs_body is not None
+            assert _records(gcs_body) == s3_records
         spend: Final = _batch_spend(rig, batch.key)
     finally:
         delete_scenario(batch.handle)
 
-    assert gcs_body is not None
-    assert _records(gcs_body) == s3_records
     records: Final = _by_custom_id(s3_records)
     assert set(records) == {"ok-1", "bad-1"}
     hashed_key: Final = sha256(batch.key.encode()).hexdigest()
@@ -734,13 +752,14 @@ def test_a_batch_bigger_than_one_part_is_written_as_numbered_parts_holding_each_
         s3_parts: Final = tuple(
             _written(rig.s3, _object_name(f"{S3_PREFIX}/", batch.batch_id, part)) for part in range(3)
         )
-        gcs_parts: Final = tuple(_written(rig.gcs, _object_name("", batch.batch_id, part)) for part in range(3))
+        if rig.has_gcs:
+            gcs_parts: Final = tuple(_written(rig.gcs, _object_name("", batch.batch_id, part)) for part in range(3))
+            assert gcs_parts == s3_parts
     finally:
         delete_scenario(batch.handle)
 
     assert [[record["custom_id"] for record in part] for part in s3_parts] == [["part-a"], ["part-b"], ["part-c"]]
     assert [record["request"] for part in s3_parts for record in part] == list(lines.inputs)
-    assert gcs_parts == s3_parts
     assert _object_name(f"{S3_PREFIX}/", batch.batch_id, 3) not in rig.s3.objects()
 
 
@@ -789,7 +808,8 @@ def test_a_failed_batch_on_the_second_deployment_of_its_model_group_keeps_each_l
     }
 
 
-def test_a_failing_bucket_still_bills_the_batch_and_the_other_sink_keeps_its_lines(rig: Rig) -> None:
+def test_a_failing_bucket_still_bills_the_batch_and_the_other_sink_keeps_its_lines(dual_sink_rig: Rig) -> None:
+    rig: Final = dual_sink_rig
     custom_id: Final = f"sink-down-{uuid.uuid4().hex[:8]}"
     lines: Final = Lines(
         inputs=(_input_line(custom_id, "billed anyway"),), outputs=(_success_line(custom_id),), errors=()
