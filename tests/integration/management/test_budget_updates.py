@@ -125,8 +125,20 @@ def _update(gateway: Gateway, body: dict[str, JsonValue]) -> None:
     assert response.status_code == 200, response.text
 
 
+def test_model_max_budget_can_be_created_and_updated_with_enterprise(gateway: Gateway) -> None:
+    initial: Final[dict[str, JsonValue]] = {"openai/gpt-4o-mini": {"max_budget": 1.0, "budget_duration": "1d"}}
+    updated: Final[dict[str, JsonValue]] = {"openai/gpt-4o-mini": {"max_budget": 2.0, "budget_duration": "1d"}}
+    with gateway.scenario() as scenario:
+        budget_id: Final = scenario.budget(max_budget=10.0, model_max_budget=initial)
+        before: Final = _budget_row(budget_id)
+        assert before["model_max_budget"] == initial, before
+        _update(gateway, {"budget_id": budget_id, "model_max_budget": updated})
+        assert _budget_row(budget_id) == {**before, "model_max_budget": updated}
+        assert _budget_info(gateway, budget_id)["model_max_budget"] == updated
+
+
 def test_partial_update_keeps_sibling_budget_fields(gateway: Gateway) -> None:
-    model_budget: Final[dict[str, JsonValue]] = {"openai/gpt-4o-mini": {"max_budget": 1, "budget_duration": "1d"}}
+    model_budget: Final[dict[str, JsonValue]] = {"openai/gpt-4o-mini": {"max_budget": 1.0, "budget_duration": "1d"}}
     with gateway.scenario() as scenario:
         created_at: Final = datetime.now(timezone.utc)
         budget_id: Final = scenario.budget(
@@ -135,8 +147,11 @@ def test_partial_update_keeps_sibling_budget_fields(gateway: Gateway) -> None:
             tpm_limit=1000,
             rpm_limit=60,
             tpd_limit=100000,
-            model_max_budget=model_budget,
             budget_duration="30d",
+        )
+        write_rows(
+            'UPDATE "LiteLLM_BudgetTable" SET model_max_budget = %s::jsonb WHERE budget_id = %s',
+            (json.dumps(model_budget), budget_id),
         )
         creator: Final = string_value(_budget_row(budget_id)["created_by"])
         expected: Final[dict[str, JsonValue]] = {
@@ -148,7 +163,7 @@ def test_partial_update_keeps_sibling_budget_fields(gateway: Gateway) -> None:
             "tpm_limit": 1000,
             "rpm_limit": 60,
             "tpd_limit": 100000,
-            "model_max_budget": {"openai/gpt-4o-mini": {"max_budget": 1.0, "budget_duration": "1d"}},
+            "model_max_budget": model_budget,
             "model_tpm_limit": None,
             "model_rpm_limit": None,
             "budget_duration": "30d",
@@ -166,16 +181,6 @@ def test_partial_update_keeps_sibling_budget_fields(gateway: Gateway) -> None:
         before_partial: Final = datetime.now(timezone.utc)
         _update(gateway, {"budget_id": budget_id, "max_budget": 20.0})
         expected["max_budget"] = 20.0
-        _assert_budget(gateway, budget_id, expected, created_at, timedelta(days=31, minutes=5))
-
-        _update(
-            gateway,
-            {
-                "budget_id": budget_id,
-                "model_max_budget": {"openai/gpt-4o-mini": {"max_budget": 2, "budget_duration": "1d"}},
-            },
-        )
-        expected["model_max_budget"] = {"openai/gpt-4o-mini": {"max_budget": 2.0, "budget_duration": "1d"}}
         _assert_budget(gateway, budget_id, expected, created_at, timedelta(days=31, minutes=5))
 
         _update(gateway, {"budget_id": budget_id, "soft_budget": None})

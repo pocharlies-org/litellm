@@ -2803,6 +2803,40 @@ async def test_task_methods_forward_trace_header(method: str):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("container", [None, "pushNotificationConfig", "config"])
+async def test_push_notification_config_set_applies_url_policy_before_forwarding(container: str | None) -> None:
+    from fastapi import HTTPException
+
+    from litellm.proxy._types import UserAPIKeyAuth
+    from litellm.proxy.agent_endpoints import a2a_endpoints
+
+    agent: Final = _make_agent_mock()
+    agent.agent_card_params["protocolVersion"] = "0.3"
+    callback_url: Final = "https://callback.example.test/hook"
+    callback: Final = {"url": callback_url}
+    params: Final = callback if container is None else {container: callback}
+    request: Final = _make_request_mock("CreateTaskPushNotificationConfig", params)
+    auth: Final = UserAPIKeyAuth(api_key="sk-test", user_id="u1", team_id="t1")
+
+    with ExitStack() as stack:
+        for dependency in _base_patches(agent):
+            stack.enter_context(dependency)
+        validate: Final = stack.enter_context(
+            patch.object(a2a_endpoints, "validate_url", side_effect=ValueError("callback rejected"))
+        )
+        forward: Final = stack.enter_context(patch.object(a2a_endpoints, "_forward_jsonrpc"))
+
+        with pytest.raises(HTTPException) as rejection:
+            await a2a_endpoints.invoke_agent_a2a(
+                agent_id="test-agent", request=request, fastapi_response=MagicMock(), user_api_key_dict=auth
+            )
+
+    assert (rejection.value.status_code, rejection.value.detail) == (400, "callback rejected")
+    validate.assert_called_once_with(callback_url)
+    forward.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_push_notification_config_set_rejects_http_url():
     """tasks/pushNotificationConfig/set must reject non-HTTPS callback URLs to prevent SSRF."""
     from fastapi import HTTPException

@@ -2,6 +2,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from typing import Final
 
 import pytest
 
@@ -39,8 +40,9 @@ _MALFORMED_PIPELINES = [
 
 
 class _PolicyTable:
-    def __init__(self) -> None:
+    def __init__(self, guardrails: tuple[str, ...] = ()) -> None:
         self.writes: list[Mapping[str, object]] = []
+        self.guardrails = guardrails
 
     def _row(self, data: Mapping[str, object]) -> SimpleNamespace:
         pipeline = data.get("pipeline")
@@ -55,7 +57,7 @@ class _PolicyTable:
             production_at=None,
             inherit=None,
             description=None,
-            guardrails_add=data.get("guardrails_add", []),
+            guardrails_add=data.get("guardrails_add", list(self.guardrails)),
             guardrails_remove=data.get("guardrails_remove", []),
             condition=None,
             pipeline=json.loads(pipeline) if isinstance(pipeline, str) else None,
@@ -79,6 +81,23 @@ class _PolicyTable:
 
 def _prisma_client(table: _PolicyTable) -> SimpleNamespace:
     return SimpleNamespace(db=SimpleNamespace(litellm_policytable=table))
+
+
+@pytest.mark.asyncio
+async def test_publishing_updates_the_request_version_without_changing_production() -> None:
+    table: Final = _PolicyTable(("published-guard",))
+    registry: Final = PolicyRegistry()
+    registry.load_policies({"pii-policy": {"guardrails": {"add": ["production-guard"]}}})
+    client: Final = _prisma_client(table)
+    published: Final = await registry.update_version_status("policy-1", "published", client)
+
+    version: Final = registry.get_policy_by_id_for_request(published.policy_id)
+    assert version is not None
+    assert version[0] == published.policy_name
+    assert version[1].guardrails.get_add() == ["published-guard"]
+    production: Final = registry.get_policy(published.policy_name)
+    assert production is not None
+    assert production.guardrails.get_add() == ["production-guard"]
 
 
 @pytest.mark.asyncio

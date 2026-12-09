@@ -170,14 +170,20 @@ class CatalogService:
             raw_headers=raw_headers,
             client_ip=client_ip,
         )
-        allowed_servers = await self.ports.allowed_servers(  # rebind-ok: framework flow intentionally updates request or lifecycle state
+        server_scope: Final = await self.ports.catalog_server_scope(
             user_api_key_auth=effective_auth,
             mcp_servers=mcp_servers,
             client_ip=client_ip,
         )
-        allowed_scope: Final = hash_value(tuple(sorted(server.server_id for server in allowed_servers)))
-        cache_key = f"lazymcp:catalog:{snapshot.identity if snapshot is not None else 'uncaptured'}:{scope_hash}:{allowed_scope}"  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        has_user_oauth_server: Final = any(server.needs_user_oauth_token for server in allowed_servers)
+        server_scope_hash: Final = hash_value(
+            (
+                sorted(server.server_id for server in server_scope.authorized),
+                sorted((server.server_id, server.auth_profile_id or "") for server in server_scope.usable),
+            )
+        )
+        snapshot_id: Final = snapshot.identity if snapshot is not None else "uncaptured"
+        cache_key: Final = f"lazymcp:catalog:{snapshot_id}:{scope_hash}:{server_scope_hash}"
+        has_user_oauth_server: Final = any(server.needs_user_oauth_token for server in server_scope.usable)
         if not has_user_oauth_server:
             cached = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
                 await self.ports.cache_get(cache_key)
@@ -185,6 +191,7 @@ class CatalogService:
             if isinstance(cached, dict):
                 return TypeAdapter(LazyCatalog).validate_python(cached)
 
+        authorized_servers: Final = list(server_scope.authorized)
         servers: Final = list(
             await asyncio.gather(
                 *(
@@ -195,9 +202,9 @@ class CatalogService:
                         mcp_server_auth_headers=mcp_server_auth_headers,
                         oauth2_headers=oauth2_headers,
                         raw_headers=raw_headers,
-                        scope_servers=allowed_servers,
+                        scope_servers=authorized_servers,
                     )
-                    for server_item in allowed_servers
+                    for server_item in server_scope.usable
                 )
             )
         )

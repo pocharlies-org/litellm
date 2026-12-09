@@ -560,6 +560,7 @@ class PolicyRegistry:
 
             # Delete from DB
             await _policy_table(prisma_client).delete(where={"policy_id": policy_id})
+            self._policies_by_id.pop(policy_id, None)
 
             result: Final[dict[str, str]] = {"message": f"Policy {policy_id} deleted successfully"}
 
@@ -693,26 +694,13 @@ class PolicyRegistry:
             self._policies = {**self._config_policies, **db_policies}
             self._sources = {**config_sources, **db_sources}
 
-            self._policies_by_id = {}
             non_production: Final = await _policy_table(prisma_client).find_many(
                 where={"version_status": {"in": ["draft", "published"]}},
                 order={"created_at": "desc"},
             )
-            for row in non_production:
-                policy = self.parse_policy(
-                    row.policy_name,
-                    {
-                        "inherit": row.inherit,
-                        "description": row.description,
-                        "guardrails": {
-                            "add": row.guardrails_add or [],
-                            "remove": row.guardrails_remove or [],
-                        },
-                        "condition": row.condition,
-                        "pipeline": row.pipeline,
-                    },
-                )
-                self._policies_by_id[row.policy_id] = (row.policy_name, policy)
+            self._policies_by_id = {
+                row.policy_id: (row.policy_name, self._parse_policy_row(row)) for row in non_production
+            }
 
             self._initialized = True
             verbose_proxy_logger.info(
@@ -894,6 +882,18 @@ class PolicyRegistry:
             verbose_proxy_logger.exception("Error creating new version: %s", e)
             raise Exception(f"Error creating new version: {e}")
 
+    def _parse_policy_row(self, row: _PolicyRow) -> Policy:
+        return self.parse_policy(
+            row.policy_name,
+            {
+                "inherit": row.inherit,
+                "description": row.description,
+                "guardrails": {"add": row.guardrails_add or [], "remove": row.guardrails_remove or []},
+                "condition": row.condition,
+                "pipeline": row.pipeline,
+            },
+        )
+
     async def update_version_status(
         self,
         policy_id: str,
@@ -933,7 +933,7 @@ class PolicyRegistry:
             if new_status == "published":
                 if current != "draft":
                     raise Exception(f"Only draft versions can be published. Current status: '{current}'.")
-                updated = await _policy_table(prisma_client).update(
+                published: Final = await _policy_table(prisma_client).update(
                     where={"policy_id": policy_id},
                     data={
                         "version_status": "published",
@@ -942,7 +942,8 @@ class PolicyRegistry:
                         "updated_by": updated_by,
                     },
                 )
-                return _row_to_policy_db_response(updated)
+                self._policies_by_id[policy_id] = (policy_name, self._parse_policy_row(published))
+                return _row_to_policy_db_response(published)
 
             # new_status == "production"
             if current not in ("draft", "published"):
@@ -979,20 +980,8 @@ class PolicyRegistry:
 
             # Update in-memory registry: remove old production (by name), add this one
             self.remove_policy(policy_name)
-            policy: Final = self.parse_policy(
-                policy_name,
-                {
-                    "inherit": updated.inherit,
-                    "description": updated.description,
-                    "guardrails": {
-                        "add": updated.guardrails_add or [],
-                        "remove": updated.guardrails_remove or [],
-                    },
-                    "condition": updated.condition,
-                    "pipeline": updated.pipeline,
-                },
-            )
-            self.add_policy(policy_name, policy)
+            self._policies_by_id.pop(policy_id, None)
+            self.add_policy(policy_name, self._parse_policy_row(updated))
 
             return _row_to_policy_db_response(updated)
         except Exception as e:
@@ -1069,6 +1058,9 @@ class PolicyRegistry:
         """
         try:
             await _policy_table(prisma_client).delete_many(where={"policy_name": policy_name})
+            self._policies_by_id = {
+                policy_id: value for policy_id, value in self._policies_by_id.items() if value[0] != policy_name
+            }
             self.remove_policy(policy_name)
             message: Final = f"All versions of policy '{policy_name}' deleted successfully"
             if self.get_source(policy_name) == "config":

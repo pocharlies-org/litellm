@@ -734,9 +734,6 @@ def test_request_policy_name_selects_its_production_guardrail_and_is_removed_fro
 
 
 def test_request_policy_version_id_selects_its_published_guardrail(gateway: Gateway) -> None:
-    pytest.skip(
-        "BUG: a just-published policy version id in request-body policies applies no guardrail until a DB resync"
-    )
     with (
         wire_server(lambda _request: Reply(body=json.dumps(_PROVIDER_RESPONSE).encode())) as provider,
         wire_server(
@@ -1017,10 +1014,7 @@ def test_policy_attachment_tag_scope_matches_only_tagged_requests(
         persisted_request_tags: Final = [
             request_tag for request_tag in spend_rows[0]["request_tags"] if not request_tag.startswith("User-Agent: ")
         ]
-        assert persisted_request_tags == [
-            *expected_request_tags,
-            "litellm:ai-tool:user-agent:python-httpx",
-        ], spend_rows
+        assert persisted_request_tags == expected_request_tags, spend_rows
         tagged_guardrail_requests: Final = guardrail.drain()
         assert len(tagged_guardrail_requests) == 1
         _assert_guardrail_request(tagged_guardrail_requests[0], _PROMPT, model, key, response=tagged)

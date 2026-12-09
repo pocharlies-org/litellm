@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Protocol, TypeAlias
+from typing import TYPE_CHECKING, NamedTuple, Protocol, TypeAlias
 
 from mcp.types import CallToolResult
 from mcp.types import Tool as MCPTool
@@ -28,6 +28,11 @@ AuthContext: TypeAlias = tuple[
 class CatalogIdentity(Protocol):
     @property
     def identity(self) -> str: ...
+
+
+class CatalogServerScope(NamedTuple):
+    authorized: tuple[MCPServer, ...]
+    usable: tuple[MCPServer, ...]
 
 
 class MCPPorts(Protocol):
@@ -171,13 +176,12 @@ class MCPPorts(Protocol):
         arguments: dict[str, object],  # mutable-ok: framework contract requires mutable request or response containers
     ) -> CallToolResult: ...
 
-    async def allowed_servers(
+    async def catalog_server_scope(
         self,
         user_api_key_auth: UserAPIKeyAuth | None,
         mcp_servers: Sequence[str] | None,
         client_ip: str | None = None,
-    ) -> list[MCPServer]:  # mutable-ok: upstream registry API returns MCP server lists
-        ...
+    ) -> CatalogServerScope: ...
 
     def strip_known_server_prefix(self, name: str, server: MCPServer | None) -> str: ...
 

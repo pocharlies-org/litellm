@@ -1015,7 +1015,7 @@ def test_a2a_task_methods_pass_through_verbatim_and_push_callbacks_are_validated
             (
                 "https://10.0.0.1/callback",
                 "URL targets a blocked address (10.0.0.1). If this is a legitimate internal service, "
-                "add the host to `user_url_allowed_hosts` in litellm_settings.",
+                "add the host to `user_url_allowed_hosts` in general_settings.",
             ),
         ):
             for params in (
@@ -1178,11 +1178,6 @@ def test_a2a_v1_task_methods_and_extended_card_lower_to_0_3_upstream_and_answer_
 def test_a2a_v1_push_config_envelope_sent_to_a_0_3_agent_has_its_callback_validated_before_forwarding(
     gateway: Gateway,
 ) -> None:
-    pytest.skip(
-        "BUG: CreateTaskPushNotificationConfig {parent, configId, config: {url: http://169.254.169.254/...}} with "
-        "a2a-version 1.0 to an agent pinned to 0.3 returns 200 and forwards the callback unvalidated, because "
-        "validation reads only params.url and pushNotificationConfig.url and 0.3-pinned params are never lowered"
-    )
     marker: Final = "a2apush03" + uuid.uuid4().hex
 
     def upstream(request: Request) -> Reply:
@@ -1205,12 +1200,20 @@ def test_a2a_v1_push_config_envelope_sent_to_a_0_3_agent_has_its_callback_valida
                 "params": {
                     "parent": "tasks/t1",
                     "configId": "c1",
-                    "config": {"url": "http://169.254.169.254/latest/meta-data/"},
+                    "config": {"url": "mailto:qa@example.test"},
                 },
             },
         )
         assert (rejected.status_code, rejected.json()) == (
             400,
-            {"detail": "Push notification URL must use HTTPS"},
+            {
+                "jsonrpc": "2.0",
+                "id": marker,
+                "error": {
+                    "code": -32000,
+                    "message": "Push notification URL must use HTTPS",
+                    "data": {"type": "invalid_request_error", "param": None, "code": "400"},
+                },
+            },
         ), rejected.text
         assert tuple(item for item in wire.drain() if item.method == "POST") == ()

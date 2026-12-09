@@ -209,6 +209,28 @@ def _validate_push_notification_url(url: str) -> None:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 
+def _validate_push_notification_params(params: object) -> None:
+    if not is_str_keyed_dict(params):
+        raise HTTPException(status_code=400, detail="params must be an object")
+
+    _validate_push_notification_url_field(params)
+    for field in ("pushNotificationConfig", "config"):
+        if field not in params:
+            continue
+        if not is_str_keyed_dict(config := params[field]):
+            raise HTTPException(status_code=400, detail=f"{field} must be an object")
+        _validate_push_notification_url_field(config)
+
+
+def _validate_push_notification_url_field(params: Mapping[str, object]) -> None:
+    callback_url: Final = params.get("url")
+    if callback_url is None or callback_url == "":
+        return
+    if not isinstance(callback_url, str):
+        raise HTTPException(status_code=400, detail="Push notification URL must be a string")
+    _validate_push_notification_url(callback_url)
+
+
 def _caller_identity_headers(user_api_key_dict: UserAPIKeyAuth) -> Mapping[str, str]:
     """The human behind this call. An agent key acting for an invoking user forwards that user, not
     itself, so a chain of agents stays capped at what the original caller may reach."""
@@ -1167,29 +1189,10 @@ async def invoke_agent_a2a(
             task_url: Final[object] = agent_url
             if not task_url:
                 return _jsonrpc_error(request_id, -32000, f"Agent '{agent_id}' has no URL configured", 500)
+            if method == "tasks/pushNotificationConfig/set":
+                _validate_push_notification_params(params)
             if is_str_keyed_dict(params):
                 params = normalize_request_params(params, served_version, method=method)
-            if method == "tasks/pushNotificationConfig/set":
-                if not is_str_keyed_dict(params):
-                    raise HTTPException(
-                        status_code=400,
-                        detail="params must be an object",
-                    )
-                push_config: Final = params.get("pushNotificationConfig", {})
-                if not is_str_keyed_dict(push_config):
-                    raise HTTPException(
-                        status_code=400,
-                        detail="pushNotificationConfig must be an object",
-                    )
-                for callback_url in (params.get("url"), push_config.get("url")):
-                    if not callback_url:
-                        continue
-                    if not isinstance(callback_url, str):
-                        raise HTTPException(
-                            status_code=400,
-                            detail="Push notification URL must be a string",
-                        )
-                    _validate_push_notification_url(callback_url)
             forward_body: dict[str, object] = {
                 "jsonrpc": "2.0",
                 "id": request_id,

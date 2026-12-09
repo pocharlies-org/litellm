@@ -422,6 +422,20 @@ def _largest_hold(estimates: Sequence[_HoldEstimate]) -> _HoldEstimate:
     )
 
 
+def _router_can_remap_subscription_request(llm_router: Router) -> bool:
+    settings: Final = llm_router.settings()
+    default_deployment: Final = as_str_mapping(settings.default_deployment)
+    default_params: Final = as_str_mapping((default_deployment or {}).get("litellm_params"))
+    return (
+        is_anthropic_oauth_managed(settings.default_litellm_params or {})
+        or is_anthropic_oauth_managed(default_params or {})
+        or any(
+            _CACHED_VALUE.validate_python(getattr(settings, field))
+            for field in ("fallbacks", "context_window_fallbacks", "content_policy_fallbacks")
+        )
+    )
+
+
 async def _forwards_subscription_oauth(
     request: Request | None,
     model: str,
@@ -432,6 +446,8 @@ async def _forwards_subscription_oauth(
 ) -> bool:
     if request is None or not request.scope.get("headers"):
         return False
+    if route.startswith("/antigravity/code-assist/v1internal:"):
+        return True
     from litellm.llms.anthropic.common_utils import is_anthropic_oauth_key
     from litellm.proxy.litellm_pre_call_utils import (
         caller_alias_target,
@@ -476,19 +492,8 @@ async def _forwards_subscription_oauth(
         for field in ("fallbacks", "context_window_fallbacks", "content_policy_fallbacks", "models", "model_list")
     ):
         return False
-    if llm_router is not None:
-        settings: Final = llm_router.settings()
-        default_deployment: Final = as_str_mapping(settings.default_deployment)
-        default_deployment_params: Final = as_str_mapping((default_deployment or {}).get("litellm_params"))
-        if is_anthropic_oauth_managed(settings.default_litellm_params or {}) or is_anthropic_oauth_managed(
-            default_deployment_params or {}
-        ):
-            return False
-        if any(
-            _CACHED_VALUE.validate_python(getattr(settings, field))
-            for field in ("fallbacks", "context_window_fallbacks", "content_policy_fallbacks")
-        ):
-            return False
+    if llm_router is not None and _router_can_remap_subscription_request(llm_router):
+        return False
     if forwarded_anthropic_oauth_token(request.headers) is None:
         return False
     prepared_model: Final = resolve_inference_model(

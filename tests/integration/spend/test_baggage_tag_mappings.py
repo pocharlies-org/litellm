@@ -38,7 +38,6 @@ PRICED: Final[dict[str, JsonValue]] = {"input_cost_per_token": 0.01, "output_cos
 WORKER_PROBES: Final = 6
 VLLM_UPSTREAM_MODEL: Final = "baggage-model"
 PINNED_CONNECTION: Final = httpx.Limits(max_connections=1)
-AI_TOOL_TAG: Final = "litellm:ai-tool:user-agent:python-httpx"
 JSON_LIST: Final = TypeAdapter(list[JsonValue])
 GUARDRAIL_VERDICT: Final = b'{"action":"GUARDRAIL_INTERVENED","texts":["masked baggage prompt"]}'
 GUARDRAIL_PATH: Final = "/beta/litellm_basic_guardrail_api"
@@ -291,6 +290,12 @@ def mapped(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Rig]:
 
 @pytest.fixture(scope="module")
 def optional(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Rig]:
+    with _rig(tmp_path_factory, {}, tenant_required=False, workers=1) as rig:
+        yield rig
+
+
+@pytest.fixture(scope="module")
+def guardrail_tag_mode(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Rig]:
     with _rig(tmp_path_factory, {}, tenant_required=False, workers=1, tag_mode_guardrail=True) as rig:
         yield rig
 
@@ -409,7 +414,7 @@ def test_mapped_baggage_tags_reach_spend_and_callbacks_but_not_requester_metadat
         )
         assert response.status_code == 200, response.text
         assert len(mapped.provider.drain()) == 1
-        assert _spend_tags(mapped.proxy, key) == mapped_tags | {caller_tag, AI_TOOL_TAG}
+        assert _spend_tags(mapped.proxy, key) == mapped_tags | {caller_tag}
         event: Final = _logged_event(mapped.callbacks, response.headers["x-litellm-call-id"])
         assert mapped_tags <= _caller_tags(event["request_tags"]), event["request_tags"]
         requester: Final = object_value(object_value(event["metadata"]).get("requester_metadata") or {})
@@ -930,7 +935,7 @@ def test_mappings_saved_through_the_settings_endpoint_apply_on_every_worker_and_
         admitted: Final = _chat(rig, tagged_key, f"tenant={marker}", **{"User-Agent": "python-httpx/1"})
         assert admitted.status_code == 200, admitted.text
         assert len(provider.drain()) == 1
-        assert _spend_tags(proxy, tagged_key) == {f"tenant-{marker}:{marker}", AI_TOOL_TAG}
+        assert _spend_tags(proxy, tagged_key) == {f"tenant-{marker}:{marker}"}
 
         write_rows(
             'UPDATE "LiteLLM_Config" SET param_value = jsonb_set(param_value::jsonb, %s, %s::jsonb) '
@@ -1009,34 +1014,34 @@ def test_plus_sign_rule_key_matches_either_wire_spelling_but_not_both(
         response: Final = _chat(optional, key, baggage, **{"User-Agent": "python-httpx/1"})
         assert response.status_code == 200, response.text
         team_tags: Final = {optional.team_tag(value)} if maps_team else set()
-        assert _spend_tags(optional.proxy, key) == {optional.exact_tag, AI_TOOL_TAG} | team_tags
+        assert _spend_tags(optional.proxy, key) == {optional.exact_tag} | team_tags
 
 
 @pytest.mark.parametrize("deployment_tagged", [True, False], ids=["tagged_deployment", "untagged_deployment"])
 def test_serving_deployment_tag_selects_its_guardrail_mode_when_baggage_maps_the_same_tag(
-    optional: Rig, deployment_tagged: bool
+    guardrail_tag_mode: Rig, deployment_tagged: bool
 ) -> None:
-    model: Final = f"guarded-{optional.marker}" if deployment_tagged else optional.chat_model
-    with optional.proxy.scenario() as scenario:
+    model: Final = f"guarded-{guardrail_tag_mode.marker}" if deployment_tagged else guardrail_tag_mode.chat_model
+    with guardrail_tag_mode.proxy.scenario() as scenario:
         key: Final = scenario.key()
-        optional.provider.drain()
-        response: Final = _chat(optional, key, "guard=on", model=model)
+        guardrail_tag_mode.provider.drain()
+        response: Final = _chat(guardrail_tag_mode, key, "guard=on", model=model)
         assert response.status_code == 200, response.text
-        guardrail_inputs: Final = _guardrail_inputs(optional)
+        guardrail_inputs: Final = _guardrail_inputs(guardrail_tag_mode)
         assert guardrail_inputs == (("response",) if deployment_tagged else ()), guardrail_inputs
 
 
-def test_baggage_mapping_a_deployment_tag_keeps_the_team_tag_guardrail_mode_first(optional: Rig) -> None:
-    model: Final = f"guarded-pre-{optional.marker}"
-    with optional.proxy.scenario() as scenario:
-        team: Final = scenario.team(metadata={"tags": [optional.policy_tag]})
+def test_baggage_mapping_a_deployment_tag_keeps_the_team_tag_guardrail_mode_first(guardrail_tag_mode: Rig) -> None:
+    model: Final = f"guarded-pre-{guardrail_tag_mode.marker}"
+    with guardrail_tag_mode.proxy.scenario() as scenario:
+        team: Final = scenario.team(metadata={"tags": [guardrail_tag_mode.policy_tag]})
         key: Final = scenario.key(team_id=team)
-        optional.provider.drain()
-        plain: Final = _chat(optional, key, None, model=model)
-        plain_inputs: Final = _guardrail_inputs(optional)
-        response: Final = _chat(optional, key, "guard=pre", model=model)
+        guardrail_tag_mode.provider.drain()
+        plain: Final = _chat(guardrail_tag_mode, key, None, model=model)
+        plain_inputs: Final = _guardrail_inputs(guardrail_tag_mode)
+        response: Final = _chat(guardrail_tag_mode, key, "guard=pre", model=model)
         assert (plain.status_code, response.status_code) == (200, 200), (plain.text, response.text)
-        assert (plain_inputs, _guardrail_inputs(optional)) == (("response",), ("response",))
+        assert (plain_inputs, _guardrail_inputs(guardrail_tag_mode)) == (("response",), ("response",))
 
 
 @pytest.mark.parametrize("metadata", ["run-123", {"tags": "run-123"}], ids=["non_object", "string_tags"])
