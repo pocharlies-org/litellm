@@ -693,7 +693,7 @@ def test_gateway_tools_keeps_healthy_results_when_one_server_times_out(monkeypat
             json={
                 "jsonrpc": "2.0",
                 "id": payload.id,
-                "result": {"tools": [{"name": "read", "inputSchema": {"type": "object"}}], "ttlMs": 9000},
+                "result": {"tools": [{"name": "read", "inputSchema": {"type": "object"}}]},
             },
         )
 
@@ -726,7 +726,7 @@ def test_gateway_tools_keeps_healthy_results_when_one_server_times_out(monkeypat
             catalog.aggregate_gateway_tools(context, params, servers, {}, enforce_rate_limits=False)
         )
         assert sorted(tool.name for tool in recovered.tools) == ["healthy-read", "slow-read"]
-        assert recovered.ttl_ms > 0
+        assert recovered.outcomes == {"healthy": ServerListOk(tool_count=1), "slow": ServerListOk(tool_count=1)}
 
 
 @pytest.mark.asyncio
