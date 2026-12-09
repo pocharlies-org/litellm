@@ -1206,6 +1206,14 @@ def test_a2a_v1_push_config_envelope_sent_to_a_0_3_agent_has_its_callback_valida
         )
         assert (rejected.status_code, rejected.json()) == (
             400,
-            {"detail": "Push notification URL must use HTTPS"},
+            {
+                "jsonrpc": "2.0",
+                "id": marker,
+                "error": {
+                    "code": -32000,
+                    "message": "Push notification URL must use HTTPS",
+                    "data": {"type": "invalid_request_error", "param": None, "code": "400"},
+                },
+            },
         ), rejected.text
         assert tuple(item for item in wire.drain() if item.method == "POST") == ()
