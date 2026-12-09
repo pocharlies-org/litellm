@@ -7,6 +7,7 @@ Source: litellm/llms/chatgpt/responses/transformation.py
 import base64
 import json
 from collections.abc import Generator
+from copy import deepcopy
 from pathlib import Path
 from typing import Final
 from unittest.mock import MagicMock, patch
@@ -121,50 +122,49 @@ class TestChatGPTResponsesAPITransformation:
         assert out_reasoning["encrypted_content"] == "enc"
         assert out_user == user_item
 
-    def test_codex_continuation_strips_content_from_non_message_items(self) -> None:
-        # A replayed Codex turn. Only message items carry `content` in the Responses contract;
-        # the backend 400s on it elsewhere. Tool payload lives in arguments/output, so those
-        # fields and every message must survive while the rejected content is dropped.
-        reasoning_item: Final = {
-            "type": "reasoning",
-            "id": "rs_1",
-            "summary": [{"type": "summary_text", "text": "plan"}],
-            "encrypted_content": "enc",
-            "content": "plan text",
-        }
-        assistant_item: Final = {
-            "type": "message",
-            "role": "assistant",
-            "content": [{"type": "output_text", "text": "running pwd"}],
-        }
-        call_item: Final = {
-            "type": "function_call",
-            "call_id": "c1",
-            "name": "shell",
-            "arguments": '{"cmd":"pwd"}',
-            "content": "stray",
-        }
-        result_item: Final = {
-            "type": "function_call_output",
-            "call_id": "c1",
-            "output": "/app",
-            "content": "stray",
-        }
-        user_item: Final = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "next"}]}
+    def test_codex_continuation_drops_unencryptable_reasoning_and_preserves_history(self) -> None:
+        # A replayed Codex turn: the reasoning item carries raw `content` but no usable
+        # encrypted_content, so it is dropped; every message and tool item is preserved verbatim.
+        history: Final = [
+            {"role": "user", "content": "Update the script"},
+            {
+                "type": "reasoning",
+                "id": "rs_1",
+                "summary": [],
+                "content": [{"type": "reasoning_text", "text": "Inspect then patch."}],
+                "encrypted_content": None,
+            },
+            {"type": "function_call", "call_id": "c1", "name": "exec_command", "arguments": '{"cmd":"pwd"}'},
+            {"type": "function_call_output", "call_id": "c1", "output": "/workspace"},
+            {"role": "assistant", "content": [{"type": "output_text", "text": "Patched."}]},
+        ]
+        original: Final = deepcopy(history)
         request: Final = ChatGPTResponsesAPIConfig().transform_responses_api_request(
             model="gpt-6.2-sol",
-            input=[reasoning_item, assistant_item, call_item, result_item, user_item],
+            input=history,
             response_api_optional_request_params={},
             litellm_params=GenericLiteLLMParams(),
             headers={},
         )
-        assert request["input"] == [
-            {k: v for k, v in reasoning_item.items() if k != "content"},
-            assistant_item,
-            {k: v for k, v in call_item.items() if k != "content"},
-            {k: v for k, v in result_item.items() if k != "content"},
-            user_item,
+        assert request["input"] == [original[0], *original[2:]]
+        assert history == original
+
+    @pytest.mark.parametrize("content_fields", [{}, {"content": []}])
+    def test_codex_reasoning_without_raw_content_unchanged(self, content_fields: dict) -> None:
+        # A reasoning item with no raw content (absent or empty) is passed through untouched.
+        history: Final = [
+            {"type": "reasoning", "id": "rs_native", "summary": [], "encrypted_content": "native", **content_fields}
         ]
+        original: Final = deepcopy(history)
+        request: Final = ChatGPTResponsesAPIConfig().transform_responses_api_request(
+            model="gpt-6.2-sol",
+            input=history,
+            response_api_optional_request_params={},
+            litellm_params=GenericLiteLLMParams(),
+            headers={},
+        )
+        assert request["input"] == original
+        assert history == original
 
     @pytest.mark.parametrize(
         ("requested_tier", "expected_tier"),

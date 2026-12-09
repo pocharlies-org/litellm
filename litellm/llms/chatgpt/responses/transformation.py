@@ -43,6 +43,20 @@ if TYPE_CHECKING:
 _CHATGPT_SERVICE_TIERS: Final = {"default": "default", "priority": "priority", "fast": "priority"}
 
 
+def _chatgpt_replay_item(item: object) -> object | None:
+    if not isinstance(item, Mapping):
+        return item
+    fields: Final = cast(  # cast-ok: item is a Mapping after the isinstance guard
+        "Mapping[str, object]", item
+    )
+    if fields.get("type") != "reasoning" or not fields.get("content"):
+        return fields
+    encrypted = fields.get("encrypted_content")
+    if not isinstance(encrypted, str) or not encrypted:
+        return None
+    return {key: value for key, value in fields.items() if key != "content"}
+
+
 class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
     def __init__(self, authenticator: Authenticator | None = None) -> None:
         super().__init__()
@@ -128,16 +142,12 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
                 {**item, "role": "developer"} if isinstance(item, dict) and item.get("role") == "system" else item
                 for item in request["input"]
             ]
-        # Codex replays non-message items (reasoning, function_call, function_call_output) with a
-        # `content` field the ChatGPT backend rejects as "Unknown parameter: 'input[N].content'".
-        # Only message items carry content in the Responses contract; these keep their payload in
-        # summary/encrypted_content and output, so the stray content is dropped without loss.
+        # Codex replays reasoning items with a raw `content` field the ChatGPT backend rejects as
+        # "Unknown parameter: 'input[N].content'". Reasoning rides in encrypted_content/summary, so
+        # strip the raw content; a reasoning item with no encrypted_content has nothing to send.
         if isinstance(request.get("input"), list):
             request["input"] = [
-                {k: v for k, v in item.items() if k != "content"}
-                if isinstance(item, dict) and "role" not in item and "content" in item
-                else item
-                for item in request["input"]
+                replayed for item in request["input"] if (replayed := _chatgpt_replay_item(item)) is not None
             ]
         request["store"] = False
         request["stream"] = True
