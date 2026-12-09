@@ -175,7 +175,9 @@ class CatalogService:
             mcp_servers=mcp_servers,
             client_ip=client_ip,
         )
-        allowed_scope: Final = hash_value(tuple(sorted(server.server_id for server in allowed_servers)))
+        allowed_scope: Final = hash_value(
+            tuple(sorted((server.server_id, server.auth_profile_id or "") for server in allowed_servers))
+        )
         cache_key = f"lazymcp:catalog:{snapshot.identity if snapshot is not None else 'uncaptured'}:{scope_hash}:{allowed_scope}"  # rebind-ok: framework flow intentionally updates request or lifecycle state
         has_user_oauth_server: Final = any(server.needs_user_oauth_token for server in allowed_servers)
         if not has_user_oauth_server:

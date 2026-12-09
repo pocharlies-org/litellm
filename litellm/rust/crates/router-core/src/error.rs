@@ -525,12 +525,15 @@ impl AttemptError {
 
     /// No retry can clear the failure: a failed agentic follow-up reruns every paid round, a
     /// request alone over every deployment's tpm limit (`RequestOverDeploymentTpmError`) stays
-    /// over it, and a follow-up whose earlier turns cannot be found stays unanswerable. Queue
-    /// rejections, requests invalid as sent, and exhausted Codex capacity also end the fallback walk.
+    /// over it, a follow-up whose earlier turns cannot be found stays unanswerable, and an image
+    /// request answered without an image is billed. An image request can still fall back.
+    /// Queue rejections, requests invalid as sent, and exhausted Codex capacity end the fallback walk.
     pub fn ends_retries(&self) -> bool {
         self.agentic_followup
             || self.is_a("RequestOverDeploymentTpmError")
             || self.is_a("UnresolvablePreviousResponseError")
+            || self.is_a("ImageRefusalError")
+            || self.is_a("UnservedImageError")
             || self.invalid_as_sent()
             || self.queue_rejected()
             || self.codex_capacity()

@@ -1481,6 +1481,7 @@ impl<H: RouterHost> Call<'_, H> {
         };
         match ran {
             Ok(output) => {
+                let tpm_tokens = deployment.tpm_tokens(output.total_tokens, output.cached_tokens);
                 if !output.deferred {
                     checks
                         .settle(
@@ -1488,6 +1489,7 @@ impl<H: RouterHost> Call<'_, H> {
                             Settled::LoggedUsage {
                                 deployment: &deployment,
                                 total_tokens: output.total_tokens,
+                                tpm_tokens,
                             },
                             self.core.clock.now(),
                         )
@@ -1516,7 +1518,7 @@ impl<H: RouterHost> Call<'_, H> {
                 };
                 let recorded = match (output.deferred, tracks) {
                     (true, true) => {
-                        let tokens = output.total_tokens as f64;
+                        let tokens = tpm_tokens as f64;
                         self.health()
                             .add_usage(&deployment, None, tokens, 1.0)
                             .await
@@ -1525,7 +1527,7 @@ impl<H: RouterHost> Call<'_, H> {
                     (true, false) => Ok(()),
                     (false, _) => {
                         self.health()
-                            .record_success(callbacks, &deployment, output.total_tokens, tracks)
+                            .record_success(callbacks, &deployment, tpm_tokens, tracks)
                             .await
                     }
                 };
@@ -1848,6 +1850,7 @@ impl<H: RouterHost> Call<'_, H> {
                     Settled::LoggedUsage {
                         deployment,
                         total_tokens: u64::from(failure.billed_response_tokens),
+                        tpm_tokens: u64::from(failure.billed_response_tokens),
                     },
                     self.core.clock.now(),
                 )

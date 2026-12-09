@@ -81,6 +81,7 @@ from litellm.proxy.common_utils.user_api_key_cache import (
     NO_TEAM_MEMBERSHIP_SENTINEL,
     UserApiKeyCache,
 )
+from litellm.proxy.deps.database import get_database
 from litellm.proxy.hooks.model_max_budget_limiter import (
     PROXY_VirtualKeyModelMaxBudgetLimiter,
     model_budget_spend_cache_key,
@@ -95,6 +96,7 @@ from litellm.redis.stores.auth_cache import AuthObject
 from litellm.redis.stores.connection import connect
 from litellm.redis.stores.spend_counters import SpendCounterStore
 from litellm.repositories import rust_database
+from litellm.repositories.database import Database
 from litellm.rust_bridge._rust import RustTeamMembershipRepository
 from litellm.types.semantic_cache import SemanticCacheParams
 from litellm.types.videos.utils import encode_video_id_with_provider
@@ -2114,6 +2116,8 @@ async def test_customer_headers_follow_authenticated_policy(
             assert (auth.team_id, auth.customer_hierarchy) == (
                 None if credential == "jwt-admin" else "header-team", None,
             )
+            if credential == "introspection":
+                assert auth.api_key == hash_token(bearer)
         else:
             with pytest.raises(ProxyException) as rejected:
                 await user_api_key_auth(request=request, api_key=f"Bearer {bearer}")
@@ -7810,9 +7814,12 @@ async def test_burst_against_a_stalled_db_fails_fast_with_503_and_turns_readines
 
     app.include_router(health_endpoints.router)
     app.add_exception_handler(ProxyException, _proxy_server_mod.openai_exception_handler)
+    prisma = _StalledKeyLookupPrisma()
+    database = Database(prisma=prisma, native=None)  # pyright: ignore[reportArgumentType]  # stand-in Prisma client
+    app.dependency_overrides[get_database] = lambda: database
 
     install_rust_auth_stores(monkeypatch, RustAuthStores(key=_StalledKeyStore()))
-    attrs = {**_proxy_attrs_for_db_lookup(), "prisma_client": _StalledKeyLookupPrisma()}
+    attrs = {**_proxy_attrs_for_db_lookup(), "prisma_client": prisma}
     originals = {a: getattr(_proxy_server_mod, a, None) for a in attrs}
     health_endpoints.db_health_cache = {"status": "unknown", "last_updated": datetime.now() - timedelta(seconds=60)}
     db_lookup_stall_tracker.clear()
