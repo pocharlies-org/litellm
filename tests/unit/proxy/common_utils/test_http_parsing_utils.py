@@ -379,6 +379,29 @@ async def test_form_data_parsing():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("path", ("/v1/audio/transcriptions", "/audio/transcriptions"))
+@pytest.mark.parametrize("field", ("metadata", "litellm_metadata"))
+async def test_transcription_form_tags_match_in_admission_and_dispatch(path: str, field: str) -> None:
+    body: Final = (
+        f"model=whisper-1&{field}=%7B%22tags%22%3A%5B%22json-tag%22%5D%7D&"
+        f"{field}%5Btags%5D=first&{field}%5Btags%5D%5B%5D=second&known_speaker_names%5B%5D=alice"
+    ).encode()
+    request: Final = _starlette_request(body, "application/x-www-form-urlencoded", path=path)
+    metadata: Final = {"tags": ["json-tag", "first", "second"]}
+
+    assert await read_request_body(request) == {
+        "model": "whisper-1",
+        field: metadata,
+        "known_speaker_names[]": "alice",
+    }
+    assert await get_form_data(request) == {
+        "model": "whisper-1",
+        field: metadata,
+        "known_speaker_names": ["alice"],
+    }
+
+
+@pytest.mark.asyncio
 async def test_form_data_with_json_metadata():
     """
     Test that form data with a JSON-encoded metadata field is correctly parsed.
