@@ -734,9 +734,6 @@ def test_request_policy_name_selects_its_production_guardrail_and_is_removed_fro
 
 
 def test_request_policy_version_id_selects_its_published_guardrail(gateway: Gateway) -> None:
-    pytest.skip(
-        "BUG: a just-published policy version id in request-body policies applies no guardrail until a DB resync"
-    )
     with (
         wire_server(lambda _request: Reply(body=json.dumps(_PROVIDER_RESPONSE).encode())) as provider,
         wire_server(
