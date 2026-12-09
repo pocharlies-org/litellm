@@ -476,10 +476,6 @@ def test_audio_transcription_forwards_plain_response_format_to_upstream(gateway:
 def test_audio_transcription_plain_response_format_returns_the_raw_transcript(
     gateway: Gateway, response_format: str
 ) -> None:
-    pytest.skip(
-        "BUG: response_format=text/srt/vtt transcriptions return application/json "
-        '{"text": ...} instead of the raw transcript, so the OpenAI SDK returns a JSON string as the transcript'
-    )
     wav: Final = _WAV_BYTES + uuid.uuid4().bytes
 
     def respond(request: Request) -> Reply:
@@ -554,10 +550,6 @@ def test_audio_transcription_applies_json_string_litellm_metadata_without_forwar
 
 @pytest.mark.parametrize("metadata_field", ("metadata", "litellm_metadata"))
 def test_audio_transcription_consumes_bracketed_form_metadata_tags(gateway: Gateway, metadata_field: str) -> None:
-    pytest.skip(
-        "BUG: multipart metadata[tags]/litellm_metadata[tags] on /v1/audio/transcriptions reaches the upstream "
-        "as an extra text part and the tag never lands in LiteLLM_SpendLogs.request_tags"
-    )
     tag: Final = f"audio-metadata-{uuid.uuid4().hex}"
     wav: Final = _WAV_BYTES + uuid.uuid4().bytes
 
@@ -626,10 +618,6 @@ def test_audio_transcription_refuses_a_bracketed_identity_form_key_before_the_up
 
 
 def test_audio_transcription_preserves_the_client_file_content_type(gateway: Gateway) -> None:
-    pytest.skip(
-        "BUG: the proxy discards the client's file part content type and re-derives it from the filename, "
-        "so file=('recording', ..., 'audio/wav') reaches the upstream as application/octet-stream"
-    )
     wav: Final = _WAV_BYTES + uuid.uuid4().bytes
 
     def respond(request: Request) -> Reply:

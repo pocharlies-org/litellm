@@ -24,7 +24,7 @@ from litellm.constants import (
     OPENSEARCH_PASS_THROUGH_ROUTE_PREFIX,
 )
 from litellm.integrations.otel.runtime import phase_event
-from litellm.litellm_core_utils.core_helpers import as_object_list, has_attributes, require_attributes
+from litellm.litellm_core_utils.core_helpers import as_object_list, as_str_mapping, has_attributes, require_attributes
 from litellm.proxy._types import ProxyException
 from litellm.proxy.common_utils.callback_utils import (
     get_metadata_variable_name_from_kwargs,
@@ -37,6 +37,8 @@ _FORM_CONTENT_TYPES: Final[frozenset[str]] = frozenset({"application/x-www-form-
 _BINARY_CONTENT_TYPES: Final[frozenset[str]] = frozenset({"application/x-protobuf", "application/protobuf"})
 FORM_JSON_PART: Final = "request"
 _FORM_JSON_PART_ROUTES: Final[frozenset[str]] = frozenset({"/v1/systemone", "/systemone"})
+_TRANSCRIPTION_FORM_ROUTES: Final = frozenset({"/v1/audio/transcriptions", "/audio/transcriptions"})
+_FORM_TAG_FIELDS: Final = MappingProxyType({"metadata[tags]": "metadata", "litellm_metadata[tags]": "litellm_metadata"})
 
 _ANNOTATION_QUALIFIERS: Final[frozenset[object]] = frozenset({Annotated, NotRequired, ReadOnly, Required})
 _DECODED_JSON: Final = TypeAdapter(object)
@@ -308,6 +310,10 @@ def route_takes_form_json_part(route: str) -> bool:
     return route in _FORM_JSON_PART_ROUTES
 
 
+def _is_transcription_form(request: Request) -> bool:
+    return isinstance(request.scope.get("path"), str) and get_route_path(request.scope) in _TRANSCRIPTION_FORM_ROUTES
+
+
 def is_otlp_trace_request(request: HTTPConnection) -> bool:
     if request.scope.get("type") != "http":
         return False
@@ -400,7 +406,12 @@ async def read_request_body(request: Request | None, *, uncapped_form_fields: bo
             binary_body: Final = await _receive_body(request)
             parsed_body = _parse_binary_body(binary_body)
         elif kind == "form":
-            form_body: Final[dict[str, object]] = dict(await _read_form_data(request, uncapped_form_fields))
+            form: Final = await _read_form_data(request, uncapped_form_fields)
+            form_body: Final = (
+                _transcription_form_tags(dict(form), form)
+                if _is_transcription_form(request)
+                else dict(form)
+            )
             raw_metadata: Final = form_body.get("metadata")
             parsed_body = (
                 {**form_body, "metadata": parse_form_metadata(raw_metadata)}
@@ -735,6 +746,23 @@ def check_file_size_under_limit(
     return True
 
 
+def _transcription_form_tags(fields: Mapping[str, object], form: FormData) -> dict[str, object]:
+    result: Final = {key: value for key, value in fields.items() if key.removesuffix("[]") not in _FORM_TAG_FIELDS}
+    for form_key, metadata_key in _FORM_TAG_FIELDS.items():
+        tags: Final = tuple(
+            value for key, value in form.multi_items() if key.removesuffix("[]") == form_key and isinstance(value, str)
+        )
+        if not tags:
+            continue
+        raw: Final = fields.get(metadata_key)
+        metadata: Final = as_str_mapping(parse_form_metadata(raw) if isinstance(raw, str) else raw)
+        if raw is not None and metadata is None:
+            continue
+        existing: Final = as_object_list(metadata.get("tags")) if metadata is not None else None
+        result[metadata_key] = {**(metadata or {}), "tags": [*(existing or ()), *tags]}
+    return result
+
+
 async def get_form_data(request: Request) -> dict[str, Any]:
     """
     Read form data from request
@@ -746,12 +774,15 @@ async def get_form_data(request: Request) -> dict[str, Any]:
     array_keys: Final = frozenset(key[:-2] for key, _ in form_items if key.endswith("[]"))
     normalized_items: Final = tuple((key.removesuffix("[]"), value) for key, value in form_items)
     normalized_keys: Final = tuple(dict.fromkeys(key for key, _ in normalized_items))
-    return {
+    fields: Final = {
         key: [value for item_key, value in normalized_items if item_key == key]
         if key in array_keys
         else next(value for item_key, value in reversed(normalized_items) if item_key == key)
         for key in normalized_keys
     }
+    if _is_transcription_form(request):
+        return _transcription_form_tags(fields, form)
+    return fields
 
 
 async def convert_upload_files_to_file_data(

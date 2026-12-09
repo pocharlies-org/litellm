@@ -4,7 +4,6 @@ import enum
 import gc
 import importlib
 import inspect
-import io
 import itertools
 import logging
 import os
@@ -14326,30 +14325,20 @@ async def audio_transcriptions(
         )
 
         file_content: Final = await file.read()
-        file_object: Final = io.BytesIO(file_content)
-        file_object.name = file.filename
-        data["file"] = file_object
+        data["file"] = (file.filename, file_content, file.content_type)
 
-        try:
-            ### CALL HOOKS ### - modify incoming data / reject request before calling the model
-            data = await proxy_logging_obj.pre_call_hook(
-                user_api_key_dict=user_api_key_dict,
-                data=data,
-                call_type="transcription",
-            )
-
-            ## ROUTE TO CORRECT ENDPOINT ##
-            llm_call: Final = await route_request(
-                data=data,
-                route_type="atranscription",
-                llm_router=llm_router,
-                user_model=user_model,
-            )
-            response: Final = _UNTYPED_VALUE.validate_python(await llm_call)
-        except Exception as e:
-            raise e
-        finally:
-            file_object.close()  # close the file read in by io library
+        data = await proxy_logging_obj.pre_call_hook(
+            user_api_key_dict=user_api_key_dict,
+            data=data,
+            call_type="transcription",
+        )
+        llm_call: Final = await route_request(
+            data=data,
+            route_type="atranscription",
+            llm_router=llm_router,
+            user_model=user_model,
+        )
+        response: Final = _UNTYPED_VALUE.validate_python(await llm_call)
 
         ### ALERTING ###
         asyncio.create_task(proxy_logging_obj.update_request_status(litellm_call_id=litellm_call_id, status="success"))
