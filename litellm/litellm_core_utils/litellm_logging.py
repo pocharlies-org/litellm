@@ -5577,9 +5577,8 @@ class Logging(LiteLLMLoggingBaseClass):
             set_hidden_param(result, "batch_models", batch_models)
             set_hidden_param(result, "batch_successful_requests", batch_successful_requests)
             set_hidden_param(result, "batch_failed_requests", batch_failed_requests)
-            result.usage = cast(
-                Usage, batch_usage
-            )  # cast-ok: callback usage is caller-provided; rebind-ok: populate the response's batch usage for logging
+            callback_usage: Final = cast(Usage, batch_usage)  # cast-ok: callback usage is caller-provided
+            result.usage = callback_usage  # rebind-ok: populate the response's batch usage for logging
             self._attribute_batch_without_a_model(recorded_cost.models if recorded_cost else ())
             batch_prompt_cost: Final = (
                 recorded_cost.prompt_cost if recorded_cost else fields.get("batch_prompt_cost", None)
