@@ -516,7 +516,7 @@ async def _forwards_subscription_oauth(
             is_anthropic_oauth_managed(deployment["litellm_params"])
             or _uses_operator_oauth(deployment["litellm_params"])
             or declared_provider(
-                deployment["litellm_params"]["model"], deployment["litellm_params"].get("custom_llm_provider")
+                deployment["litellm_params"].get("model"), deployment["litellm_params"].get("custom_llm_provider")
             )
             != "anthropic"
             for deployment in deployments
