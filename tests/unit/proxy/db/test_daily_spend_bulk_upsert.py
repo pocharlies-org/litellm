@@ -150,6 +150,21 @@ def test_non_tag_tables_carry_no_request_id_column():
     assert '"user_id"' in sql
 
 
+def test_team_writes_preserve_legacy_dimensions_and_route_new_rows_to_empty_dimensions():
+    table = DAILY_SPEND_TABLES["team"]
+    base = {**tag_txn(), "team_id": "team-a"}
+    legacy = {**base, "user_id": "member", "ai_tool": "tool", "spend": 0.75}
+    new = {**base, "spend": 0.25}
+    explicit_empty = {**base, "user_id": "", "ai_tool": "", "spend": 0.5}
+    merged = merge_by_conflict_key(table, (legacy, new, explicit_empty))
+    assert len(merged) == 2
+    by_dimensions = {(key[1], key[2]): row["spend"] for key, row in merged}
+    assert by_dimensions == {("", ""): 0.75, ("member", "tool"): 0.75}
+    statement, params = build_bulk_upsert(table, merged)
+    assert 'ON CONFLICT ("team_id", "user_id", "ai_tool", "date", "api_key", "model", ' in statement
+    assert params[1:4] == ("team-a", "", "")
+
+
 class _RecordingDb:
     def __init__(self) -> None:
         self.statements: list[tuple[str, tuple[object, ...]]] = []

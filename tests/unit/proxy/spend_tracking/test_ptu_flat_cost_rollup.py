@@ -248,6 +248,7 @@ async def test_rollup_writes_sentinel_row_with_hourly_cost():
         "team_id_date_api_key_model_custom_llm_provider_mcp_namespaced_tool_name_endpoint_user_id_ai_tool"
     ]
     assert keyed["model"] == "m1"
+    assert keyed["user_id"] == keyed["ai_tool"] == ""
 
 
 @pytest.mark.asyncio
@@ -784,7 +785,9 @@ class _FakeSentinelTable:
         """The batch delete of a deployment day's rows. Every clause is honoured and an unexpected
         one fails, so a dropped scope cannot pass silently."""
         assert set(where) == {"date", "api_key", "model"}
-        doomed = [k for k in self.rows if k[1] == where["date"] and k[2] == where["api_key"] and k[3] == where["model"]]
+        doomed = [
+            k for k in self.rows if k[1] == where["date"] and k[2] == where["api_key"] and k[3] == where["model"]
+        ]
         for k in doomed:
             del self.rows[k]
 
