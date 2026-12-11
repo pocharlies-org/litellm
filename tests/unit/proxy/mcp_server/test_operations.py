@@ -1443,6 +1443,42 @@ async def test_bare_tool_name_without_a_single_server_scope_is_still_unresolved_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("client_ip", "expected"),
+    (("10.0.0.7", frozenset({"public", "internal"})), ("192.0.2.41", frozenset({"public"}))),
+)
+async def test_authorized_mcp_call_receives_visible_servers(
+    monkeypatch: pytest.MonkeyPatch, client_ip: str, expected: frozenset[str]
+) -> None:
+    manager: Final = MCPServerManager()
+    servers: Final = (
+        MCPServer(server_id="public", name="public", transport=MCPTransport.http, available_on_public_internet=True),
+        MCPServer(
+            server_id="internal", name="internal", transport=MCPTransport.http, available_on_public_internet=False
+        ),
+    )
+    manager.config_mcp_servers = {server.server_id: server for server in servers}
+    install_profile_manager(monkeypatch, manager)
+    monkeypatch.setattr(proxy_server, "general_settings", {"mcp_internal_ip_ranges": ["10.0.0.0/8"]})
+    monkeypatch.setattr(litellm, "public_mcp_servers", [])
+    monkeypatch.setattr(
+        manager, "get_allowed_mcp_servers", AsyncMock(return_value=[server.server_id for server in servers])
+    )
+    caller: Final = UserAPIKeyAuth(api_key="test-key")
+    result: Final = CallToolResult(content=[TextContent(type="text", text="ok")], isError=False)
+    dispatch: Final = AsyncMock(return_value=result)
+    monkeypatch.setattr(operations, "execute_mcp_tool", dispatch)
+
+    visible: Final = await operations._get_allowed_mcp_servers(caller, None, client_ip=client_ip)
+    assert frozenset(server.server_id for server in visible) == expected
+    assert (
+        await operations.call_mcp_tool(name="public-read", arguments={}, user_api_key_auth=caller, client_ip=client_ip)
+        == result
+    )
+    assert frozenset(server.server_id for server in dispatch.await_args.kwargs["allowed_mcp_servers"]) == expected
+
+
+@pytest.mark.asyncio
 async def test_tools_call_pre_call_check_enforces_mcp_server_rpm() -> None:
     from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
 

@@ -3461,23 +3461,10 @@ async def call_mcp_tool(
         if arguments is None:
             raise HTTPException(status_code=400, detail="Request arguments are required")
 
-        ## CHECK IF USER IS ALLOWED TO CALL THIS TOOL
-        allowed_mcp_server_ids: Final = await global_mcp_server_manager.get_allowed_mcp_servers(
+        allowed_mcp_servers: Final = await _get_allowed_mcp_servers(
             user_api_key_auth=user_api_key_auth,
-        )
-
-        allowed_mcp_servers: list[MCPServer] = []
-        for allowed_mcp_server_id in allowed_mcp_server_ids:
-            allowed_server = global_mcp_server_manager.get_mcp_server_by_id(allowed_mcp_server_id)
-            if allowed_server is not None:
-                # Same request-time oauth2_flow backstop the listing path applies,
-                # so a null-flow M2M-shape row is treated as M2M on tool calls too.
-                allowed_server = MCPServerManager.resolve_oauth2_flow_for_request(allowed_server)
-                allowed_mcp_servers.append(allowed_server)
-
-        allowed_mcp_servers = await _get_allowed_mcp_servers_from_mcp_server_names(
             mcp_servers=mcp_servers,
-            allowed_mcp_servers=allowed_mcp_servers,
+            client_ip=client_ip,
         )
         if mcp_servers and not allowed_mcp_servers:
             await raise_denied_scoped_mcp_access(

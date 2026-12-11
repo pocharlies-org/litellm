@@ -7592,6 +7592,25 @@ class TestMCPUserEnvVarsAccessControl:
         assert exc.value.status_code == 403
 
 
+@pytest.mark.parametrize("value", ["archive", [42], {"archive": True}])
+def test_disallowed_tools_rejects_invalid_policy(value: object) -> None:
+    for model in (NewMCPServerRequest, UpdateMCPServerRequest):
+        with pytest.raises(ValidationError, match="disallowed_tools"):
+            model.model_validate({"server_id": "documents", "disallowed_tools": value})
+
+
+def test_disallowed_tools_temporary_and_virtual_key_views() -> None:
+    policy: Final = ["archive"]
+    payload: Final = NewMCPServerRequest(
+        server_name="documents", transport=MCPTransport.http, url="https://example.com/mcp", disallowed_tools=policy
+    )
+    record: Final = mgmt_endpoints._build_temporary_mcp_server_record(payload, "owner", "documents")
+    assert record.disallowed_tools == policy
+    sanitized: Final = mgmt_endpoints._sanitize_mcp_server_for_virtual_key(record)
+    assert sanitized.disallowed_tools == []
+    assert record.disallowed_tools == policy
+
+
 def test_oauth2_flow_accepted_on_create_request():
     """NewMCPServerRequest carries oauth2_flow through to the persisted dict."""
     from litellm.proxy.mcp_server.db import _prepare_mcp_server_data
@@ -10647,7 +10666,11 @@ class TestMCPServerResolutionCharacterization:
 
         server_id: Final = "bound_oauth_status"
         binding: Final = MCPOAuthIdentityBinding(
-            mode=mode, issuer="https://idp.example.com", audiences=["litellm"], principal_claim="sub", caller_field="user_id"
+            mode=mode,
+            issuer="https://idp.example.com",
+            audiences=["litellm"],
+            principal_claim="sub",
+            caller_field="user_id",
         )
         server: Final = MCPServer(
             server_id=server_id,

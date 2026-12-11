@@ -889,6 +889,7 @@ if MCP_AVAILABLE:
         sanitized.args = []
         sanitized.extra_headers = []
         sanitized.allowed_tools = []
+        sanitized.disallowed_tools = []
         sanitized.mcp_access_groups = []
         sanitized.teams = []
         sanitized.env_vars = None
@@ -1085,6 +1086,7 @@ if MCP_AVAILABLE:
             teams=[],
             mcp_access_groups=payload.mcp_access_groups,
             allowed_tools=payload.allowed_tools or [],
+            disallowed_tools=payload.disallowed_tools or [],
             extra_headers=payload.extra_headers or [],
             mcp_info=payload.mcp_info,
             static_headers=payload.static_headers,

@@ -1539,6 +1539,7 @@ class NewMCPServerRequest(LiteLLMPydanticObjectBase):
     mcp_info: MCPInfo | None = None
     mcp_access_groups: list[str] = Field(default_factory=list)
     allowed_tools: list[str] | None = None
+    disallowed_tools: list[str] | None = None
     tool_name_to_display_name: dict[str, str] | None = None
     tool_name_to_description: dict[str, str] | None = None
     extra_headers: list[str] | None = None
@@ -1661,6 +1662,7 @@ class UpdateMCPServerRequest(LiteLLMPydanticObjectBase):
     mcp_info: MCPInfo | None = None
     mcp_access_groups: list[str] = Field(default_factory=list)
     allowed_tools: list[str] | None = None
+    disallowed_tools: list[str] | None = None
     tool_name_to_display_name: dict[str, str] | None = None
     tool_name_to_description: dict[str, str] | None = None
     extra_headers: list[str] | None = None

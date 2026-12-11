@@ -29259,6 +29259,8 @@ export interface components {
             delegate_auth_to_upstream: boolean;
             /** Description */
             description?: string | null;
+            /** Disallowed Tools */
+            disallowed_tools?: string[] | null;
             /** Env */
             env?: {
                 [key: string]: string;
@@ -40427,6 +40429,8 @@ export interface components {
             delegate_auth_to_upstream: boolean;
             /** Description */
             description?: string | null;
+            /** Disallowed Tools */
+            disallowed_tools?: string[];
             /** Env */
             env?: {
                 [key: string]: string;
@@ -45166,6 +45170,8 @@ export interface components {
             delegate_auth_to_upstream: boolean;
             /** Description */
             description?: string | null;
+            /** Disallowed Tools */
+            disallowed_tools?: string[] | null;
             /** Env */
             env?: {
                 [key: string]: string;
@@ -56557,6 +56563,8 @@ export interface components {
             delegate_auth_to_upstream: boolean;
             /** Description */
             description?: string | null;
+            /** Disallowed Tools */
+            disallowed_tools?: string[] | null;
             /** Env */
             env?: {
                 [key: string]: string;

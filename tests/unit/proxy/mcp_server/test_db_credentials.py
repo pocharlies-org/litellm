@@ -505,6 +505,7 @@ def _prisma_map_row(data: dict[str, object], quoted: bool = False) -> "PrismaMCP
             "transport": "http",
             "mcp_access_groups": [],
             "allowed_tools": [],
+            "disallowed_tools": [],
             "extra_headers": [],
             "args": [],
             "allow_all_keys": False,
@@ -535,6 +536,45 @@ class _MapTable:
 
     async def find_many(self, where: object = None) -> "list[PrismaMCPServer]":
         return [_prisma_map_row(row, self.quoted) for row in self.rows.values()]
+
+
+@pytest.mark.asyncio
+async def test_disallowed_tools_policy_round_trips_through_database() -> None:
+    from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
+
+    table: Final = _MapTable()
+    prisma: Final = SimpleNamespace(db=SimpleNamespace(litellm_mcpservertable=table))
+    policy: Final = ["archive", "documents-edit"]
+    create: Final = NewMCPServerRequest(
+        server_id="documents",
+        transport=MCPTransport.http,
+        url="https://example.com/mcp",
+        disallowed_tools=policy,
+    )
+    created: Final = await create_mcp_server(prisma, create, touched_by="test")
+    assert table.rows["documents"]["disallowed_tools"] == policy
+    assert created.disallowed_tools == policy
+
+    replacement: Final = ["archive", "publish"]
+    updated: Final = await update_mcp_server(
+        prisma, UpdateMCPServerRequest(server_id="documents", disallowed_tools=replacement), touched_by="test"
+    )
+    unchanged: Final = await update_mcp_server(prisma, UpdateMCPServerRequest(server_id="documents"), touched_by="test")
+    assert (
+        updated.disallowed_tools
+        == unchanged.disallowed_tools
+        == table.rows["documents"]["disallowed_tools"]
+        == replacement
+    )
+    manager: Final = MCPServerManager()
+    runtime: Final = await manager.build_mcp_server_from_table(unchanged, credentials_are_encrypted=False)
+    assert runtime.disallowed_tools == replacement
+    assert manager.build_mcp_server_table(runtime).disallowed_tools == replacement
+
+    cleared: Final = await update_mcp_server(
+        prisma, UpdateMCPServerRequest(server_id="documents", disallowed_tools=None), touched_by="test"
+    )
+    assert cleared.disallowed_tools == table.rows["documents"]["disallowed_tools"] == []
 
 
 @pytest.mark.asyncio
