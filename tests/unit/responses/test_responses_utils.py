@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 import respx
+from pydantic import ValidationError
 
 import litellm
 from litellm.cost.shared.utils import generic_cost_per_token
@@ -414,6 +415,19 @@ class TestResponseAPILoggingUtils:
         assert result.prompt_tokens == 15
         assert result.completion_tokens == 25
         assert result.total_tokens == 40  # 15 + 25
+
+    @pytest.mark.parametrize(
+        ("input_tokens", "output_tokens"),
+        (("15", "25"), (15, "25"), (15.0, 25.0)),
+        ids=("str", "int_and_str", "float"),
+    )
+    def test_transform_response_api_usage_does_not_sum_non_int_token_counts(
+        self, input_tokens: object, output_tokens: object
+    ) -> None:
+        usage: Final = {"input_tokens": input_tokens, "output_tokens": output_tokens, "total_tokens": None}
+
+        with pytest.raises(ValidationError, match="total_tokens"):
+            ResponseAPILoggingUtils.transform_response_api_usage_to_chat_usage(usage)
 
     def test_video_output_tokens_keep_their_own_detail_instead_of_counting_as_text(self) -> None:
         """Gemini Live Avatar bills video output at its own rate, so the tokens must not fold into text."""

@@ -1555,31 +1555,11 @@ class ResponseAPILoggingUtils:
             usage_input = ResponseAPILoggingUtils._normalize_chat_usage_to_response_api_usage(  # rebind-ok: framework flow intentionally updates request or lifecycle state
                 usage_input
             )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            total_tokens = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                usage_input.get(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                    "total_tokens"
-                )
-            )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            if total_tokens is None:
-                input_tokens = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                    usage_input.get(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                        "input_tokens"
-                    )
-                )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                output_tokens = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                    usage_input.get(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                        "output_tokens"
-                    )
-                )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                if input_tokens is not None and output_tokens is not None:
-                    total_tokens = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                        input_tokens + output_tokens
-                    )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                    usage_input[  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                        "total_tokens"
-                    ] = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                        total_tokens  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                    )
+            if usage_input.get("total_tokens") is None:
+                input_tokens: Final = usage_input.get("input_tokens")
+                output_tokens: Final = usage_input.get("output_tokens")
+                if isinstance(input_tokens, int) and isinstance(output_tokens, int):
+                    usage_input["total_tokens"] = input_tokens + output_tokens
             response_api_usage = ResponseAPIUsage(**usage_input)
         else:
             response_api_usage = usage_input
