@@ -3144,11 +3144,6 @@
    "target": "core"
   },
   {
-   "path": "tests/unit/responses/test_responses_websocket_all_providers.py",
-   "capability": "responses_sse",
-   "target": "core"
-  },
-  {
    "path": "tests/unit/responses/test_streaming_iterator.py",
    "capability": "responses_sse",
    "target": "core"

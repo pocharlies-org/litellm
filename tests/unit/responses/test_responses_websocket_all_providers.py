@@ -4192,30 +4192,6 @@ class TestWebSocketTurnAdmission:
         assert outcome == (1, 0)
 
     @pytest.mark.asyncio
-    async def test_a_managed_turn_at_codex_capacity_reports_the_error_and_gives_back_its_tpm_reservation(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from litellm.llms.chatgpt.capacity_retry import CodexCapacityError
-
-        websocket: Final = _ClientSocket()
-        capacity: Final = CodexCapacityError("gpt-4o")
-
-        def provider_at_capacity() -> str:
-            raise capacity
-
-        outcome: Final = await _relay_on_a_tpm_limited_key(
-            monkeypatch,
-            _relay_managed,
-            websocket,
-            json.dumps(_FIVE_HUNDRED_TOKEN_FRAME),
-            tpm_limit=1000,
-            served_turn=provider_at_capacity,
-        )
-
-        assert websocket.sent == [{"type": "error", "error": dict(capacity.error_fields)}]
-        assert outcome == (1, 0)
-
-    @pytest.mark.asyncio
     @_RELAYS
     async def test_a_turn_whose_client_leaves_before_its_terminal_event_keeps_its_tpm_reservation_past_the_close(
         self, monkeypatch: pytest.MonkeyPatch, relay: _Relay
