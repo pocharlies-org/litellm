@@ -2659,11 +2659,6 @@
    "target": "upstream"
   },
   {
-   "path": "tests/unit/proxy/auth/test_route_checks.py",
-   "capability": "auth_management",
-   "target": "upstream"
-  },
-  {
    "path": "tests/unit/proxy/auth/test_user_api_key_auth.py",
    "capability": "auth_management",
    "target": "upstream"
@@ -2692,11 +2687,6 @@
    "path": "tests/unit/proxy/common_utils/test_http_parsing_utils.py",
    "capability": "core_hubs",
    "target": "core"
-  },
-  {
-   "path": "tests/unit/proxy/common_utils/test_reset_budget_job.py",
-   "capability": "cost_accounting",
-   "target": "upstream"
   },
   {
    "path": "tests/unit/proxy/control_plane/common/test_tracing.py",
@@ -2784,11 +2774,6 @@
    "target": "upstream"
   },
   {
-   "path": "tests/unit/proxy/hooks/test_parallel_request_limiter_v3.py",
-   "capability": "cost_accounting",
-   "target": "upstream"
-  },
-  {
    "path": "tests/unit/proxy/hooks/test_parallel_request_limiter_v3_native.py",
    "capability": "cost_accounting",
    "target": "upstream"
@@ -2800,11 +2785,6 @@
   },
   {
    "path": "tests/unit/proxy/management_endpoints/test_cache_settings_endpoints.py",
-   "capability": "auth_management",
-   "target": "upstream"
-  },
-  {
-   "path": "tests/unit/proxy/management_endpoints/test_internal_user_endpoints.py",
    "capability": "auth_management",
    "target": "upstream"
   },
@@ -2830,11 +2810,6 @@
   },
   {
    "path": "tests/unit/proxy/management_endpoints/test_team_endpoints.py",
-   "capability": "auth_management",
-   "target": "upstream"
-  },
-  {
-   "path": "tests/unit/proxy/management_endpoints/test_ui_sso.py",
    "capability": "auth_management",
    "target": "upstream"
   },
@@ -3107,11 +3082,6 @@
    "path": "tests/unit/proxy/test_proxy_token_counter.py",
    "capability": "provider_fixes",
    "target": "upstream"
-  },
-  {
-   "path": "tests/unit/proxy/test_proxy_utils_model_creation_and_error_logging.py",
-   "capability": "core_hubs",
-   "target": "core"
   },
   {
    "path": "tests/unit/proxy/test_tools_allowlist_enforcement.py",
