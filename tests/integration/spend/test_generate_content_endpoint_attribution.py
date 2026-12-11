@@ -190,7 +190,7 @@ def _upstream(request: Request) -> Reply:
         return Reply(status=500, body=_UPSTREAM_ERROR)
     if path.endswith("/complete"):
         return Reply(body=_chat_reply())
-    if path.endswith(":streamGenerateContent"):
+    if path.endswith((":streamGenerateContent", "/stream-generate")):
         return _sse(_GEMINI_FRAMES, fault)
     if path.endswith((":generateContent", "/generate")):
         return Reply(body=json.dumps(_GEMINI_REPLY).encode())
@@ -335,6 +335,10 @@ def _assert_one_failure(gateway: Gateway, tenant: _Tenant, label: str) -> None:
     _assert_matches_rows(metrics, rows)
 
 
+def _sse_payloads(body: bytes) -> list[JsonValue]:
+    return [json.loads(event.removeprefix(b"data: ")) for event in body.split(b"\n\n") if event.strip()]
+
+
 def _paths(wire: Wire) -> tuple[str, ...]:
     return tuple(urlsplit(request.target).path for request in wire.drain())
 
@@ -440,6 +444,23 @@ def test_custom_provider_generate_content_lands_under_the_label(
         assert _paths(provider_rig.wire) == (upstream_path,)
 
 
+def test_custom_provider_native_stream_relays_its_frames_and_bills_its_usage(provider_rig: _Rig) -> None:
+    provider_rig.wire.drain()
+    with provider_rig.gateway.scenario() as scenario:
+        tenant: Final = _tenant(scenario, "studio-native")
+        response: Final = _generate(provider_rig.gateway, "studio-native", tenant.key, True)
+        assert response.status_code == 200, response.text
+        assert _sse_payloads(response.content) == _sse_payloads(b"".join(_GEMINI_FRAMES)), response.text
+        metrics: Final = _only_under(provider_rig.gateway, tenant.team, _STREAM_LABEL)
+        assert (metrics.api_requests, metrics.successful_requests, metrics.failed_requests) == (1, 1, 0), metrics
+        assert (metrics.prompt_tokens, metrics.completion_tokens) == (
+            _GEMINI_USAGE["promptTokenCount"],
+            _GEMINI_USAGE["candidatesTokenCount"],
+        ), metrics
+        _assert_matches_rows(metrics, _spend_rows(provider_rig.gateway, tenant.key))
+        assert _paths(provider_rig.wire) == ("/stream-generate",)
+
+
 @_STREAMS
 @pytest.mark.parametrize(
     ("primary", "fallback"),
@@ -531,14 +552,17 @@ def test_label_survives_accounting_settings(accounting_rig: _Rig, backend: _Back
 
 @_EACH_PREFIX
 @_STREAMS
-def test_non_gemini_spend_row_keeps_the_acompletion_call_type(gateway: Gateway, stream: bool, prefix: str) -> None:
+def test_non_gemini_spend_row_records_the_adapted_call_type(gateway: Gateway, stream: bool, prefix: str) -> None:
     with wire_server(_upstream) as wire, gateway.scenario() as scenario:
         model: Final = _deployment(scenario, wire, _NON_GEMINI)
         tenant: Final = _tenant(scenario, model)
         response: Final = _generate(gateway, model, tenant.key, stream, prefix=prefix)
         assert response.status_code == 200, response.text
         rows: Final = _spend_rows(gateway, tenant.key)
-        assert rows[0]["call_type"] == "acompletion", rows
+        assert rows[0]["call_type"] == ("acompletion" if stream else "agenerate_content"), rows
+        metrics: Final = _only_under(gateway, tenant.team, _label(stream))
+        _assert_usage(metrics, _NON_GEMINI.usage())
+        _assert_matches_rows(metrics, rows)
 
 
 @_STREAMS

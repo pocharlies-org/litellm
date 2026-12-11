@@ -745,6 +745,43 @@ async def test_aggregated_pages_preserve_timezone_adjusted_days_guardrails_and_t
 
 
 @pytest.mark.asyncio
+async def test_team_activity_retains_legacy_dimensions_when_new_spend_accumulates() -> None:
+    from litellm.proxy.db.daily_spend_bulk_upsert import DAILY_SPEND_TABLES, build_bulk_upsert, merge_by_conflict_key
+
+    async with _daily_activity_database() as database:
+        await database.execute_raw(
+            'CREATE UNIQUE INDEX "team_dimensions" ON "LiteLLM_DailyTeamSpend" '
+            '(team_id, date, api_key, model, custom_llm_provider, mcp_namespaced_tool_name, endpoint, user_id, ai_tool)'
+        )
+        table: Final = DAILY_SPEND_TABLES["team"]
+        base: Final = {
+            "team_id": "legacy-team",
+            "date": "2026-06-01",
+            "api_key": "legacy-key",
+            "model": "model",
+            "model_group": "model",
+            "custom_llm_provider": "provider",
+            "mcp_namespaced_tool_name": "",
+            "endpoint": "/v1/responses",
+            "api_requests": 1,
+        }
+        legacy: Final = ({**base, "user_id": "member-a", "ai_tool": "tool", "spend": 0.75},)
+        current: Final = ({**base, "spend": 0.25},)
+        for transactions in (legacy, current, current):
+            statement, values = build_bulk_upsert(table, merge_by_conflict_key(table, transactions))
+            await database.execute_raw(statement, *values)
+        rows: Final = await database.litellm_dailyteamspend.find_many(where={"team_id": "legacy-team"})
+        assert {(row.user_id, row.ai_tool, row.spend, row.api_requests) for row in rows} == {
+            ("member-a", "tool", 0.75, 1),
+            ("", "", 0.5, 2),
+        }
+        scope: Final = _scope(DailyActivityTable.TEAM, "team_id", "legacy-team")
+        aggregate: Final = await _repository(database).aggregated(scope, include_entity_breakdown=True, api_key_limit=3)
+        (total,) = tuple(row for row in aggregate.grouping_rows if row.group_level == 127)
+        assert (total.spend, total.api_requests, aggregate.distinct_api_keys) == (1.25, 3, 1)
+
+
+@pytest.mark.asyncio
 async def test_team_entity_rollups_merge_null_and_empty_entity_ids() -> None:
     async with _daily_activity_database(include_team_unassigned_activity=True) as database:
         scope: Final = DailyActivityScope(

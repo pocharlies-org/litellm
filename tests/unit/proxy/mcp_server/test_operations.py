@@ -1443,6 +1443,42 @@ async def test_bare_tool_name_without_a_single_server_scope_is_still_unresolved_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("client_ip", "expected"),
+    (("10.0.0.7", frozenset({"public", "internal"})), ("192.0.2.41", frozenset({"public"}))),
+)
+async def test_authorized_mcp_call_receives_visible_servers(
+    monkeypatch: pytest.MonkeyPatch, client_ip: str, expected: frozenset[str]
+) -> None:
+    manager: Final = MCPServerManager()
+    servers: Final = (
+        MCPServer(server_id="public", name="public", transport=MCPTransport.http, available_on_public_internet=True),
+        MCPServer(
+            server_id="internal", name="internal", transport=MCPTransport.http, available_on_public_internet=False
+        ),
+    )
+    manager.config_mcp_servers = {server.server_id: server for server in servers}
+    install_profile_manager(monkeypatch, manager)
+    monkeypatch.setattr(proxy_server, "general_settings", {"mcp_internal_ip_ranges": ["10.0.0.0/8"]})
+    monkeypatch.setattr(litellm, "public_mcp_servers", [])
+    monkeypatch.setattr(
+        manager, "get_allowed_mcp_servers", AsyncMock(return_value=[server.server_id for server in servers])
+    )
+    caller: Final = UserAPIKeyAuth(api_key="test-key")
+    result: Final = CallToolResult(content=[TextContent(type="text", text="ok")], isError=False)
+    dispatch: Final = AsyncMock(return_value=result)
+    monkeypatch.setattr(operations, "execute_mcp_tool", dispatch)
+
+    visible: Final = await operations._get_allowed_mcp_servers(caller, None, client_ip=client_ip)
+    assert frozenset(server.server_id for server in visible) == expected
+    assert (
+        await operations.call_mcp_tool(name="public-read", arguments={}, user_api_key_auth=caller, client_ip=client_ip)
+        == result
+    )
+    assert frozenset(server.server_id for server in dispatch.await_args.kwargs["allowed_mcp_servers"]) == expected
+
+
+@pytest.mark.asyncio
 async def test_tools_call_pre_call_check_enforces_mcp_server_rpm() -> None:
     from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
 
@@ -1828,12 +1864,15 @@ async def test_tool_listing_returns_empty_result_without_dispatch_for_unavailabl
 
 
 @pytest.mark.asyncio
-async def test_explicit_proxy_context_lists_builtin_tools_and_blocks_direct_tool_dispatch():
+async def test_explicit_proxy_context_lists_builtin_tools_and_blocks_direct_tool_dispatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from mcp.types import CallToolRequest, CallToolRequestParams, ListToolsRequest
 
     from litellm.proxy.mcp_server import operations
 
-    context = prepare_context(mcp_proxy_mode=True)
+    monkeypatch.setattr(proxy_server, "general_settings", {"artifacts_enabled": True})
+    context = prepare_context(UserAPIKeyAuth(user_id="owner"), mcp_proxy_mode=True)
     allowed = AsyncMock()
     with patch.object(operations, "_get_allowed_mcp_servers", allowed):
         listing = await GatewayOperations().execute(ListToolsRequest(), context)
@@ -2512,6 +2551,79 @@ async def test_local_call_cannot_borrow_another_servers_authority(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("upstream_status", "expected_status", "expected_detail"),
+    [
+        (
+            401,
+            401,
+            "MCP server 'orders' requires authorization before tool 'orders-get_order' can be called "
+            "(upstream HTTP 401)",
+        ),
+        (
+            403,
+            403,
+            "MCP server 'orders' requires authorization before tool 'orders-get_order' can be called "
+            "(upstream HTTP 403)",
+        ),
+        (200, 404, "Tool 'get_order' not found"),
+    ],
+)
+async def test_aggregate_call_to_a_server_refusing_the_caller_reports_authorization_not_a_missing_tool(
+    monkeypatch: pytest.MonkeyPatch, upstream_status: int, expected_status: int, expected_detail: str
+) -> None:
+    from fastapi import HTTPException
+
+    from litellm.proxy import proxy_server
+    from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
+
+    message: Final[TypeAdapter[JSONRPCMessage]] = TypeAdapter(JSONRPCMessage)
+
+    async def respond(request: httpx2.Request) -> httpx2.Response:
+        if upstream_status != 200:
+            return httpx2.Response(upstream_status, json={"error": "refused"})
+        if request.method == "DELETE":
+            return httpx2.Response(200)
+        payload: Final = message.validate_json(request.content)
+        if not isinstance(payload, JSONRPCRequest):
+            return httpx2.Response(202)
+        assert payload.method in ("initialize", "tools/list"), payload.method
+        result: Final = (
+            {
+                "protocolVersion": "2025-03-26",
+                "serverInfo": {"name": "upstream", "version": "1"},
+                "capabilities": {"tools": {}},
+            }
+            if payload.method == "initialize"
+            else {"tools": []}
+        )
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": payload.id, "result": result})
+
+    manager: Final = MCPServerManager(upstream_transport=httpx2.MockTransport(respond))
+    monkeypatch.setattr(proxy_server, "prisma_client", None)
+    monkeypatch.setattr(operations, "global_mcp_server_manager", manager)
+    monkeypatch.setattr(global_mcp_tool_registry, "published_tools", {})
+    await manager.load_servers_from_config(
+        {
+            name: {"url": f"https://{name}.example/mcp", "transport": MCPTransport.http, "allow_all_keys": True}
+            for name in ("orders", "peer")
+        }
+    )
+
+    async with manager.catalog.operation():
+        with pytest.raises(HTTPException) as refused:
+            await operations._execute_mcp_tool(
+                name="orders-get_order",
+                arguments={},
+                allowed_mcp_servers=list(manager.config_mcp_servers.values()),
+                start_time=datetime(2026, 1, 1, tzinfo=UTC),
+                user_api_key_auth=UserAPIKeyAuth(user_id="aggregate-caller"),
+            )
+
+    assert (refused.value.status_code, refused.value.detail) == (expected_status, expected_detail)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("server_owned", [False, True])
 @pytest.mark.parametrize("requested_server", [False, True])
 async def test_local_call_preserves_matching_and_legacy_handlers(
@@ -2661,6 +2773,86 @@ async def test_tool_continuation_failure_requires_a_fresh_listing(monkeypatch: p
     assert raised.value.__cause__ is failure
     assert fetch.await_count == 1
     assert fetch.await_args.kwargs["params"].cursor == cursor
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_artifact_listing_resolves_name_collisions_and_preserves_pagination(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    from mcp.types import PaginatedRequestParams
+
+    from litellm.proxy.mcp_server.artifact_tools import ARTIFACT_TOOL_NAMES
+    from tests.unit.proxy.artifacts.fakes import fake_prisma
+    from tests.unit.proxy.rust_auth_stores import install_rust_auth_stores
+
+    message: Final = TypeAdapter(JSONRPCMessage)
+
+    async def respond(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "DELETE":
+            return httpx2.Response(200)
+        payload: Final = message.validate_json(request.content)
+        if not isinstance(payload, JSONRPCRequest):
+            return httpx2.Response(202)
+        if payload.method == "initialize":
+            return httpx2.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": payload.id,
+                    "result": {
+                        "protocolVersion": "2025-03-26",
+                        "serverInfo": {"name": "documents", "version": "1"},
+                        "capabilities": {"tools": {}},
+                    },
+                },
+            )
+        assert payload.method == "tools/list"
+        cursor: Final = (payload.params or {}).get("cursor")
+        collision: Final = {
+            "name": "publish",
+            "inputSchema": {"type": "object", "properties": {"file": {"type": "string"}}},
+        }
+        result: Final = {"tools": [collision, {"name": "read", "inputSchema": {"type": "object"}}]}
+        return httpx2.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": payload.id,
+                "result": {**result, **({"nextCursor": "next-page"} if cursor is None else {})},
+            },
+        )
+
+    manager: Final = MCPServerManager(upstream_transport=httpx2.MockTransport(respond))
+    install_profile_manager(monkeypatch, manager)
+    monkeypatch.setattr(proxy_server, "prisma_client", fake_prisma())
+    stores: Final = install_rust_auth_stores(monkeypatch)
+    stores.user.rows["owner"] = {"user_id": "owner"}
+    monkeypatch.setattr(proxy_server, "general_settings", {"artifacts_enabled": enabled, "supported_db_objects": []})
+    monkeypatch.setenv("LITELLM_SALT_KEY", "test-artifact-pagination")
+    server: Final = MCPServer(
+        server_id="documents",
+        name="documents",
+        url="https://documents.example/mcp",
+        transport=MCPTransport.http,
+        allow_all_keys=True,
+        tool_name_to_display_name={"publish": "litellm_publish_artifact"},
+    )
+    manager.config_mcp_servers = {server.server_id: server}
+    caller: Final = UserAPIKeyAuth(user_id="owner")
+    first: Final = await GatewayOperations().execute(ListToolsRequest(), prepare_context(caller))
+    assert first.next_cursor is not None
+    second: Final = await GatewayOperations().execute(
+        ListToolsRequest(params=PaginatedRequestParams(cursor=first.next_cursor)), prepare_context(caller)
+    )
+    assert second.next_cursor is None
+    expected: Final = (
+        ARTIFACT_TOOL_NAMES | {"documents-read"} if enabled else {"litellm_publish_artifact", "documents-read"}
+    )
+    assert {tool.name for tool in first.tools} == expected
+    assert len(first.tools) == len(expected)
+    assert {tool.name for tool in second.tools} == ({"documents-read"} if enabled else expected)
+    assert len(second.tools) == (1 if enabled else 2)
 
 
 @pytest.mark.asyncio

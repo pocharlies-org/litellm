@@ -43450,6 +43450,20 @@
               ],
               "title": "Description"
             },
+            "disallowed_tools": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Disallowed Tools"
+            },
             "env": {
               "additionalProperties": {
                 "type": "string"
@@ -45157,6 +45171,13 @@
               ],
               "title": "Description"
             },
+            "disallowed_tools": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Disallowed Tools",
+              "type": "array"
+            },
             "env": {
               "additionalProperties": {
                 "type": "string"
@@ -46283,6 +46304,20 @@
                 }
               ],
               "title": "Description"
+            },
+            "disallowed_tools": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Disallowed Tools"
             },
             "env": {
               "additionalProperties": {
@@ -48678,6 +48713,20 @@
               ],
               "title": "Description"
             },
+            "disallowed_tools": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Disallowed Tools"
+            },
             "env": {
               "additionalProperties": {
                 "type": "string"
@@ -49244,6 +49293,13 @@
                 }
               ],
               "title": "Description"
+            },
+            "disallowed_tools": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Disallowed Tools",
+              "type": "array"
             },
             "env": {
               "additionalProperties": {
@@ -51347,6 +51403,20 @@
               ],
               "title": "Description"
             },
+            "disallowed_tools": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Disallowed Tools"
+            },
             "env": {
               "additionalProperties": {
                 "type": "string"
@@ -51916,6 +51986,20 @@
                 }
               ],
               "title": "Description"
+            },
+            "disallowed_tools": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Disallowed Tools"
             },
             "env": {
               "additionalProperties": {
@@ -55116,6 +55200,20 @@
                 }
               ],
               "title": "Description"
+            },
+            "disallowed_tools": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Disallowed Tools"
             },
             "env": {
               "additionalProperties": {
@@ -67647,6 +67745,41 @@
           "title": "Body_replace_skill_archive_skill_hub_skills__name__upload_put",
           "type": "object"
         },
+        "Body_scan_draft_skill_skill_hub_skills_scan_post": {
+          "properties": {
+            "file": {
+              "anyOf": [
+                {
+                  "contentMediaType": "application/octet-stream",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Unpublished Agent Skill ZIP",
+              "title": "File"
+            },
+            "source": {
+              "anyOf": [
+                {
+                  "contentMediaType": "application/json",
+                  "contentSchema": {
+                    "$ref": "#/components/schemas/ImportSkillRequest"
+                  },
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Public skill import selection as JSON",
+              "title": "Source"
+            }
+          },
+          "title": "Body_scan_draft_skill_skill_hub_skills_scan_post",
+          "type": "object"
+        },
         "Body_upload_skill_skill_hub_skills_upload_post": {
           "properties": {
             "file": {
@@ -69786,6 +69919,52 @@
             }
           ],
           "summary": "Import Skill",
+          "tags": [
+            "skill_hub"
+          ]
+        }
+      },
+      "/skill-hub/skills/scan": {
+        "post": {
+          "description": "Scan one ZIP or public import before publishing. Returns a private report without creating a submission.",
+          "operationId": "scan_draft_skill_skill_hub_skills_scan_post",
+          "requestBody": {
+            "content": {
+              "multipart/form-data": {
+                "schema": {
+                  "$ref": "#/components/schemas/Body_scan_draft_skill_skill_hub_skills_scan_post"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/SkillScanReport"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "APIKeyHeader": []
+            }
+          ],
+          "summary": "Scan Draft Skill",
           "tags": [
             "skill_hub"
           ]

@@ -74,6 +74,7 @@ class LiteLLM_MCPServerTable(LiteLLMPydanticObjectBase):
     teams: list[dict[str, str | None]] = Field(default_factory=list)
     mcp_access_groups: list[str] = Field(default_factory=list)
     allowed_tools: list[str] = Field(default_factory=list)
+    disallowed_tools: list[str] = Field(default_factory=list)
     tool_name_to_display_name: dict[str, str] | None = None
     tool_name_to_description: dict[str, str] | None = None
     pinned_tools: dict[str, PinnedMCPTool] | None = None

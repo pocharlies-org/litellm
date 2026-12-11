@@ -8482,7 +8482,7 @@ async def test_execute_mcp_tool_rest_hyphenated_upstream_tool_name_routes_to_req
 
 
 @pytest.mark.asyncio
-async def test_execute_mcp_tool_sets_model_in_model_call_details():
+async def test_execute_mcp_tool_sets_model_in_model_call_details() -> None:
     """Regression test: MCP tools/call spend logs persisted with model="".
 
     execute_mcp_tool set logging_obj.model only; the spend-log writer reads
@@ -8508,6 +8508,7 @@ async def test_execute_mcp_tool_sets_model_in_model_call_details():
     fake_server.name = "openapi-petstore"
     fake_server.is_byok = False
     fake_server.auth_type = None
+    fake_server.is_client_forwarded_token = False
     fake_server.mcp_info = None
     fake_server.server_id = "srv-1"
     fake_server.server_name = "openapi-petstore"
@@ -10190,6 +10191,7 @@ async def test_call_tool_with_legacy_db_m2m_server_resolves_oauth2_flow():
     ):
         mock_manager.get_allowed_mcp_servers = AsyncMock(return_value=["legacy-m2m-id"])
         mock_manager.get_mcp_server_by_id = MagicMock(return_value=legacy_server)
+        mock_manager.filter_server_ids_by_ip_with_info = MagicMock(return_value=(["legacy-m2m-id"], 0))
 
         await call_mcp_tool(name="legacy_m2m-tool", arguments={}, user_api_key_auth=user_auth)
 

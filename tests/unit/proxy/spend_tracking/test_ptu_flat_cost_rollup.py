@@ -248,6 +248,7 @@ async def test_rollup_writes_sentinel_row_with_hourly_cost():
         "team_id_date_api_key_model_custom_llm_provider_mcp_namespaced_tool_name_endpoint_user_id_ai_tool"
     ]
     assert keyed["model"] == "m1"
+    assert keyed["user_id"] == keyed["ai_tool"] == ""
 
 
 @pytest.mark.asyncio
@@ -752,6 +753,7 @@ class _FakeSentinelTable:
         if self._upsert_gate is not None:
             await self._upsert_gate.wait()
         key = where["team_id_date_api_key_model_custom_llm_provider_mcp_namespaced_tool_name_endpoint_user_id_ai_tool"]
+        assert key["user_id"] == key["ai_tool"] == ""
         if key["team_id"] == self.failing_team:
             raise RuntimeError(f"write rejected for {self.failing_team}")
         row_key = (key["team_id"], key["date"], key["api_key"], key["model"])
@@ -2322,3 +2324,62 @@ async def test_a_shared_deployment_with_a_closed_window_is_reported_lapsed_once(
 
     assert result.lapsed == ("gpt-4o-mini-ptu",)
     alert.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_deployment_day_repeated_wide_key_upserts_preserve_ordinary_accounting() -> None:
+    table: Final = _FakeSentinelTable()
+    ordinary_key: Final = ("team-a", DAY.isoformat(), "ordinary-key", "shared")
+    ordinary_row: Final = {
+        "spend": 12.5,
+        "user_id": "legacy-user",
+        "ai_tool": "legacy-tool",
+        "updated_at": _SCHEDULED_NOW,
+    }
+    table.rows[ordinary_key] = dict(ordinary_row)
+    table.seed("team-b", DAY, "shared", 1200.0)
+    prisma: Final = _prisma_for([], table)
+    deployment_day: Final = ptu_rollup._DeploymentDay(
+        date_str=DAY.isoformat(),
+        charges=(
+            ptu_rollup._PTUCharge(team_id="team-a", model_id="shared", model_name="new-name", flat_cost=720.0),
+            ptu_rollup._PTUCharge(team_id="team-c", model_id="shared", model_name="new-name", flat_cost=480.0),
+        ),
+    )
+
+    for _ in range(2):
+        assert await ptu_rollup._write_deployment_day_with_retry(prisma, deployment_day)
+        assert table.rows[ordinary_key] == ordinary_row
+        assert {key[0]: row["ptu_flat_cost"] for key, row in table.rows.items() if key[2] == PTU_SENTINEL_API_KEY} == {
+            "team-a": 720.0,
+            "team-c": 480.0,
+        }
+
+
+@pytest.mark.asyncio
+async def test_deployment_day_failed_wide_key_upsert_preserves_previous_charges_until_retry() -> None:
+    table: Final = _FakeSentinelTable(failing_team="team-c")
+    table.seed("team-b", DAY, "shared", 1200.0, updated_at=_SCHEDULED_NOW)
+    table.seed("team-b", DAY, "other-deployment", 240.0, updated_at=_SCHEDULED_NOW)
+    before: Final = dict(table.rows)
+    prisma: Final = _prisma_for([], table)
+    deployment_day: Final = ptu_rollup._DeploymentDay(
+        date_str=DAY.isoformat(),
+        charges=(
+            ptu_rollup._PTUCharge(team_id="team-a", model_id="shared", model_name="new-name", flat_cost=720.0),
+            ptu_rollup._PTUCharge(team_id="team-c", model_id="shared", model_name="new-name", flat_cost=480.0),
+        ),
+    )
+
+    assert not await ptu_rollup._write_deployment_day_with_retry(prisma, deployment_day)
+    assert table.rows == before
+
+    table.failing_team = None
+
+    assert await ptu_rollup._write_deployment_day_with_retry(prisma, deployment_day)
+    assert {key[0]: row["ptu_flat_cost"] for key, row in table.rows.items() if key[3] == "shared"} == {
+        "team-a": 720.0,
+        "team-c": 480.0,
+    }
+    unaffected_key: Final = ("team-b", DAY.isoformat(), PTU_SENTINEL_API_KEY, "other-deployment")
+    assert table.rows[unaffected_key] == before[unaffected_key]

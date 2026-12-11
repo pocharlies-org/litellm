@@ -116,9 +116,9 @@ from litellm.types.mcp_server.mcp_server_manager import (
 )
 from tests._support.mcp_auth_profiles import (
     MINTED_PROFILE_TOKEN,
+    TICKETS_PROFILES,
     ProfileUpstream,
     RecordingTokenEndpoint,
-    TICKETS_PROFILES,
     TokenRequest,
     caller_granted,
     install_profile_manager,
@@ -19586,6 +19586,7 @@ def _catalog_database(monkeypatch, read_rows, read_revision=None):
     )
     client.writer_db = client.db
     monkeypatch.setattr(proxy_server, "prisma_client", client)
+    monkeypatch.setitem(proxy_server.general_settings, "artifacts_enabled", False)
 
 
 @pytest.mark.asyncio

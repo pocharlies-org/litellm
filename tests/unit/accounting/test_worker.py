@@ -536,9 +536,7 @@ async def test_a_split_under_two_held_teams_bills_the_free_team_and_backs_both_o
     )
     repository: Final = AccountingDeliveryRepository(_database_over(ledger), clock=lambda: ledger.lock_wait_seconds)
 
-    result: Final = await repository.apply_pending(
-        _lock_teams, batch_size=3, retry_batch_size=3, lock_group=_team_of
-    )
+    result: Final = await repository.apply_pending(_lock_teams, batch_size=3, retry_batch_size=3, lock_group=_team_of)
 
     assert (result.applied, result.deferred, result.failed) == (1, 2, 0)
     assert ledger.pending == {"held-1", "other-1"}
@@ -781,9 +779,7 @@ async def test_retries_left_when_the_one_at_a_time_pass_runs_out_of_time_stay_un
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("taken", "committed"), [("r1", ()), ("r2", (("r1",),))], ids=["first-taken", "middle-taken"]
-)
+@pytest.mark.parametrize(("taken", "committed"), [("r1", ()), ("r2", (("r1",),))], ids=["first-taken", "middle-taken"])
 async def test_a_retry_pass_stops_at_a_delivery_another_worker_took_and_a_later_flush_batches_the_rest(
     taken: str, committed: tuple[tuple[str, ...], ...]
 ) -> None:
