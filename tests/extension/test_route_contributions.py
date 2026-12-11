@@ -1,7 +1,11 @@
 from typing import Final
 
 import pytest
-from staticduo_litellm.compatibility.routes import contribute_lazy_features, include_discoverable_router
+from staticduo_litellm.compatibility.routes import (
+    contribute_lazy_features,
+    contributed_openai_routes,
+    include_discoverable_router,
+)
 
 from litellm.proxy._lazy_features import LAZY_FEATURES, LazyFeature
 
@@ -97,3 +101,36 @@ def test_proxy_registry_includes_contributions():
     assert names.index("lazymcp_routes") == names.index("mcp_app") + 1
     assert names.index("live") == names.index("realtime") - 1
     assert names.index("usage_ai") == names.index("vantage") + 1
+
+
+@pytest.mark.parametrize(
+    ("route", "expected"),
+    [
+        ("/v1/live/sessions/webrtc", True),
+        ("/openai/v1/live/sessions/webrtc/sess_1/attach", True),
+        ("/live", True),
+        ("/v1/live/call_1", True),
+        ("/openai/v1/live/call_1", True),
+        ("/live/sessions/sess_1/fork", True),
+        ("/v1/live/sessions/sess_1/content", True),
+        ("/openai/v1/live/sessions/sess_1/hangup", True),
+        ("/v1/live/sessions/sess_1/attach", True),
+        ("/v1/live/sessions/sess_1/unknown", False),
+        ("/v1/live/call_1/extra", False),
+    ],
+)
+def test_contributed_live_routes_are_llm_api_routes(route: str, expected: bool):
+    from litellm.proxy.auth.route_checks import RouteChecks
+
+    assert RouteChecks.is_llm_api_route(route=route) is expected
+
+
+def test_openai_route_group_contains_each_contributed_route_once():
+    from litellm.proxy._types import LiteLLMRoutes
+
+    contributed: Final = contributed_openai_routes()
+    openai_routes: Final = LiteLLMRoutes.openai_routes.value
+
+    assert len(contributed) == 30
+    assert all(openai_routes.count(route) == 1 for route in contributed)
+    assert all(LiteLLMRoutes.llm_api_routes.value.count(route) == 1 for route in contributed)

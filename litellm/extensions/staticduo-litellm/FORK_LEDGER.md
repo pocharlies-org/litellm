@@ -28,6 +28,12 @@ Seams: `routes` (lazily mounted fork routes), `route_acl` (route lists for fork 
 
 The first classification comes from path rules over the 2026-12-11 delta and should be refined capability by capability as each one is migrated
 
+## Migrated seams
+
+`routes`: `_lazy_features.py` passes the upstream registry through `contribute_lazy_features`, which inserts, narrows or widens features by name. A missing anchor fails at import, so an upstream rename shows up in the first test run instead of silently dropping a fork route. Core diff: +12/-2
+
+`route_acl`: the `openai_routes` group starts with `*contributed_openai_routes()` and the rest of the list is upstream bytes. Route checks only test membership, so access decisions are unchanged. The one visible difference is order: in the docs-filtered OpenAPI mode the live routes are listed before the upstream ones. Core diff: +2 for the hook. The other 8 fork lines in `_types.py` belong to `request_origin` and to core MCP and spend log fields
+
 ## Merge discipline
 
 The upstream merge commit only resolves conflicts by combining both sides. New fork logic goes in separate commits on the same branch, after the merge, so it shows up in history with its own message. Review each resolution with `git show --remerge-diff <merge>` and keep that output with the nightly evidence. `rerere` can be enabled with `rerere.autoUpdate=false`, so a reused resolution stays visible in the working tree and still goes through every gate. Measured over 39 nightly merges, only 6% of conflict hunks repeated, so its value is mostly for retries of the same night

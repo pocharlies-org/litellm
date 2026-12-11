@@ -1,4 +1,4 @@
-"""StaticDuo routes contributed to LiteLLM's lazy feature registry."""
+"""StaticDuo routes contributed to LiteLLM's lazy feature registry and route groups."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 LIVE_PREFIXES: Final = ("/openai/v1/live", "/v1/live", "/live")
 LIVE_SESSION_PREFIXES: Final = ("/openai/v1/live/sessions", "/v1/live/sessions", "/live/sessions")
 WEBRTC_PREFIXES: Final = tuple(f"{prefix}/webrtc" for prefix in LIVE_SESSION_PREFIXES)
+LIVE_SESSION_ACTIONS: Final = ("fork", "content", "accept", "reject", "refer", "hangup")
 PROTECTED_RESOURCE: Final = "/.well-known/oauth-protected-resource"
 LAZYMCP_PROTECTED_RESOURCE: Final = (
     re.compile(r"/lazymcp(?:/[^/]+)?/\.well-known/oauth-protected-resource"),
@@ -26,6 +27,14 @@ LAZYMCP_TRANSPORT: Final = re.compile(r"(?:/lazymcp(?:/[^/]+)?|/toolset/[^/]+/la
 
 class _RouterModule(Protocol):
     router: APIRouter
+
+
+def contributed_openai_routes() -> tuple[str, ...]:
+    return (
+        *(route for prefix in WEBRTC_PREFIXES for route in (prefix, f"{prefix}/{{session_id}}/attach")),
+        *(route for prefix in LIVE_PREFIXES for route in (prefix, f"{prefix}/{{call_id}}")),
+        *(f"{prefix}/{{session_id}}/{action}" for prefix in LIVE_SESSION_PREFIXES for action in LIVE_SESSION_ACTIONS),
+    )
 
 
 def matches_lazymcp_transport(path: str) -> bool:
