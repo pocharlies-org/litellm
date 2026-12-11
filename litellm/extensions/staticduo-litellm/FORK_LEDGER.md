@@ -30,6 +30,8 @@ The first classification comes from path rules over the 2026-12-11 delta and sho
 
 ## Seam status
 
+`UPSTREAMING.md` (in Spanish) holds the upstream proposals behind these seams and the `upstream` entries, ordered by expected merge-conflict savings
+
 `routes`: `_lazy_features.py` passes the upstream registry through `contribute_lazy_features`, which inserts, narrows or widens features by name. A missing anchor fails at import, so an upstream rename shows up in the first test run instead of silently dropping a fork route. Core diff: +12/-2
 
 `route_acl`: the `openai_routes` group splices `*contributed_openai_routes()` right after `*MODEL_LIST_ROUTES` and the rest of the list is upstream bytes. Route checks only test membership, so access decisions are unchanged. The one visible difference is order: in the docs-filtered OpenAPI mode the live routes are listed after the model list routes instead of inside the realtime group. Core diff: +2 for the hook. The other 8 fork lines in `_types.py` belong to `request_origin` and to core MCP and spend log fields
