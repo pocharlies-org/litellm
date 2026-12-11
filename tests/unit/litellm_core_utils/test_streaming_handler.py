@@ -44,7 +44,7 @@ from litellm.litellm_core_utils.streaming_handler import (
 from litellm.llms.anthropic.chat.handler import ModelResponseIterator as AnthropicModelResponseIterator
 from litellm.llms.azure_ai.chat.transformation import AzureAIChatCompletionResponseIterator
 from litellm.llms.base_llm.base_model_iterator import UPSTREAM_ABORT_MESSAGE
-from litellm.llms.custom_httpx.http_handler import MaskedHTTPStatusError
+from litellm.llms.custom_httpx.http_handler import HTTPHandler, MaskedHTTPStatusError
 from litellm.llms.databricks.chat.transformation import DatabricksChatResponseIterator
 from litellm.llms.databricks.streaming_utils import ModelResponseIterator as OpenAILikeModelResponseIterator
 from litellm.llms.hosted_vllm.chat.transformation import HostedVLLMChatConfig
@@ -302,7 +302,9 @@ def test_is_chunk_non_empty_keeps_thinking_blocks_without_other_content(
                 index=0,
                 finish_reason=None,
                 delta=Delta(
-                    thinking_blocks=[{"type": "redacted_thinking", "data": "litellm_encrypted_reasoning:gAAAA"}]
+                    thinking_blocks=[
+                        {"type": "redacted_thinking", "data": "litellm_encrypted_reasoning:gAAAA"}
+                    ]
                 ),
             )
         ],
@@ -332,7 +334,9 @@ def test_is_chunk_non_empty_with_annotations(
                 "index": 0,
                 "delta": {
                     "content": None,
-                    "annotations": [{"type": "url_citation", "url": "https://www.google.com"}],
+                    "annotations": [
+                        {"type": "url_citation", "url": "https://www.google.com"}
+                    ],
                 },
                 "logprobs": None,
                 "finish_reason": None,
@@ -406,7 +410,9 @@ def test_optional_combine_thinking_block_in_choices(
 
     # Process first chunk
     first_response = ModelResponseStream(**first_chunk)
-    initialized_custom_stream_wrapper._optional_combine_thinking_block_in_choices(first_response)
+    initialized_custom_stream_wrapper._optional_combine_thinking_block_in_choices(
+        first_response
+    )
     print("first_response", json.dumps(first_response, indent=4, default=str))
     assert first_response.choices[0].delta.content == "<think>Let me think about this"
     # assert the response does not have attribute reasoning_content
@@ -416,14 +422,18 @@ def test_optional_combine_thinking_block_in_choices(
 
     # Process middle chunk
     middle_response = ModelResponseStream(**middle_chunk)
-    initialized_custom_stream_wrapper._optional_combine_thinking_block_in_choices(middle_response)
+    initialized_custom_stream_wrapper._optional_combine_thinking_block_in_choices(
+        middle_response
+    )
     print("middle_response", json.dumps(middle_response, indent=4, default=str))
     assert middle_response.choices[0].delta.content == " step by step"
     assert not hasattr(middle_response.choices[0].delta, "reasoning_content")
 
     # Process final chunk
     final_response = ModelResponseStream(**final_chunk)
-    initialized_custom_stream_wrapper._optional_combine_thinking_block_in_choices(final_response)
+    initialized_custom_stream_wrapper._optional_combine_thinking_block_in_choices(
+        final_response
+    )
     print("final_response", json.dumps(final_response, indent=4, default=str))
     assert final_response.choices[0].delta.content == "</think>The answer is 42"
     assert initialized_custom_stream_wrapper.sent_last_thinking_block is True
@@ -534,15 +544,19 @@ def test_multi_chunk_reasoning_and_content(
     # Process each chunk and verify results
     for i, (chunk, expected_content) in enumerate(zip(chunks, expected_contents)):
         response = ModelResponseStream(**chunk)
-        initialized_custom_stream_wrapper._optional_combine_thinking_block_in_choices(response)
+        initialized_custom_stream_wrapper._optional_combine_thinking_block_in_choices(
+            response
+        )
 
         # Check content
-        assert response.choices[0].delta.content == expected_content, f"Chunk {i + 1}: content mismatch"
+        assert (
+            response.choices[0].delta.content == expected_content
+        ), f"Chunk {i+1}: content mismatch"
 
         # Check reasoning_content was removed
-        assert not hasattr(response.choices[0].delta, "reasoning_content"), (
-            f"Chunk {i + 1}: reasoning_content should be removed"
-        )
+        assert not hasattr(
+            response.choices[0].delta, "reasoning_content"
+        ), f"Chunk {i+1}: reasoning_content should be removed"
 
     # Verify final state
     assert initialized_custom_stream_wrapper.sent_first_thinking_block is True
@@ -740,9 +754,18 @@ def test_strip_sse_data_from_chunk():
     """Test the static method that strips 'data: ' prefix from SSE chunks"""
     # Test with string inputs
     assert CustomStreamWrapper.strip_sse_data_from_chunk("data: content") == "content"
-    assert CustomStreamWrapper.strip_sse_data_from_chunk("data:  spaced content") == " spaced content"
-    assert CustomStreamWrapper.strip_sse_data_from_chunk("regular content") == "regular content"
-    assert CustomStreamWrapper.strip_sse_data_from_chunk("regular content with data:") == "regular content with data:"
+    assert (
+        CustomStreamWrapper.strip_sse_data_from_chunk("data:  spaced content")
+        == " spaced content"
+    )
+    assert (
+        CustomStreamWrapper.strip_sse_data_from_chunk("regular content")
+        == "regular content"
+    )
+    assert (
+        CustomStreamWrapper.strip_sse_data_from_chunk("regular content with data:")
+        == "regular content with data:"
+    )
 
     # Test with None input
     assert CustomStreamWrapper.strip_sse_data_from_chunk(None) is None
@@ -750,7 +773,9 @@ def test_strip_sse_data_from_chunk():
 
 @pytest.mark.parametrize("sync_mode", [True, False])
 @pytest.mark.asyncio
-async def test_streaming_handler_with_usage(sync_mode: bool, final_usage_block: Optional[Usage] = None):
+async def test_streaming_handler_with_usage(
+    sync_mode: bool, final_usage_block: Optional[Usage] = None
+):
     import time
 
     final_usage_block = final_usage_block or Usage(
@@ -827,9 +852,7 @@ async def test_streaming_handler_with_usage(sync_mode: bool, final_usage_block: 
 
 
 def _usage_test_logging(
-    caller_stream_options: dict[str, bool] | None,
-    stream_usage_injected: bool = False,
-    stream_usage_stripped: bool = False,
+    caller_stream_options: dict[str, bool] | None, stream_usage_injected: bool = False, stream_usage_stripped: bool = False
 ) -> Logging:
     logging_obj: Final = Logging(
         model="hosted_vllm/m",
@@ -955,22 +978,34 @@ async def test_streaming_with_usage_and_logging(sync_mode: bool):
     with (
         patch.object(mock_callback, "log_success_event") as mock_log_success_event,
         patch.object(mock_callback, "log_stream_event") as mock_log_stream_event,
-        patch.object(mock_callback, "async_log_success_event") as mock_async_log_success_event,
-        patch.object(mock_callback, "async_log_stream_event") as mock_async_log_stream_event,
+        patch.object(
+            mock_callback, "async_log_success_event"
+        ) as mock_async_log_success_event,
+        patch.object(
+            mock_callback, "async_log_stream_event"
+        ) as mock_async_log_stream_event,
     ):
         existing_tasks = asyncio.all_tasks()
-        await test_streaming_handler_with_usage(sync_mode=sync_mode, final_usage_block=final_usage_block)
+        await test_streaming_handler_with_usage(
+            sync_mode=sync_mode, final_usage_block=final_usage_block
+        )
         spawned_tasks = asyncio.all_tasks() - existing_tasks
         if sync_mode:
             time.sleep(1)
             mock_log_success_event.assert_called_once()
             # mock_log_stream_event.assert_called()
-            assert mock_log_success_event.call_args.kwargs["response_obj"].usage == final_usage_block
+            assert (
+                mock_log_success_event.call_args.kwargs["response_obj"].usage
+                == final_usage_block
+            )
         else:
             await asyncio.wait_for(asyncio.gather(*spawned_tasks, return_exceptions=True), timeout=5)
             mock_async_log_success_event.assert_called_once()
             # mock_async_log_stream_event.assert_called()
-            assert mock_async_log_success_event.call_args.kwargs["response_obj"].usage == final_usage_block
+            assert (
+                mock_async_log_success_event.call_args.kwargs["response_obj"].usage
+                == final_usage_block
+            )
 
 
 def test_streaming_handler_with_stop_chunk(
@@ -1096,11 +1131,17 @@ def test_set_response_id_propagation_empty_to_valid(
     """Test that response_id is properly set when first chunk has empty ID and second chunk has valid ID"""
 
     model_response1 = ModelResponseStream(id="", created=1742056047, model=None)
-    model_response1 = initialized_custom_stream_wrapper.set_model_id(model_response1.id, model_response1)
+    model_response1 = initialized_custom_stream_wrapper.set_model_id(
+        model_response1.id, model_response1
+    )
     assert model_response1.id == ""
 
-    model_response2 = ModelResponseStream(id="valid-id-123", created=1742056048, model=None)
-    model_response2 = initialized_custom_stream_wrapper.set_model_id("valid-id-123", model_response2)
+    model_response2 = ModelResponseStream(
+        id="valid-id-123", created=1742056048, model=None
+    )
+    model_response2 = initialized_custom_stream_wrapper.set_model_id(
+        "valid-id-123", model_response2
+    )
     assert model_response2.id == "valid-id-123"
     assert initialized_custom_stream_wrapper.response_id == "valid-id-123"
 
@@ -1110,13 +1151,19 @@ def test_set_response_id_propagation_valid_to_invalid(
 ):
     """Test that response_id is maintained when first chunk has valid ID and second chunk has invalid ID"""
 
-    model_response1 = ModelResponseStream(id="first-valid-id", created=1742056049, model=None)
-    model_response1 = initialized_custom_stream_wrapper.set_model_id("first-valid-id", model_response1)
+    model_response1 = ModelResponseStream(
+        id="first-valid-id", created=1742056049, model=None
+    )
+    model_response1 = initialized_custom_stream_wrapper.set_model_id(
+        "first-valid-id", model_response1
+    )
     assert model_response1.id == "first-valid-id"
     assert initialized_custom_stream_wrapper.response_id == "first-valid-id"
 
     model_response2 = ModelResponseStream(id="", created=1742056050, model=None)
-    model_response2 = initialized_custom_stream_wrapper.set_model_id("", model_response2)
+    model_response2 = initialized_custom_stream_wrapper.set_model_id(
+        "", model_response2
+    )
     assert model_response2.id == "first-valid-id"
     assert initialized_custom_stream_wrapper.response_id == "first-valid-id"
 
@@ -1168,7 +1215,9 @@ async def test_streaming_completion_start_time(logging_obj: Logging):
     mock_callback = MockCallback()
     litellm.success_callback = [mock_callback, "langfuse"]
 
-    completion_stream = ModelResponseListIterator(model_responses=bedrock_chunks, delay=0.1)
+    completion_stream = ModelResponseListIterator(
+        model_responses=bedrock_chunks, delay=0.1
+    )
 
     response = CustomStreamWrapper(
         completion_stream=completion_stream,
@@ -1184,7 +1233,10 @@ async def test_streaming_completion_start_time(logging_obj: Logging):
     await asyncio.wait_for(asyncio.gather(*spawned_tasks, return_exceptions=True), timeout=5)
 
     assert logging_obj.model_call_details["completion_start_time"] is not None
-    assert logging_obj.model_call_details["completion_start_time"] < logging_obj.model_call_details["end_time"]
+    assert (
+        logging_obj.model_call_details["completion_start_time"]
+        < logging_obj.model_call_details["end_time"]
+    )
 
 
 @pytest.mark.asyncio
@@ -1193,7 +1245,9 @@ async def test_vertex_streaming_bad_request_not_midstream(logging_obj: Logging):
     from litellm.llms.vertex_ai.common_utils import VertexAIError
 
     async def _raise_bad_request(**kwargs):
-        raise VertexAIError(status_code=400, message="invalid maxOutputTokens", headers=None)
+        raise VertexAIError(
+            status_code=400, message="invalid maxOutputTokens", headers=None
+        )
 
     response = CustomStreamWrapper(
         completion_stream=None,
@@ -1222,7 +1276,9 @@ async def test_vertex_streaming_rate_limit_triggers_midstream_fallback(
     from litellm.llms.vertex_ai.common_utils import VertexAIError
 
     async def _raise_rate_limit(**kwargs):
-        raise VertexAIError(status_code=429, message="Resource exhausted.", headers=None)
+        raise VertexAIError(
+            status_code=429, message="Resource exhausted.", headers=None
+        )
 
     response = CustomStreamWrapper(
         completion_stream=None,
@@ -1250,7 +1306,9 @@ def test_sync_streaming_rate_limit_triggers_midstream_fallback(logging_obj: Logg
     from litellm.llms.vertex_ai.common_utils import VertexAIError
 
     def _raise_rate_limit(**kwargs):
-        raise VertexAIError(status_code=429, message="Resource exhausted.", headers=None)
+        raise VertexAIError(
+            status_code=429, message="Resource exhausted.", headers=None
+        )
 
     response = CustomStreamWrapper(
         completion_stream=None,
@@ -1432,7 +1490,9 @@ def test_sync_streaming_bad_request_not_midstream(logging_obj: Logging):
     from litellm.llms.vertex_ai.common_utils import VertexAIError
 
     def _raise_bad_request(**kwargs):
-        raise VertexAIError(status_code=400, message="invalid maxOutputTokens", headers=None)
+        raise VertexAIError(
+            status_code=400, message="invalid maxOutputTokens", headers=None
+        )
 
     response = CustomStreamWrapper(
         completion_stream=None,
@@ -1581,7 +1641,9 @@ async def test_bedrock_midstream_internal_server_error_wraps_for_fallback(
     decoder = AWSEventStreamDecoder(model="anthropic.claude-3-sonnet-20240229-v1:0")
 
     async def _bedrock_stream():
-        decoder._parse_message_from_event(_bedrock_error_event("internalServerException"))
+        decoder._parse_message_from_event(
+            _bedrock_error_event("internalServerException")
+        )
         yield  # unreachable; the line above raises
 
     async def _make_call(**kwargs):
@@ -1645,7 +1707,7 @@ async def test_bedrock_validation_error_raises_directly(logging_obj: Logging):
         make_call=_raise_400,
     )
 
-    with pytest.raises(Exception, match="litellm\\.BadRequestError: BedrockException") as excinfo:
+    with pytest.raises(Exception, match='litellm\\.BadRequestError: BedrockException') as excinfo:
         await response.__anext__()
     assert not isinstance(excinfo.value, MidStreamFallbackError)
     assert getattr(excinfo.value, "status_code", None) == 400
@@ -2112,9 +2174,7 @@ async def test_aborted_text_completion_stream_raises(async_stream: bool, provide
 
 @pytest.mark.parametrize("async_stream", [False, True])
 @pytest.mark.parametrize("provider", ["text-completion-openai", "azure_text"])
-async def test_stopped_text_completion_stream_finishes_normally(
-    async_stream: bool, provider: str, logging_obj: Logging
-) -> None:
+async def test_stopped_text_completion_stream_finishes_normally(async_stream: bool, provider: str, logging_obj: Logging) -> None:
     client: Final = AsyncOpenAI(api_key="unused") if async_stream else OpenAI(api_key="unused")
     response: Final = _text_completion_stream_wrapper(provider, "stop", client, logging_obj)
 
@@ -2312,10 +2372,7 @@ async def _sdk_stream_chunks(
     ("upstream_logprobs", "finish_chunk_extra", "stream_options", "expected_usage_totals"),
     [
         pytest.param(
-            {
-                "content": [{"token": "<|return|>", "bytes": None, "logprob": None, "top_logprobs": None}],
-                "refusal": None,
-            },
+            {"content": [{"token": "<|return|>", "bytes": None, "logprob": None, "top_logprobs": None}], "refusal": None},
             {},
             None,
             [],
@@ -2330,10 +2387,7 @@ async def _sdk_stream_chunks(
         ),
         pytest.param(-0.25, {}, None, [], id="scalar-logprobs"),
         pytest.param(
-            {
-                "content": [{"token": "<|return|>", "bytes": None, "logprob": None, "top_logprobs": None}],
-                "refusal": None,
-            },
+            {"content": [{"token": "<|return|>", "bytes": None, "logprob": None, "top_logprobs": None}], "refusal": None},
             {"usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}},
             {"include_usage": True},
             [5],
@@ -2439,7 +2493,9 @@ def _hosted_vllm_stream_wrapper(logging_obj: Logging, error_payload: dict) -> Cu
         yield f"data: {json.dumps(error_payload)}"
         yield "data: [DONE]"
 
-    completion_stream = OpenAIChatCompletionStreamingHandler(streaming_response=_stream(), sync_stream=False)
+    completion_stream = OpenAIChatCompletionStreamingHandler(
+        streaming_response=_stream(), sync_stream=False
+    )
     return CustomStreamWrapper(
         completion_stream=completion_stream,
         model="qwen-vl",
@@ -2961,9 +3017,7 @@ async def test_gemini_stream_with_a_usage_chunk_after_its_finish_reason_still_co
         model="gemini-2.5-flash", user=None, optional_params={}, litellm_params={"litellm_call_id": "gemini-tail"}
     )
     iterator: Final = GeminiModelResponseIterator(
-        streaming_response=iter(lines) if sync_mode else _as_async(iter(lines)),
-        sync_stream=sync_mode,
-        logging_obj=logging_obj,
+        streaming_response=iter(lines) if sync_mode else _as_async(iter(lines)), sync_stream=sync_mode, logging_obj=logging_obj
     )
     wrapper: Final = CustomStreamWrapper(
         completion_stream=iter(iterator) if sync_mode else iterator,
@@ -2984,9 +3038,13 @@ def test_streaming_handler_with_created_time_propagation(
     """Test that the created time is consistent across chunks"""
     import time
 
-    bad_chunk = ModelResponseStream(choices=[], created=int(time.time()))  # chunk with different created time
+    bad_chunk = ModelResponseStream(
+        choices=[], created=int(time.time())
+    )  # chunk with different created time
 
-    completion_stream = ModelResponseListIterator(model_responses=bedrock_chunks + [bad_chunk])
+    completion_stream = ModelResponseListIterator(
+        model_responses=bedrock_chunks + [bad_chunk]
+    )
 
     response = CustomStreamWrapper(
         completion_stream=completion_stream,
@@ -3073,20 +3131,29 @@ def test_optional_combine_thinking_block_with_none_content(
 
     # Process first chunk - should not raise TypeError
     first_response = ModelResponseStream(**first_chunk)
-    initialized_custom_stream_wrapper._optional_combine_thinking_block_in_choices(first_response)
-    assert first_response.choices[0].delta.content == "<think>Let me think about this problem"
+    initialized_custom_stream_wrapper._optional_combine_thinking_block_in_choices(
+        first_response
+    )
+    assert (
+        first_response.choices[0].delta.content
+        == "<think>Let me think about this problem"
+    )
     assert not hasattr(first_response.choices[0].delta, "reasoning_content")
     assert initialized_custom_stream_wrapper.sent_first_thinking_block is True
 
     # Process second chunk - should work with continued reasoning
     second_response = ModelResponseStream(**second_chunk)
-    initialized_custom_stream_wrapper._optional_combine_thinking_block_in_choices(second_response)
+    initialized_custom_stream_wrapper._optional_combine_thinking_block_in_choices(
+        second_response
+    )
     assert second_response.choices[0].delta.content == " step by step"
     assert not hasattr(second_response.choices[0].delta, "reasoning_content")
 
     # Process final chunk - should add </think> tag
     final_response = ModelResponseStream(**final_chunk)
-    initialized_custom_stream_wrapper._optional_combine_thinking_block_in_choices(final_response)
+    initialized_custom_stream_wrapper._optional_combine_thinking_block_in_choices(
+        final_response
+    )
     assert final_response.choices[0].delta.content == "</think>The answer is 42"
     assert initialized_custom_stream_wrapper.sent_last_thinking_block is True
     assert not hasattr(final_response.choices[0].delta, "reasoning_content")
@@ -3098,8 +3165,12 @@ def test_has_special_delta_content(
     """Test the _has_special_delta_content helper method"""
 
     # Test empty choices
-    empty_response = ModelResponseStream(id="test", created=1742056047, model=None, choices=[])
-    assert not initialized_custom_stream_wrapper._has_special_delta_content(empty_response)
+    empty_response = ModelResponseStream(
+        id="test", created=1742056047, model=None, choices=[]
+    )
+    assert not initialized_custom_stream_wrapper._has_special_delta_content(
+        empty_response
+    )
 
     # Test with tool_calls (simulate with mock object)
     tool_call_response = ModelResponseStream(
@@ -3122,7 +3193,9 @@ def test_has_special_delta_content(
             )
         ],
     )
-    assert initialized_custom_stream_wrapper._has_special_delta_content(tool_call_response)
+    assert initialized_custom_stream_wrapper._has_special_delta_content(
+        tool_call_response
+    )
 
     # Test with function_call (simulate with mock object)
     function_call_response = ModelResponseStream(
@@ -3133,18 +3206,24 @@ def test_has_special_delta_content(
             StreamingChoices(
                 finish_reason=None,
                 index=0,
-                delta=Delta(content=None, function_call={"name": "test_func", "arguments": "{}"}),
+                delta=Delta(
+                    content=None, function_call={"name": "test_func", "arguments": "{}"}
+                ),
             )
         ],
     )
-    assert initialized_custom_stream_wrapper._has_special_delta_content(function_call_response)
+    assert initialized_custom_stream_wrapper._has_special_delta_content(
+        function_call_response
+    )
 
     # Test with audio (simulate by adding audio attribute)
     audio_response = ModelResponseStream(
         id="test",
         created=1742056047,
         model=None,
-        choices=[StreamingChoices(finish_reason=None, index=0, delta=Delta(content=None))],
+        choices=[
+            StreamingChoices(finish_reason=None, index=0, delta=Delta(content=None))
+        ],
     )
     # Manually add audio attribute to delta
     audio_response.choices[0].delta.audio = {"transcript": "test"}
@@ -3155,7 +3234,9 @@ def test_has_special_delta_content(
         id="test",
         created=1742056047,
         model=None,
-        choices=[StreamingChoices(finish_reason=None, index=0, delta=Delta(content=None))],
+        choices=[
+            StreamingChoices(finish_reason=None, index=0, delta=Delta(content=None))
+        ],
     )
     # Manually add image attribute to delta
     image_response.choices[0].delta.images = [{"url": "test.jpg"}]
@@ -3166,9 +3247,15 @@ def test_has_special_delta_content(
         id="test",
         created=1742056047,
         model=None,
-        choices=[StreamingChoices(finish_reason=None, index=0, delta=Delta(content="Hello world"))],
+        choices=[
+            StreamingChoices(
+                finish_reason=None, index=0, delta=Delta(content="Hello world")
+            )
+        ],
     )
-    assert not initialized_custom_stream_wrapper._has_special_delta_content(regular_response)
+    assert not initialized_custom_stream_wrapper._has_special_delta_content(
+        regular_response
+    )
 
 
 def test_handle_special_delta_content(
@@ -3189,7 +3276,9 @@ def test_handle_special_delta_content(
     )
 
     # The method should call strip_role_from_delta
-    result = initialized_custom_stream_wrapper._handle_special_delta_content(test_response)
+    result = initialized_custom_stream_wrapper._handle_special_delta_content(
+        test_response
+    )
 
     # Should return the same response object (modified)
     assert result is test_response
@@ -3209,7 +3298,9 @@ def test_has_any_special_delta_attributes(
             self.audio = {"transcript": "Hello world"}
 
     audio_delta = MockDelta()
-    result = initialized_custom_stream_wrapper._has_any_special_delta_attributes(audio_delta)
+    result = initialized_custom_stream_wrapper._has_any_special_delta_attributes(
+        audio_delta
+    )
     assert result is True
 
     # Test with delta that has image attribute
@@ -3218,7 +3309,9 @@ def test_has_any_special_delta_attributes(
             self.images = [{"url": "test.jpg"}]
 
     image_delta = MockDeltaImage()
-    result = initialized_custom_stream_wrapper._has_any_special_delta_attributes(image_delta)
+    result = initialized_custom_stream_wrapper._has_any_special_delta_attributes(
+        image_delta
+    )
     assert result is True
 
     # Test with delta that has no special attributes
@@ -3227,7 +3320,9 @@ def test_has_any_special_delta_attributes(
             self.content = "regular content"
 
     regular_delta = MockDeltaRegular()
-    result = initialized_custom_stream_wrapper._has_any_special_delta_attributes(regular_delta)
+    result = initialized_custom_stream_wrapper._has_any_special_delta_attributes(
+        regular_delta
+    )
     assert result is False
 
 
@@ -3239,16 +3334,22 @@ def test_calculate_total_usage_with_cost():
         id="test-1",
         created=1745513206,
         model="openrouter/test",
-        choices=[StreamingChoices(finish_reason=None, index=0, delta=Delta(content="Hi"))],
+        choices=[
+            StreamingChoices(finish_reason=None, index=0, delta=Delta(content="Hi"))
+        ],
         usage=chunk1_usage,
     )
 
-    chunk2_usage = Usage(completion_tokens=5, prompt_tokens=10, total_tokens=15, cost=0.00025)
+    chunk2_usage = Usage(
+        completion_tokens=5, prompt_tokens=10, total_tokens=15, cost=0.00025
+    )
     chunk2 = ModelResponseStream(
         id="test-1",
         created=1745513207,
         model="openrouter/test",
-        choices=[StreamingChoices(finish_reason="stop", index=0, delta=Delta(content=""))],
+        choices=[
+            StreamingChoices(finish_reason="stop", index=0, delta=Delta(content=""))
+        ],
         usage=chunk2_usage,
     )
 
@@ -3290,21 +3391,27 @@ def test_calculate_total_usage_preserves_prompt_cache_token_details():
         prompt_tokens=6017,
         completion_tokens=4,
         total_tokens=6021,
-        prompt_tokens_details=PromptTokensDetailsWrapper(cached_tokens=6004, cache_write_tokens=10),
+        prompt_tokens_details=PromptTokensDetailsWrapper(
+            cached_tokens=6004, cache_write_tokens=10
+        ),
         completion_tokens_details=CompletionTokensDetailsWrapper(reasoning_tokens=2),
     )
     chunk_with_details = ModelResponseStream(
         id="chatcmpl-1",
         created=1745513206,
         model="openai/gpt-5.6-sol",
-        choices=[StreamingChoices(finish_reason=None, index=0, delta=Delta(content="Hi"))],
+        choices=[
+            StreamingChoices(finish_reason=None, index=0, delta=Delta(content="Hi"))
+        ],
         usage=usage_with_details,
     )
     chunk_without_details = ModelResponseStream(
         id="chatcmpl-1",
         created=1745513207,
         model="openai/gpt-5.6-sol",
-        choices=[StreamingChoices(finish_reason="stop", index=0, delta=Delta(content=""))],
+        choices=[
+            StreamingChoices(finish_reason="stop", index=0, delta=Delta(content=""))
+        ],
         usage=Usage(prompt_tokens=6017, completion_tokens=4, total_tokens=6021),
     )
 
@@ -3329,7 +3436,9 @@ def test_calculate_total_usage_preserves_anthropic_cache_creation_ttl_breakdown(
         id="chatcmpl-1",
         created=1745513206,
         model="claude-sonnet-5",
-        choices=[StreamingChoices(finish_reason=None, index=0, delta=Delta(content="Hi"))],
+        choices=[
+            StreamingChoices(finish_reason=None, index=0, delta=Delta(content="Hi"))
+        ],
         usage=Usage(
             prompt_tokens=120,
             completion_tokens=1,
@@ -3347,12 +3456,16 @@ def test_calculate_total_usage_preserves_anthropic_cache_creation_ttl_breakdown(
         id="chatcmpl-1",
         created=1745513207,
         model="claude-sonnet-5",
-        choices=[StreamingChoices(finish_reason="stop", index=0, delta=Delta(content=""))],
+        choices=[
+            StreamingChoices(finish_reason="stop", index=0, delta=Delta(content=""))
+        ],
         usage=Usage(
             prompt_tokens=120,
             completion_tokens=4,
             total_tokens=124,
-            prompt_tokens_details=PromptTokensDetailsWrapper(cached_tokens=0, cache_creation_tokens=100),
+            prompt_tokens_details=PromptTokensDetailsWrapper(
+                cached_tokens=0, cache_creation_tokens=100
+            ),
         ),
     )
 
@@ -3374,26 +3487,38 @@ async def test_openrouter_streaming_cost_after_finish_reason(logging_obj: Loggin
         id="chatcmpl-or",
         created=1742056047,
         model="openrouter/claude",
-        choices=[StreamingChoices(finish_reason=None, index=0, delta=Delta(content="Hi", role="assistant"))],
+        choices=[
+            StreamingChoices(
+                finish_reason=None, index=0, delta=Delta(content="Hi", role="assistant")
+            )
+        ],
         usage=None,
     )
     chunk2 = ModelResponseStream(
         id="chatcmpl-or",
         created=1742056048,
         model="openrouter/claude",
-        choices=[StreamingChoices(finish_reason="stop", index=0, delta=Delta(content=""))],
+        choices=[
+            StreamingChoices(finish_reason="stop", index=0, delta=Delta(content=""))
+        ],
         usage=None,
     )
-    chunk3_usage = Usage(completion_tokens=5, prompt_tokens=10, total_tokens=15, cost=0.00025)
+    chunk3_usage = Usage(
+        completion_tokens=5, prompt_tokens=10, total_tokens=15, cost=0.00025
+    )
     chunk3 = ModelResponseStream(
         id="chatcmpl-or",
         created=1742056049,
         model="openrouter/claude",
-        choices=[StreamingChoices(finish_reason=None, index=0, delta=Delta(content=""))],
+        choices=[
+            StreamingChoices(finish_reason=None, index=0, delta=Delta(content=""))
+        ],
         usage=chunk3_usage,
     )
 
-    completion_stream = ModelResponseListIterator(model_responses=[chunk1, chunk2, chunk3])
+    completion_stream = ModelResponseListIterator(
+        model_responses=[chunk1, chunk2, chunk3]
+    )
     response = CustomStreamWrapper(
         completion_stream=completion_stream,
         model="openrouter/claude",
@@ -3588,9 +3713,7 @@ _OPENROUTER_REASONING_STREAM: Final = (
     _openrouter_sse_line(
         {"content": "", "role": "assistant", "reasoning_details": [dict(_OPENROUTER_REASONING_SIGNATURE)]}
     ),
-    _openrouter_sse_line(
-        {"content": "", "reasoning": None, "reasoning_details": [dict(_OPENROUTER_REASONING_ENCRYPTED)]}
-    ),
+    _openrouter_sse_line({"content": "", "reasoning": None, "reasoning_details": [dict(_OPENROUTER_REASONING_ENCRYPTED)]}),
     _openrouter_sse_line({"content": "391", "role": "assistant"}),
     _openrouter_sse_line({"content": "", "role": "assistant"}, finish_reason="stop"),
     "data: [DONE]",
@@ -3610,9 +3733,7 @@ async def test_openrouter_stream_keeps_chunks_that_carry_only_reasoning_details(
     response: Final = CustomStreamWrapper(
         completion_stream=OpenRouterChatCompletionStreamingHandler(
             streaming_response=(
-                iter(_OPENROUTER_REASONING_STREAM)
-                if iteration == "sync"
-                else _async_lines(_OPENROUTER_REASONING_STREAM)
+                iter(_OPENROUTER_REASONING_STREAM) if iteration == "sync" else _async_lines(_OPENROUTER_REASONING_STREAM)
             ),
             sync_stream=iteration == "sync",
         ),
@@ -3652,14 +3773,20 @@ async def test_openrouter_streaming_usage_only_chunk_without_stream_options():
         id="chatcmpl-or",
         created=1742056047,
         model="openrouter/claude",
-        choices=[StreamingChoices(finish_reason=None, index=0, delta=Delta(content="Hi", role="assistant"))],
+        choices=[
+            StreamingChoices(
+                finish_reason=None, index=0, delta=Delta(content="Hi", role="assistant")
+            )
+        ],
         usage=None,
     )
     chunk2 = ModelResponseStream(
         id="chatcmpl-or",
         created=1742056048,
         model="openrouter/claude",
-        choices=[StreamingChoices(finish_reason="stop", index=0, delta=Delta(content=""))],
+        choices=[
+            StreamingChoices(finish_reason="stop", index=0, delta=Delta(content=""))
+        ],
         usage=None,
     )
     usage_only_chunk = ModelResponseStream(
@@ -3667,7 +3794,9 @@ async def test_openrouter_streaming_usage_only_chunk_without_stream_options():
         created=1742056049,
         model="openrouter/claude",
         choices=[],
-        usage=Usage(completion_tokens=5, prompt_tokens=10, total_tokens=15, cost=0.00025),
+        usage=Usage(
+            completion_tokens=5, prompt_tokens=10, total_tokens=15, cost=0.00025
+        ),
     )
 
     class MockCallback(CustomLogger):
@@ -3696,7 +3825,9 @@ async def test_openrouter_streaming_usage_only_chunk_without_stream_options():
     )
 
     response = CustomStreamWrapper(
-        completion_stream=ModelResponseListIterator(model_responses=[chunk1, chunk2, usage_only_chunk]),
+        completion_stream=ModelResponseListIterator(
+            model_responses=[chunk1, chunk2, usage_only_chunk]
+        ),
         model="openrouter/claude",
         custom_llm_provider="openrouter",
         logging_obj=stream_logging_obj,
@@ -3736,22 +3867,32 @@ def test_openrouter_streaming_cost_propagates_to_hidden_params():
         id="chatcmpl-or",
         created=1742056047,
         model="openrouter/claude",
-        choices=[StreamingChoices(finish_reason=None, index=0, delta=Delta(content="Hi", role="assistant"))],
+        choices=[
+            StreamingChoices(
+                finish_reason=None, index=0, delta=Delta(content="Hi", role="assistant")
+            )
+        ],
         usage=None,
     )
     chunk2 = ModelResponseStream(
         id="chatcmpl-or",
         created=1742056048,
         model="openrouter/claude",
-        choices=[StreamingChoices(finish_reason="stop", index=0, delta=Delta(content=""))],
+        choices=[
+            StreamingChoices(finish_reason="stop", index=0, delta=Delta(content=""))
+        ],
         usage=None,
     )
     chunk3 = ModelResponseStream(
         id="chatcmpl-or",
         created=1742056049,
         model="openrouter/claude",
-        choices=[StreamingChoices(finish_reason=None, index=0, delta=Delta(content=""))],
-        usage=Usage(completion_tokens=5, prompt_tokens=10, total_tokens=15, cost=0.00025),
+        choices=[
+            StreamingChoices(finish_reason=None, index=0, delta=Delta(content=""))
+        ],
+        usage=Usage(
+            completion_tokens=5, prompt_tokens=10, total_tokens=15, cost=0.00025
+        ),
     )
 
     # Build the complete response as stream_chunk_builder does
@@ -3768,12 +3909,19 @@ def test_openrouter_streaming_cost_propagates_to_hidden_params():
     CustomStreamWrapper._propagate_usage_cost_to_hidden_params(complete_response, "openrouter")
 
     assert "additional_headers" in complete_response._hidden_params
-    assert complete_response._hidden_params["additional_headers"]["llm_provider-x-litellm-response-cost"] == 0.00025
+    assert (
+        complete_response._hidden_params["additional_headers"][
+            "llm_provider-x-litellm-response-cost"
+        ]
+        == 0.00025
+    )
 
     # Verify the cost calculator would pick this up
     from litellm.cost.entry import get_response_cost_from_hidden_params
 
-    provider_cost = get_response_cost_from_hidden_params(complete_response._hidden_params)
+    provider_cost = get_response_cost_from_hidden_params(
+        complete_response._hidden_params
+    )
     assert provider_cost == 0.00025
 
 
@@ -3800,14 +3948,18 @@ def test_perplexity_streaming_dict_cost_bills_through_its_own_calculator():
             id="chatcmpl-pplx",
             created=1742056048,
             model="perplexity/sonar",
-            choices=[StreamingChoices(finish_reason="stop", index=0, delta=Delta(content=""))],
+            choices=[
+                StreamingChoices(finish_reason="stop", index=0, delta=Delta(content=""))
+            ],
             usage=None,
         ),
         ModelResponseStream(
             id="chatcmpl-pplx",
             created=1742056049,
             model="perplexity/sonar",
-            choices=[StreamingChoices(finish_reason=None, index=0, delta=Delta(content=""))],
+            choices=[
+                StreamingChoices(finish_reason=None, index=0, delta=Delta(content=""))
+            ],
             usage=Usage(
                 completion_tokens=18,
                 prompt_tokens=12,
@@ -3822,7 +3974,9 @@ def test_perplexity_streaming_dict_cost_bills_through_its_own_calculator():
         ),
     ]
 
-    complete_response = litellm.stream_chunk_builder(chunks=chunks, messages=[{"role": "user", "content": "test"}])
+    complete_response = litellm.stream_chunk_builder(
+        chunks=chunks, messages=[{"role": "user", "content": "test"}]
+    )
 
     assert complete_response is not None
 
@@ -3915,7 +4069,9 @@ def test_handle_special_delta_attributes(
         id="test",
         created=1742056047,
         model=None,
-        choices=[StreamingChoices(finish_reason=None, index=0, delta=Delta(content="test"))],
+        choices=[
+            StreamingChoices(finish_reason=None, index=0, delta=Delta(content="test"))
+        ],
     )
 
     # Test with delta that has audio attribute
@@ -3924,7 +4080,9 @@ def test_handle_special_delta_attributes(
             self.audio = {"transcript": "Hello world"}
 
     audio_delta = MockDelta()
-    initialized_custom_stream_wrapper._handle_special_delta_attributes(audio_delta, model_response)
+    initialized_custom_stream_wrapper._handle_special_delta_attributes(
+        audio_delta, model_response
+    )
 
     # Should copy the audio attribute
     assert hasattr(model_response.choices[0].delta, "audio")
@@ -3940,10 +4098,14 @@ def test_handle_special_delta_attributes(
         id="test",
         created=1742056047,
         model=None,
-        choices=[StreamingChoices(finish_reason=None, index=0, delta=Delta(content="test"))],
+        choices=[
+            StreamingChoices(finish_reason=None, index=0, delta=Delta(content="test"))
+        ],
     )
 
-    initialized_custom_stream_wrapper._handle_special_delta_attributes(image_delta, model_response2)
+    initialized_custom_stream_wrapper._handle_special_delta_attributes(
+        image_delta, model_response2
+    )
 
     # Should copy the image attribute
     print(f"delta: {model_response2.choices[0].delta}")
@@ -3958,7 +4120,9 @@ def test_has_special_delta_attribute(
     """Test the _has_special_delta_attribute helper method"""
 
     # Test with None delta
-    assert not initialized_custom_stream_wrapper._has_special_delta_attribute(None, "audio")
+    assert not initialized_custom_stream_wrapper._has_special_delta_attribute(
+        None, "audio"
+    )
 
     # Test with delta that has the attribute
     class MockDelta:
@@ -3966,7 +4130,9 @@ def test_has_special_delta_attribute(
             self.audio = {"transcript": "test"}
 
     delta_with_audio = MockDelta()
-    assert initialized_custom_stream_wrapper._has_special_delta_attribute(delta_with_audio, "audio")
+    assert initialized_custom_stream_wrapper._has_special_delta_attribute(
+        delta_with_audio, "audio"
+    )
 
     # Test with delta that doesn't have the attribute
     class MockDeltaNoAudio:
@@ -3974,7 +4140,9 @@ def test_has_special_delta_attribute(
             self.content = "test"
 
     delta_without_audio = MockDeltaNoAudio()
-    assert not initialized_custom_stream_wrapper._has_special_delta_attribute(delta_without_audio, "audio")
+    assert not initialized_custom_stream_wrapper._has_special_delta_attribute(
+        delta_without_audio, "audio"
+    )
 
     # Test with delta that has the attribute but it's None
     class MockDeltaNone:
@@ -3982,7 +4150,9 @@ def test_has_special_delta_attribute(
             self.audio = None
 
     delta_with_none = MockDeltaNone()
-    assert not initialized_custom_stream_wrapper._has_special_delta_attribute(delta_with_none, "audio")
+    assert not initialized_custom_stream_wrapper._has_special_delta_attribute(
+        delta_with_none, "audio"
+    )
 
 
 def test_is_chunk_non_empty_with_empty_tool_calls(
@@ -4178,7 +4348,12 @@ _REPETITION_TEST_CASES = [
     pytest.param(
         ["same"] * (litellm.REPEATED_STREAMING_CHUNK_LIMIT // 2 + 1)
         + ["different_mid"]
-        + ["same"] * (litellm.REPEATED_STREAMING_CHUNK_LIMIT - litellm.REPEATED_STREAMING_CHUNK_LIMIT // 2 + 1),
+        + ["same"]
+        * (
+            litellm.REPEATED_STREAMING_CHUNK_LIMIT
+            - litellm.REPEATED_STREAMING_CHUNK_LIMIT // 2
+            + 1
+        ),
         False,
         id="middle_chunk_different_no_raise",
     ),
@@ -4207,7 +4382,6 @@ def test_raise_on_model_repetition(
     chunks = _build_chunks(chunks_pattern, len(chunks_pattern))
 
     if should_raise:
-
         def _feed():
             for chunk in chunks:
                 wrapper.chunks.append(chunk)
@@ -4458,12 +4632,12 @@ def test_usage_chunk_after_finish_reason_updates_hidden_params(logging_obj):
     last_chunk = collected[-1]
     hidden_usage = last_chunk._hidden_params.get("usage")
     assert hidden_usage is not None, "Expected usage in _hidden_params"
-    assert hidden_usage.prompt_tokens == 20, (
-        f"Expected prompt_tokens=20 from provider, got {hidden_usage.prompt_tokens}"
-    )
-    assert hidden_usage.completion_tokens == 135, (
-        f"Expected completion_tokens=135 from provider, got {hidden_usage.completion_tokens}"
-    )
+    assert (
+        hidden_usage.prompt_tokens == 20
+    ), f"Expected prompt_tokens=20 from provider, got {hidden_usage.prompt_tokens}"
+    assert (
+        hidden_usage.completion_tokens == 135
+    ), f"Expected completion_tokens=135 from provider, got {hidden_usage.completion_tokens}"
 
 
 @pytest.mark.parametrize("sync_mode", [True, False])
@@ -4872,7 +5046,9 @@ def test_content_not_dropped_when_finish_reason_already_set(
 
     result = initialized_custom_stream_wrapper.chunk_creator(chunk=content_chunk)
 
-    assert result is not None, "chunk_creator() returned None — content was dropped (issue #22098)"
+    assert (
+        result is not None
+    ), "chunk_creator() returned None — content was dropped (issue #22098)"
     assert result.choices[0].delta.content == "world!"
 
 
@@ -4924,10 +5100,14 @@ def test_tool_use_not_dropped_when_finish_reason_already_set(
 
     result = initialized_custom_stream_wrapper.chunk_creator(chunk=tool_chunk)
 
-    assert result is not None, "chunk_creator() returned None — tool_use data was dropped"
+    assert (
+        result is not None
+    ), "chunk_creator() returned None — tool_use data was dropped"
 
     tool_calls = result.choices[0].delta.tool_calls
-    assert tool_calls is not None and len(tool_calls) > 0, "tool_calls should contain at least one tool call"
+    assert (
+        tool_calls is not None and len(tool_calls) > 0
+    ), "tool_calls should contain at least one tool call"
     assert tool_calls[0].id == "call_1"
     assert tool_calls[0].function.name == "get_weather"
 
@@ -5499,7 +5679,9 @@ def test_dispatch_vllm_extracts_output_text(
     class _VLLMChunk:
         outputs = [_Output()]
 
-    result, _, completion_obj = _run_dispatch(initialized_custom_stream_wrapper, [_VLLMChunk()])
+    result, _, completion_obj = _run_dispatch(
+        initialized_custom_stream_wrapper, [_VLLMChunk()]
+    )
 
     assert isinstance(result, _ProviderChunkParsed)
     assert completion_obj["content"] == "hello from vllm"
@@ -5513,7 +5695,9 @@ def test_dispatch_petals_slices_completion_stream(
     initialized_custom_stream_wrapper.custom_llm_provider = "petals"
     initialized_custom_stream_wrapper.completion_stream = "A" * 50
 
-    result, _, completion_obj = _run_dispatch(initialized_custom_stream_wrapper, chunk=None)
+    result, _, completion_obj = _run_dispatch(
+        initialized_custom_stream_wrapper, chunk=None
+    )
 
     assert isinstance(result, _ProviderChunkParsed)
     assert completion_obj["content"] == "A" * 30
@@ -5528,7 +5712,9 @@ def test_dispatch_petals_empty_stream_sets_stop(
     initialized_custom_stream_wrapper.custom_llm_provider = "petals"
     initialized_custom_stream_wrapper.completion_stream = ""
 
-    result, _, completion_obj = _run_dispatch(initialized_custom_stream_wrapper, chunk=None)
+    result, _, completion_obj = _run_dispatch(
+        initialized_custom_stream_wrapper, chunk=None
+    )
 
     assert isinstance(result, _ProviderChunkParsed)
     assert completion_obj["content"] == ""
@@ -5564,7 +5750,9 @@ def test_dispatch_cached_response_extracts_delta(
         ],
     )
 
-    result, model_response, completion_obj = _run_dispatch(initialized_custom_stream_wrapper, chunk)
+    result, model_response, completion_obj = _run_dispatch(
+        initialized_custom_stream_wrapper, chunk
+    )
 
     assert isinstance(result, _ProviderChunkParsed)
     assert completion_obj["content"] == "cached text"
@@ -5581,7 +5769,9 @@ def test_dispatch_cached_response_without_choices_is_an_empty_chunk(
     initialized_custom_stream_wrapper.custom_llm_provider = "cached_response"
     chunk: Final = ModelResponseStream(id="chatcmpl-cache-empty", choices=[])
 
-    result, model_response, completion_obj = _run_dispatch(initialized_custom_stream_wrapper, chunk)
+    result, model_response, completion_obj = _run_dispatch(
+        initialized_custom_stream_wrapper, chunk
+    )
 
     assert isinstance(result, _ProviderChunkParsed)
     assert completion_obj["content"] is None
@@ -5630,7 +5820,9 @@ def test_dispatch_vertex_ai_legacy_text_and_finish_reason(
         candidates = [_Candidate()]
         text = "vertex content"
 
-    result, _, completion_obj = _run_dispatch(initialized_custom_stream_wrapper, _VertexChunk())
+    result, _, completion_obj = _run_dispatch(
+        initialized_custom_stream_wrapper, _VertexChunk()
+    )
 
     assert isinstance(result, _ProviderChunkParsed)
     assert completion_obj["content"] == "vertex content"
@@ -5647,7 +5839,9 @@ def test_dispatch_vertex_ai_legacy_without_candidates_stringifies_chunk(
         def __str__(self) -> str:
             return "raw vertex blob"
 
-    result, _, completion_obj = _run_dispatch(initialized_custom_stream_wrapper, _RawChunk())
+    result, _, completion_obj = _run_dispatch(
+        initialized_custom_stream_wrapper, _RawChunk()
+    )
 
     assert isinstance(result, _ProviderChunkParsed)
     assert completion_obj["content"] == "raw vertex blob"
@@ -5684,7 +5878,9 @@ def test_dispatch_vertex_ai_legacy_function_call(
         def text(self):
             raise RuntimeError("Part has no text.")
 
-    result, _, _ = _run_dispatch(initialized_custom_stream_wrapper, _VertexFunctionChunk())
+    result, _, _ = _run_dispatch(
+        initialized_custom_stream_wrapper, _VertexFunctionChunk()
+    )
 
     assert isinstance(result, _ProviderChunkParsed)
     tool_calls = result.response_obj["original_chunk"].choices[0].delta.tool_calls
@@ -5701,7 +5897,11 @@ def test_dispatch_custom_provider_returns_chunk_early(
     straight through as an early return rather than re-parsing it."""
     monkeypatch.setattr(litellm, "_custom_providers", ["my-custom-llm"])
     initialized_custom_stream_wrapper.custom_llm_provider = "my-custom-llm"
-    chunk = ModelResponseStream(choices=[StreamingChoices(index=0, delta=Delta(content="hi"), finish_reason=None)])
+    chunk = ModelResponseStream(
+        choices=[
+            StreamingChoices(index=0, delta=Delta(content="hi"), finish_reason=None)
+        ]
+    )
 
     result, _, _ = _run_dispatch(initialized_custom_stream_wrapper, chunk)
 
@@ -5717,7 +5917,11 @@ def test_dispatch_custom_provider_finish_only_returns_none_early(
     records the reason and returns None so no empty delta is emitted."""
     monkeypatch.setattr(litellm, "_custom_providers", ["my-custom-llm"])
     initialized_custom_stream_wrapper.custom_llm_provider = "my-custom-llm"
-    chunk = ModelResponseStream(choices=[StreamingChoices(index=0, delta=Delta(content=None), finish_reason="stop")])
+    chunk = ModelResponseStream(
+        choices=[
+            StreamingChoices(index=0, delta=Delta(content=None), finish_reason="stop")
+        ]
+    )
 
     result, _, _ = _run_dispatch(initialized_custom_stream_wrapper, chunk)
 
@@ -5732,7 +5936,9 @@ def test_dispatch_text_completion_codestral_parses_chunk(
     """text-completion-codestral streams raw SSE JSON strings that the dispatch
     routes through CodestralTextCompletionConfig to extract content/finish."""
     initialized_custom_stream_wrapper.custom_llm_provider = "text-completion-codestral"
-    chunk = json.dumps({"choices": [{"delta": {"content": "codestral text"}, "finish_reason": "stop"}]})
+    chunk = json.dumps(
+        {"choices": [{"delta": {"content": "codestral text"}, "finish_reason": "stop"}]}
+    )
 
     result, _, completion_obj = _run_dispatch(initialized_custom_stream_wrapper, chunk)
 
@@ -5805,7 +6011,9 @@ def test_dispatch_text_completion_openai_with_usage(
         choices = [_Choice()]
         usage = _Usage()
 
-    result, model_response, completion_obj = _run_dispatch(initialized_custom_stream_wrapper, _TextChunk())
+    result, model_response, completion_obj = _run_dispatch(
+        initialized_custom_stream_wrapper, _TextChunk()
+    )
 
     assert isinstance(result, _ProviderChunkParsed)
     assert completion_obj["content"] == "oai text"
@@ -6090,7 +6298,9 @@ async def test_azure_streaming_role_preserved_with_include_usage(sync_mode: bool
     - sent_first_chunk is only marked for chunks with real choices
     - Chunks with role in delta are not discarded as empty
     """
-    completion_stream = ModelResponseListIterator(model_responses=_AZURE_CHUNKS_WITH_PROMPT_FILTER)
+    completion_stream = ModelResponseListIterator(
+        model_responses=_AZURE_CHUNKS_WITH_PROMPT_FILTER
+    )
 
     response = CustomStreamWrapper(
         completion_stream=completion_stream,
@@ -6117,14 +6327,19 @@ async def test_azure_streaming_role_preserved_with_include_usage(sync_mode: bool
             chunks.append(chunk)
 
     # The prompt_filter chunk should be forwarded with choices=[]
-    assert len(chunks[0].choices) == 0, (
-        f"Expected prompt_filter chunk with choices=[], got {len(chunks[0].choices)} choices"
-    )
+    assert (
+        len(chunks[0].choices) == 0
+    ), f"Expected prompt_filter chunk with choices=[], got {len(chunks[0].choices)} choices"
 
     # At least one chunk must have role='assistant' in its delta
-    has_role = any(len(c.choices) > 0 and getattr(c.choices[0].delta, "role", None) == "assistant" for c in chunks)
-    assert has_role, "No chunk contained role='assistant' in delta (issue #24221). Chunk deltas: " + str(
-        [c.choices[0].delta if c.choices else "no choices" for c in chunks]
+    has_role = any(
+        len(c.choices) > 0 and getattr(c.choices[0].delta, "role", None) == "assistant"
+        for c in chunks
+    )
+    assert has_role, (
+        "No chunk contained role='assistant' in delta (issue #24221). "
+        "Chunk deltas: "
+        + str([c.choices[0].delta if c.choices else "no choices" for c in chunks])
     )
 
 
@@ -6239,7 +6454,9 @@ async def test_responses_bridged_tool_call_stream_sets_the_model_on_every_chunk(
     tool_call_chunks: Final = [c for c in received if c.choices and c.choices[0].delta.tool_calls]
 
     assert tool_call_chunks, [c.choices[0].delta for c in received if c.choices]
-    assert [c.choices[0].finish_reason for c in received if c.choices and c.choices[0].finish_reason] == ["tool_calls"]
+    assert [c.choices[0].finish_reason for c in received if c.choices and c.choices[0].finish_reason] == [
+        "tool_calls"
+    ]
     assert [c.model for c in received] == [_BRIDGED_MODEL] * len(received), [c.model for c in received]
 
 
@@ -6408,7 +6625,9 @@ def test_gemini_legacy_vertex_tool_calls_finish_reason_with_stop_enum():
     )
 
 
-@pytest.mark.parametrize("finish_reason", ["stop", "tool_calls", "length", "content_filter"])
+@pytest.mark.parametrize(
+    "finish_reason", ["stop", "tool_calls", "length", "content_filter"]
+)
 def test_chunk_creator_passes_through_model_response_stream(
     initialized_custom_stream_wrapper: CustomStreamWrapper,
     finish_reason: str,
@@ -6525,9 +6744,9 @@ def test_chunk_creator_strips_finish_reason_from_content_chunk(
     litellm._custom_providers.remove("my-custom-provider")
 
     assert result is not None
-    assert result.choices[0].finish_reason is None, (
-        "finish_reason must be stripped from content chunks to avoid double terminal chunks"
-    )
+    assert (
+        result.choices[0].finish_reason is None
+    ), "finish_reason must be stripped from content chunks to avoid double terminal chunks"
     assert initialized_custom_stream_wrapper.received_finish_reason == "stop"
 
 
@@ -6554,7 +6773,9 @@ def test_chunk_creator_tool_calls_not_dropped_on_finish(
                     tool_calls=[
                         ChatCompletionDeltaToolCall(
                             id="call_abc",
-                            function=Function(name="get_weather", arguments='{"city":"NYC"}'),
+                            function=Function(
+                                name="get_weather", arguments='{"city":"NYC"}'
+                            ),
                             type="function",
                             index=0,
                         )
@@ -6607,7 +6828,9 @@ def test_record_partial_usage_for_failure_stashes_usage_and_cost():
                 StreamingChoices(
                     finish_reason=None,
                     index=0,
-                    delta=Delta(content="The Roman Empire began when", role="assistant"),
+                    delta=Delta(
+                        content="The Roman Empire began when", role="assistant"
+                    ),
                 )
             ],
             usage=Usage(prompt_tokens=30, completion_tokens=1, total_tokens=31),
@@ -6746,7 +6969,9 @@ def _wrapper_with_partial_chunks(
                 StreamingChoices(
                     finish_reason=None,
                     index=0,
-                    delta=Delta(content="The Roman Empire began when", role="assistant"),
+                    delta=Delta(
+                        content="The Roman Empire began when", role="assistant"
+                    ),
                 )
             ],
             usage=usage,
@@ -7148,7 +7373,9 @@ def test_record_partial_usage_for_failure_carries_up_openai_style_cached_tokens(
         total_tokens=1010,
         prompt_tokens_details=PromptTokensDetailsWrapper(cached_tokens=500),
     )
-    wrapper, logging_obj = _wrapper_with_partial_chunks(chunk_model="gpt-4o-mini", usage=recovered)
+    wrapper, logging_obj = _wrapper_with_partial_chunks(
+        chunk_model="gpt-4o-mini", usage=recovered
+    )
 
     wrapper._record_partial_usage_for_failure()
 
@@ -7165,7 +7392,9 @@ def test_record_partial_usage_for_failure_keeps_cache_values_recovered_from_chun
         cache_read_input_tokens=7,
         cache_creation_input_tokens=3,
     )
-    wrapper, logging_obj = _wrapper_with_partial_chunks(chunk_model="gpt-4o-mini", usage=recovered)
+    wrapper, logging_obj = _wrapper_with_partial_chunks(
+        chunk_model="gpt-4o-mini", usage=recovered
+    )
 
     wrapper._record_partial_usage_for_failure()
 
@@ -7186,7 +7415,9 @@ async def test_stream_chunk_builder_raise_at_end_of_stream_still_recovers_usage(
     before the fix it escaped __next__/__anext__ and the request was dropped from
     SpendLogs while the provider billed the tokens. The wrapper must catch it and
     recover usage from the raw chunks so cost is still tracked."""
-    final_usage_block = Usage(completion_tokens=392, prompt_tokens=1799, total_tokens=2191)
+    final_usage_block = Usage(
+        completion_tokens=392, prompt_tokens=1799, total_tokens=2191
+    )
     final_chunk = ModelResponseStream(
         id="chatcmpl-raise-test",
         created=1742056047,
@@ -7237,9 +7468,9 @@ async def test_stream_chunk_builder_raise_at_end_of_stream_still_recovers_usage(
                 if getattr(chunk, "usage", None) is not None:
                     seen_usage.append(chunk.usage)
 
-    assert any(u.total_tokens == final_usage_block.total_tokens for u in seen_usage), (
-        "usage recovered from raw chunks was not emitted after stream_chunk_builder raised"
-    )
+    assert any(
+        u.total_tokens == final_usage_block.total_tokens for u in seen_usage
+    ), "usage recovered from raw chunks was not emitted after stream_chunk_builder raised"
 
 
 @pytest.mark.parametrize("sync_mode", [True, False])
@@ -7268,7 +7499,9 @@ async def test_stream_chunk_builder_raise_and_usage_recovery_failure_does_not_cr
     )
 
     response = CustomStreamWrapper(
-        completion_stream=ModelResponseListIterator(model_responses=bedrock_chunks + [final_chunk]),
+        completion_stream=ModelResponseListIterator(
+            model_responses=bedrock_chunks + [final_chunk]
+        ),
         model="bedrock/claude-haiku-4-5-20251001-v1:0",
         custom_llm_provider="bedrock",
         logging_obj=Logging(
@@ -7284,8 +7517,12 @@ async def test_stream_chunk_builder_raise_and_usage_recovery_failure_does_not_cr
     )
 
     with (
-        patch.object(litellm, "stream_chunk_builder", side_effect=Exception("assembly failed")),
-        patch.object(sh_module, "calculate_total_usage", side_effect=Exception("recovery failed")),
+        patch.object(
+            litellm, "stream_chunk_builder", side_effect=Exception("assembly failed")
+        ),
+        patch.object(
+            sh_module, "calculate_total_usage", side_effect=Exception("recovery failed")
+        ),
     ):
         # must not raise even though both assembly and recovery fail
         if sync_mode:
@@ -7359,7 +7596,9 @@ async def test_transport_read_error_after_finish_reason_ends_stream_gracefully(
     chunks = [chunk async for chunk in response]
 
     finish_reasons = [
-        chunk.choices[0].finish_reason for chunk in chunks if chunk.choices and chunk.choices[0].finish_reason
+        chunk.choices[0].finish_reason
+        for chunk in chunks
+        if chunk.choices and chunk.choices[0].finish_reason
     ]
     contents = [
         chunk.choices[0].delta.content
@@ -7423,7 +7662,6 @@ async def test_transport_read_error_before_finish_reason_raises(logging_obj: Log
     )
 
     received = []
-
     async def _drain():
         async for chunk in response:
             received.append(chunk)
@@ -7432,7 +7670,9 @@ async def test_transport_read_error_before_finish_reason_raises(logging_obj: Log
         await _drain()
 
     fabricated_finish_reasons = [
-        chunk.choices[0].finish_reason for chunk in received if chunk.choices and chunk.choices[0].finish_reason
+        chunk.choices[0].finish_reason
+        for chunk in received
+        if chunk.choices and chunk.choices[0].finish_reason
     ]
     assert fabricated_finish_reasons == []
 
@@ -8483,10 +8723,9 @@ def test_openai_chunk_creator_emits_each_chunk_as_the_same_json(
 
     outputs: Final = tuple(wrapper.chunk_creator(chunk=chunk) for chunk in chunks)
 
-    assert (
-        tuple(output.model_copy(update={"created": 1}).model_dump_json() if output else None for output in outputs)
-        == expected_json
-    )
+    assert tuple(
+        output.model_copy(update={"created": 1}).model_dump_json() if output else None for output in outputs
+    ) == expected_json
 
 
 def test_chunk_creator_skips_full_dump_of_model_response_stream_chunks(
@@ -8658,7 +8897,9 @@ def _joined_token_ids(choices: Sequence[Mapping[str, object]]) -> tuple[int, ...
     return tuple(chain.from_iterable(_TOKEN_IDS.validate_python(choice.get("token_ids")) or () for choice in choices))
 
 
-def _hosted_vllm_stream(logging_obj: Logging, upstream_choices: Sequence[Mapping[str, object]]) -> CustomStreamWrapper:
+def _hosted_vllm_stream(
+    logging_obj: Logging, upstream_choices: Sequence[Mapping[str, object]]
+) -> CustomStreamWrapper:
     sse_lines: Final = (
         *(
             "data: " + json.dumps({"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "m", "choices": [c]})
@@ -8895,10 +9136,7 @@ def test_hosted_vllm_stream_with_two_choices_finishes_the_first_choice_before_th
     emitted: Final = _hosted_vllm_stream_choices(
         logging_obj,
         (
-            *(
-                {"index": index, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}
-                for index in (0, 1)
-            ),
+            *({"index": index, "delta": {"role": "assistant", "content": ""}, "finish_reason": None} for index in (0, 1)),
             {"index": 0, "delta": {"content": "1"}, "finish_reason": "stop", "stop_reason": ",2", "token_ids": [16]},
             {"index": 1, "delta": {"content": ""}, "finish_reason": None, "token_ids": [26]},
             {"index": 1, "delta": {"content": ""}, "finish_reason": None, "token_ids": [11]},
@@ -8998,26 +9236,14 @@ _AZURE_FINISH_FILTER_RESULTS: Final = {"protected_material_text": {"detected": F
 def _azure_stream_chunks() -> tuple[ChatCompletionChunk, ...]:
     def chunk(choices: list[dict[str, object]], **extras: object) -> ChatCompletionChunk:
         return ChatCompletionChunk.model_validate(
-            {
-                "id": "c1",
-                "created": 1,
-                "model": "gpt-4o",
-                "object": "chat.completion.chunk",
-                "choices": choices,
-                **extras,
-            }
+            {"id": "c1", "created": 1, "model": "gpt-4o", "object": "chat.completion.chunk", "choices": choices, **extras}
         )
 
     return (
         chunk([], prompt_filter_results=_AZURE_PROMPT_FILTER_RESULTS, obfuscation="held"),
-        chunk(
-            [{"index": 0, "delta": {"role": "assistant", "content": ""}, "content_filter_results": {}}],
-            obfuscation="own",
-        ),
+        chunk([{"index": 0, "delta": {"role": "assistant", "content": ""}, "content_filter_results": {}}], obfuscation="own"),
         chunk([{"index": 0, "delta": {"content": "Red"}, "content_filter_results": {}}]),
-        chunk(
-            [{"index": 0, "delta": {}, "finish_reason": "stop", "content_filter_results": _AZURE_FINISH_FILTER_RESULTS}]
-        ),
+        chunk([{"index": 0, "delta": {}, "finish_reason": "stop", "content_filter_results": _AZURE_FINISH_FILTER_RESULTS}]),
     )
 
 
@@ -9059,9 +9285,7 @@ async def test_azure_stream_passes_on_prompt_filter_results_and_finish_content_f
     chunks: Final = list(wrapper) if sync_mode else [chunk async for chunk in wrapper]
     frames: Final = [_wire_dump(chunk) for chunk in chunks]
     first_choice_frame: Final = next(frame for frame in frames if frame["choices"])
-    finish_frame: Final = next(
-        frame for frame in frames if frame["choices"] and frame["choices"][0].get("finish_reason")
-    )
+    finish_frame: Final = next(frame for frame in frames if frame["choices"] and frame["choices"][0].get("finish_reason"))
 
     assert [index for index, frame in enumerate(frames) if "prompt_filter_results" in frame] == [prompt_filter_frame]
     assert frames[prompt_filter_frame]["prompt_filter_results"] == _AZURE_PROMPT_FILTER_RESULTS
@@ -9132,21 +9356,9 @@ _TWO_CHOICE_ROLE_CHUNKS: Final = tuple(
         pytest.param(
             (
                 *_TWO_CHOICE_ROLE_CHUNKS,
-                {
-                    "index": 0,
-                    "delta": {"content": "1"},
-                    "finish_reason": "stop",
-                    "stop_reason": ", 3",
-                    "token_ids": [16],
-                },
+                {"index": 0, "delta": {"content": "1"}, "finish_reason": "stop", "stop_reason": ", 3", "token_ids": [16]},
                 {"index": 1, "delta": {"content": ""}, "finish_reason": None, "token_ids": [26]},
-                {
-                    "index": 1,
-                    "delta": {"content": "1"},
-                    "finish_reason": "stop",
-                    "stop_reason": 151645,
-                    "token_ids": [27],
-                },
+                {"index": 1, "delta": {"content": "1"}, "finish_reason": "stop", "stop_reason": 151645, "token_ids": [27]},
             ),
             id="other-choice-streams-after-a-finish",
         ),
@@ -9390,12 +9602,7 @@ def test_openai_chunk_creator_keeps_custom_tool_name_key_on_later_chunks(
                     "delta": {
                         "role": "assistant",
                         "tool_calls": [
-                            {
-                                "index": 0,
-                                "id": "call_1",
-                                "type": "custom",
-                                "custom": {"name": "run_python", "input": ""},
-                            }
+                            {"index": 0, "id": "call_1", "type": "custom", "custom": {"name": "run_python", "input": ""}}
                         ],
                     },
                     "finish_reason": None,
@@ -9466,12 +9673,18 @@ def test_chunk_creator_preserves_hidden_provider_specific_fields_from_parsed_chu
             {
                 "input_cost_per_token": 0.01,
                 "output_cost_per_token": 0.02,
-                "tiered_pricing": [{"range": [0, 128000], "input_cost_per_token": 0.0, "output_cost_per_token": 0.0}],
+                "tiered_pricing": [
+                    {"range": [0, 128000], "input_cost_per_token": 0.0, "output_cost_per_token": 0.0}
+                ],
             },
             0.0,
         ),
         (
-            {"tiered_pricing": [{"range": [0, 128000], "input_cost_per_token": 0.0, "output_cost_per_token": 0.0}]},
+            {
+                "tiered_pricing": [
+                    {"range": [0, 128000], "input_cost_per_token": 0.0, "output_cost_per_token": 0.0}
+                ]
+            },
             0.0,
         ),
     ],
@@ -9544,9 +9757,7 @@ def test_the_usage_chunk_carries_the_bill_the_builder_priced_for_the_spend_row()
 
 
 @pytest.mark.parametrize("upstream_cost", [None, 0.001])
-def test_rebuilding_a_priced_stream_bills_the_margin_once(
-    monkeypatch: pytest.MonkeyPatch, upstream_cost: float | None
-) -> None:
+def test_rebuilding_a_priced_stream_bills_the_margin_once(monkeypatch: pytest.MonkeyPatch, upstream_cost: float | None) -> None:
     from litellm.litellm_core_utils.core_helpers import stamp_litellm_bill_on_usage
     from litellm.litellm_core_utils.streaming_handler import (
         _stamp_usage_cost,  # pyright: ignore[reportPrivateUsage]  # the helper under test
@@ -9567,9 +9778,7 @@ def test_rebuilding_a_priced_stream_bills_the_margin_once(
     usage_chunk: Final = ModelResponseStream(id="chunk-1", model=model, choices=[], usage=shared_usage)
 
     _stamp_usage_cost(usage_chunk, complete)
-    rebuilt: Final = litellm.stream_chunk_builder(
-        [text_chunk, usage_chunk], messages=[{"role": "user", "content": "hi"}]
-    )
+    rebuilt: Final = litellm.stream_chunk_builder([text_chunk, usage_chunk], messages=[{"role": "user", "content": "hi"}])
 
     assert rebuilt is not None and rebuilt.usage is not None  # pyright: ignore[reportAttributeAccessIssue]  # ModelResponse carries usage at runtime
     assert usage_chunk.usage is not None and usage_chunk.usage.cost == pytest.approx(billed_once)
@@ -9582,12 +9791,8 @@ def test_rebuilding_a_priced_stream_bills_the_margin_once(
 @pytest.mark.parametrize("has_served_model", [True, False])
 @pytest.mark.parametrize(
     ("wrapper_provider", "logging_provider"),
-    [
-        ("openrouter", "openrouter"),
-        ("cached_response", "openrouter"),
-        ("openai", "openai"),
-        ("cached_response", "openai"),
-    ],
+    [("openrouter", "openrouter"), ("cached_response", "openrouter"),
+     ("openai", "openai"), ("cached_response", "openai")],
 )
 @pytest.mark.asyncio
 async def test_openrouter_served_model_survives_blank_chunks_usage_and_cache_replay(
@@ -9610,50 +9815,34 @@ async def test_openrouter_served_model_survives_blank_chunks_usage_and_cache_rep
     )
     chunks: Final = [
         ModelResponseStream(
-            id="served-stream",
-            created=1,
-            model=None,
+            id="served-stream", created=1, model=None,
             choices=[StreamingChoices(index=0, delta=Delta(role="assistant"))],
         ),
         ModelResponseStream(
-            id="served-stream",
-            created=1,
-            model=selected_model,
+            id="served-stream", created=1, model=selected_model,
             choices=[StreamingChoices(index=0, delta=Delta(content="hello"))],
             usage=Usage(prompt_tokens=3, completion_tokens=2, total_tokens=5),
         ),
         ModelResponseStream(
-            id="served-stream",
-            created=1,
-            model=None,
+            id="served-stream", created=1, model=None,
             choices=[StreamingChoices(index=0, delta=Delta(content=" world"))],
         ),
         ModelResponseStream(
-            id="served-stream",
-            created=1,
-            model="",
+            id="served-stream", created=1, model="",
             choices=[StreamingChoices(index=0, delta=Delta(), finish_reason="stop")],
         ),
         ModelResponseStream(
-            id="served-stream",
-            created=1,
-            model=None,
-            choices=[],
+            id="served-stream", created=1, model=None, choices=[],
             usage=Usage(prompt_tokens=3, completion_tokens=2, total_tokens=5),
         ),
     ]
     wrapper: Final = CustomStreamWrapper(
         completion_stream=ModelResponseListIterator(model_responses=chunks),
-        model="auto",
-        logging_obj=logging_obj,
-        custom_llm_provider=wrapper_provider,
+        model="auto", logging_obj=logging_obj, custom_llm_provider=wrapper_provider,
         stream_options={"include_usage": True},
     )
     logging_obj.update_environment_variables(
-        litellm_params={},
-        optional_params={},
-        model="auto",
-        custom_llm_provider=logging_provider,
+        litellm_params={}, optional_params={}, model="auto", custom_llm_provider=logging_provider,
     )
     first: Final = next(wrapper) if sync_mode else await wrapper.__anext__()
     second: Final = next(wrapper) if sync_mode else await wrapper.__anext__()
@@ -9713,13 +9902,22 @@ def test_chunk_creator_keeps_provider_model_private_across_stream():
     assert terminal_result is not None
     assert first_result.model == "requested-route"
     assert terminal_result.model == "requested-route"
-    assert get_hidden_params_dict(first_result)["provider_response_model"] == "selected-model"
-    assert get_hidden_params_dict(terminal_result)["provider_response_model"] == "selected-model"
+    assert (
+        get_hidden_params_dict(first_result)["provider_response_model"]
+        == "selected-model"
+    )
+    assert (
+        get_hidden_params_dict(terminal_result)["provider_response_model"]
+        == "selected-model"
+    )
 
     assembled = litellm.stream_chunk_builder(chunks=[first_result, terminal_result])
     assert assembled is not None
     assert assembled.model == "requested-route"
-    assert get_hidden_params_dict(assembled)["provider_response_model"] == "selected-model"
+    assert (
+        get_hidden_params_dict(assembled)["provider_response_model"]
+        == "selected-model"
+    )
 
 
 def test_assembled_stream_uses_later_provider_model_for_cost(
@@ -9797,20 +9995,35 @@ def test_assembled_stream_uses_later_provider_model_for_cost(
     assert router_result is not None
     assert selected_result is not None
     assert terminal_result is not None
-    assert get_hidden_params_dict(router_result)["provider_response_model"] == "azure-model-router"
-    assert get_hidden_params_dict(selected_result)["provider_response_model"] == "gpt-4.1-nano-2025-04-14"
-    assert get_hidden_params_dict(terminal_result)["provider_response_model"] == "azure-model-router"
+    assert (
+        get_hidden_params_dict(router_result)["provider_response_model"]
+        == "azure-model-router"
+    )
+    assert (
+        get_hidden_params_dict(selected_result)["provider_response_model"]
+        == "gpt-4.1-nano-2025-04-14"
+    )
+    assert (
+        get_hidden_params_dict(terminal_result)["provider_response_model"]
+        == "azure-model-router"
+    )
 
-    assembled = litellm.stream_chunk_builder(chunks=[router_result, selected_result, terminal_result])
+    assembled = litellm.stream_chunk_builder(
+        chunks=[router_result, selected_result, terminal_result]
+    )
     assert assembled is not None
     assert assembled.model == "gpt-4.1-nano-2025-04-14"
-    assert get_hidden_params_dict(assembled)["provider_response_model"] == "gpt-4.1-nano-2025-04-14"
+    assert (
+        get_hidden_params_dict(assembled)["provider_response_model"]
+        == "gpt-4.1-nano-2025-04-14"
+    )
     assembled.usage = Usage(prompt_tokens=10, completion_tokens=5, total_tokens=15)
     assert litellm.completion_cost(
         completion_response=assembled,
         custom_llm_provider="azure",
     ) == pytest.approx(
-        10 * selected_model_info["input_cost_per_token"] + 5 * selected_model_info["output_cost_per_token"]
+        10 * selected_model_info["input_cost_per_token"]
+        + 5 * selected_model_info["output_cost_per_token"]
     )
 
 
@@ -9943,7 +10156,9 @@ def test_completion_azure_stream_content_filter_no_delta():
             },
             {
                 "id": "chatcmpl-9SQxdH5hODqkWyJopWlaVOOUnFwlj",
-                "choices": [{"delta": {"content": "This"}, "finish_reason": None, "index": 0}],
+                "choices": [
+                    {"delta": {"content": "This"}, "finish_reason": None, "index": 0}
+                ],
                 "created": 1716563849,
                 "model": "gpt-4o-2024-05-13",
                 "object": "chat.completion.chunk",
@@ -9951,7 +10166,9 @@ def test_completion_azure_stream_content_filter_no_delta():
             },
             {
                 "id": "chatcmpl-9SQxdH5hODqkWyJopWlaVOOUnFwlj",
-                "choices": [{"delta": {"content": " is"}, "finish_reason": None, "index": 0}],
+                "choices": [
+                    {"delta": {"content": " is"}, "finish_reason": None, "index": 0}
+                ],
                 "created": 1716563849,
                 "model": "gpt-4o-2024-05-13",
                 "object": "chat.completion.chunk",
@@ -9959,7 +10176,9 @@ def test_completion_azure_stream_content_filter_no_delta():
             },
             {
                 "id": "chatcmpl-9SQxdH5hODqkWyJopWlaVOOUnFwlj",
-                "choices": [{"delta": {"content": " a"}, "finish_reason": None, "index": 0}],
+                "choices": [
+                    {"delta": {"content": " a"}, "finish_reason": None, "index": 0}
+                ],
                 "created": 1716563849,
                 "model": "gpt-4o-2024-05-13",
                 "object": "chat.completion.chunk",
@@ -9967,7 +10186,9 @@ def test_completion_azure_stream_content_filter_no_delta():
             },
             {
                 "id": "chatcmpl-9SQxdH5hODqkWyJopWlaVOOUnFwlj",
-                "choices": [{"delta": {"content": " dummy"}, "finish_reason": None, "index": 0}],
+                "choices": [
+                    {"delta": {"content": " dummy"}, "finish_reason": None, "index": 0}
+                ],
                 "created": 1716563849,
                 "model": "gpt-4o-2024-05-13",
                 "object": "chat.completion.chunk",
@@ -10012,7 +10233,9 @@ def test_completion_azure_stream_content_filter_no_delta():
             },
             {
                 "id": "chatcmpl-9SQxdH5hODqkWyJopWlaVOOUnFwlj",
-                "choices": [{"delta": {"content": "."}, "finish_reason": None, "index": 0}],
+                "choices": [
+                    {"delta": {"content": "."}, "finish_reason": None, "index": 0}
+                ],
                 "created": 1716563849,
                 "model": "gpt-4o-2024-05-13",
                 "object": "chat.completion.chunk",
@@ -10142,7 +10365,9 @@ async def test_completion_gemini_stream_accumulated_json(sync_mode):
         chunks = []
         if sync_mode:
             client = HTTPHandler(concurrent_limit=1)
-            with patch.object(client, "post", side_effect=gemini_mock_post_streaming) as mock_client:
+            with patch.object(
+                client, "post", side_effect=gemini_mock_post_streaming
+            ) as mock_client:
                 response = completion(
                     model="gemini/gemini-2.5-flash-lite",
                     messages=messages,
@@ -10165,7 +10390,9 @@ async def test_completion_gemini_stream_accumulated_json(sync_mode):
                 mock_client.assert_called_once()
         else:
             client = AsyncHTTPHandler(concurrent_limit=1)
-            with patch.object(client, "post", side_effect=gemini_mock_post_streaming) as mock_client:
+            with patch.object(
+                client, "post", side_effect=gemini_mock_post_streaming
+            ) as mock_client:
                 response = await litellm.acompletion(
                     model="gemini/gemini-2.5-flash-lite",
                     messages=messages,
@@ -10215,7 +10442,9 @@ def test_unit_test_custom_stream_wrapper():
         "created": 1694268190,
         "model": "gpt-3.5-turbo-0125",
         "system_fingerprint": "fp_44709d6fcb",
-        "choices": [{"index": 0, "delta": {"content": "How are you?"}, "finish_reason": "stop"}],
+        "choices": [
+            {"index": 0, "delta": {"content": "How are you?"}, "finish_reason": "stop"}
+        ],
     }
     chunk = litellm.ModelResponseStream(**chunk)
 
@@ -10255,7 +10484,9 @@ def test_unit_test_custom_stream_wrapper():
     "chunk_value, expected_chunk_fail",
     [("How are you?", True), ("{", False), ("", False), (None, False)],
 )
-def test_unit_test_custom_stream_wrapper_repeating_chunk(loop_amount, chunk_value, expected_chunk_fail):
+def test_unit_test_custom_stream_wrapper_repeating_chunk(
+    loop_amount, chunk_value, expected_chunk_fail
+):
     """
     Test if InternalServerError raised if model enters infinite loop
 
@@ -10297,12 +10528,13 @@ def test_unit_test_custom_stream_wrapper_repeating_chunk(loop_amount, chunk_valu
     print(f"expected_chunk_fail: {expected_chunk_fail}")
 
     if (loop_amount > litellm.REPEATED_STREAMING_CHUNK_LIMIT) and expected_chunk_fail:
-
         def _drain():
             for chunk in response:
                 continue
 
-        with pytest.raises((litellm.InternalServerError, litellm.exceptions.MidStreamFallbackError)):
+        with pytest.raises(
+            (litellm.InternalServerError, litellm.exceptions.MidStreamFallbackError)
+        ):
             _drain()
     else:
         for chunk in response:
@@ -10398,7 +10630,9 @@ def test_unit_test_custom_stream_wrapper_openai():
         "id": "chatcmpl-9mWtyDnikZZoB75DyfUzWUxiiE2Pi",
         "choices": [
             litellm.utils.StreamingChoices(
-                delta=litellm.utils.Delta(content=None, function_call=None, role=None, tool_calls=None),
+                delta=litellm.utils.Delta(
+                    content=None, function_call=None, role=None, tool_calls=None
+                ),
                 finish_reason="content_filter",
                 index=0,
                 logprobs=None,
@@ -10624,7 +10858,9 @@ def test_aamazing_unit_test_custom_stream_wrapper_n():
             "created": 1714075272,
             "model": "gpt-4-0613",
             "system_fingerprint": None,
-            "choices": [{"index": 0, "delta": {}, "logprobs": None, "finish_reason": "length"}],
+            "choices": [
+                {"index": 0, "delta": {}, "logprobs": None, "finish_reason": "length"}
+            ],
         },
         {
             "id": "chatcmpl-9HzZIMCtVq7CbTmdwEZrktiTeoiYe",
@@ -10632,7 +10868,9 @@ def test_aamazing_unit_test_custom_stream_wrapper_n():
             "created": 1714075272,
             "model": "gpt-4-0613",
             "system_fingerprint": None,
-            "choices": [{"index": 1, "delta": {}, "logprobs": None, "finish_reason": "stop"}],
+            "choices": [
+                {"index": 1, "delta": {}, "logprobs": None, "finish_reason": "stop"}
+            ],
         },
     ]
 
@@ -10696,7 +10934,9 @@ def test_aamazing_unit_test_custom_stream_wrapper_n():
             if "logprobs" in choice and choice["logprobs"] is None:
                 choice.pop("logprobs")
 
-        assert chunk_dict == chunks[idx], f"idx={idx} translated chunk = {chunk_dict} != openai chunk = {chunks[idx]}"
+        assert (
+            chunk_dict == chunks[idx]
+        ), f"idx={idx} translated chunk = {chunk_dict} != openai chunk = {chunks[idx]}"
 
 
 @pytest.mark.parametrize("async_stream", [False, True])
@@ -10731,34 +10971,18 @@ async def test_openai_compatible_tool_stream_finish_reason(
         "function": {"function_call": function},
     }[delta_kind]
     choices: Final = (
-        {
-            "index": 0,
-            "delta": {"role": "assistant", **delta},
-            "finish_reason": None if separate_finish else finish_reason,
-        },
+        {"index": 0, "delta": {"role": "assistant", **delta}, "finish_reason": None if separate_finish else finish_reason},
         *(({"index": 0, "delta": {}, "finish_reason": finish_reason},) if separate_finish else ()),
     )
-    body: Final = (
-        "".join(
-            "data: "
-            + json.dumps(
-                {
-                    "id": "chatcmpl-tool-stop",
-                    "object": "chat.completion.chunk",
-                    "created": 1,
-                    "model": "m",
-                    "choices": [choice],
-                }
-            )
-            + "\n\n"
-            for choice in choices
-        )
-        + "data: [DONE]\n\n"
-    )
+    body: Final = "".join(
+        "data: " + json.dumps({
+            "id": "chatcmpl-tool-stop", "object": "chat.completion.chunk", "created": 1,
+            "model": "m", "choices": [choice],
+        }) + "\n\n"
+        for choice in choices
+    ) + "data: [DONE]\n\n"
     raw_response: Final = httpx.Response(
-        200,
-        content=body,
-        headers={"content-type": "text/event-stream"},
+        200, content=body, headers={"content-type": "text/event-stream"},
         request=httpx.Request("POST", "https://provider.example/v1/chat/completions"),
     )
     client: Final = AsyncOpenAI(api_key="unused") if async_stream else OpenAI(api_key="unused")
@@ -10775,9 +10999,7 @@ async def test_openai_compatible_tool_stream_finish_reason(
         )
     )
     response: Final = CustomStreamWrapper(
-        completion_stream=stream,
-        model="m",
-        logging_obj=logging_obj,
+        completion_stream=stream, model="m", logging_obj=logging_obj,
         custom_llm_provider="openai" if transport == "sdk" else "hosted_vllm",
     )
     try:
@@ -10955,7 +11177,9 @@ def test_unit_test_perplexity_citations_chunk():
     finish_reason: Optional[str] = None
     for response_chunk in response:
         if response_chunk.choices[0].delta.content is not None:
-            print(f"response_chunk.choices[0].delta.content: {response_chunk.choices[0].delta.content}")
+            print(
+                f"response_chunk.choices[0].delta.content: {response_chunk.choices[0].delta.content}"
+            )
             assert "citations" in response_chunk
 
 
@@ -11264,13 +11488,7 @@ def _last_chunk_carries_finish_reason_wrapper(
     if finish_reason == "tool_calls":
         lines = [
             line({"role": "assistant", "content": ""}),
-            line(
-                {
-                    "tool_calls": [
-                        {"id": "call_1", "type": "function", "index": 0, "function": {"name": "bash", "arguments": ""}}
-                    ]
-                }
-            ),
+            line({"tool_calls": [{"id": "call_1", "type": "function", "index": 0, "function": {"name": "bash", "arguments": ""}}]}),
             line({"tool_calls": [{"index": 0, "function": {"arguments": '{"command": "ls'}}]}),
             line({"tool_calls": [{"index": 0, "function": {"arguments": '"}'}}]}, "tool_calls"),
         ]
@@ -11308,13 +11526,17 @@ async def test_logged_response_keeps_finish_reason_from_last_content_chunk(
 ):
     """The client already got the right finish_reason here; the complete response built from ``chunks`` for
     callbacks and SpendLogs used to say "stop" instead (tool calls and truncated replies both mislogged)."""
-    response = _last_chunk_carries_finish_reason_wrapper(logging_obj, finish_reason, sync_stream=sync_mode)
+    response = _last_chunk_carries_finish_reason_wrapper(
+        logging_obj, finish_reason, sync_stream=sync_mode
+    )
     if sync_mode:
         received = list(response)
     else:
         received = [chunk async for chunk in response]
 
-    assert [c.choices[0].finish_reason for c in received if c.choices and c.choices[0].finish_reason] == [finish_reason]
+    assert [c.choices[0].finish_reason for c in received if c.choices and c.choices[0].finish_reason] == [
+        finish_reason
+    ]
     logged = litellm.stream_chunk_builder(chunks=response.chunks)
     assert logged.choices[0].finish_reason == finish_reason
     if finish_reason == "tool_calls":
@@ -11367,10 +11589,15 @@ def streaming_format_tests(idx, chunk) -> Tuple[str, bool]:
     if idx != 0:  # ensure no role
         if "role" in chunk["choices"][0]["delta"]:
             pass  # openai v1.0.0+ passes role = None
-    if chunk["choices"][0]["finish_reason"]:  # ensure finish reason is only in last chunk
+    if chunk["choices"][0][
+        "finish_reason"
+    ]:  # ensure finish reason is only in last chunk
         validate_last_format(chunk=chunk)
         finished = True
-    if "content" in chunk["choices"][0]["delta"] and chunk["choices"][0]["delta"]["content"] is not None:
+    if (
+        "content" in chunk["choices"][0]["delta"]
+        and chunk["choices"][0]["delta"]["content"] is not None
+    ):
         extracted_chunk = chunk["choices"][0]["delta"]["content"]
     print(f"extracted chunk: {extracted_chunk}")
     return extracted_chunk, finished
@@ -11436,12 +11663,14 @@ def validate_first_format(chunk):
 
     for choice in chunk["choices"]:
         assert isinstance(choice["index"], int), "'index' should be an integer."
-        assert isinstance(choice["delta"]["role"], str), f"'role' should be a string. Got {choice['delta']['role']}"
+        assert isinstance(
+            choice["delta"]["role"], str
+        ), f"'role' should be a string. Got {choice['delta']['role']}"
         assert "messages" not in choice
         # openai v1.0.0 returns content as None
-        assert (choice["finish_reason"] is None) or isinstance(choice["finish_reason"], str), (
-            "'finish_reason' should be None or a string."
-        )
+        assert (choice["finish_reason"] is None) or isinstance(
+            choice["finish_reason"], str
+        ), "'finish_reason' should be None or a string."
 
 
 def validate_second_format(chunk):
@@ -11457,9 +11686,9 @@ def validate_second_format(chunk):
         assert isinstance(choice["index"], int), "'index' should be an integer."
         assert hasattr(choice["delta"], "role"), "'role' should be a string."
         # openai v1.0.0 returns content as None
-        assert (choice["finish_reason"] is None) or isinstance(choice["finish_reason"], str), (
-            "'finish_reason' should be None or a string."
-        )
+        assert (choice["finish_reason"] is None) or isinstance(
+            choice["finish_reason"], str
+        ), "'finish_reason' should be None or a string."
 
 
 def validate_last_format(chunk):
@@ -11480,7 +11709,9 @@ def validate_last_format(chunk):
         assert choice["delta"]["function_call"] is None
         assert choice["delta"]["role"] is None
         assert choice["delta"]["tool_calls"] is None
-        assert isinstance(choice["finish_reason"], str), "'finish_reason' should be a string."
+        assert isinstance(
+            choice["finish_reason"], str
+        ), "'finish_reason' should be a string."
 
 
 class _RecordingProviderStream:

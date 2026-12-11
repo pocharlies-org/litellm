@@ -1984,11 +1984,6 @@
    "target": "upstream"
   },
   {
-   "path": "tests/e2e/AGENTS.md",
-   "capability": "build_ci",
-   "target": "hygiene"
-  },
-  {
    "path": "tests/e2e/coverage_registry/mgmt.yaml",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -2464,11 +2459,6 @@
    "target": "core"
   },
   {
-   "path": "tests/unit/litellm_core_utils/test_streaming_handler.py",
-   "capability": "responses_sse",
-   "target": "core"
-  },
-  {
    "path": "tests/unit/llms/anthropic/chat/test_anthropic_chat_transformation.py",
    "capability": "anthropic",
    "target": "core"
@@ -2605,11 +2595,6 @@
   },
   {
    "path": "tests/unit/llms/vertex_ai/files/test_vertex_ai_files_streaming.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
-  },
-  {
-   "path": "tests/unit/llms/vertex_ai/gemini/test_vertex_and_google_ai_studio_gemini.py",
    "capability": "provider_fixes",
    "target": "upstream"
   },
@@ -2805,11 +2790,6 @@
   },
   {
    "path": "tests/unit/proxy/hooks/test_parallel_request_limiter_v3_native.py",
-   "capability": "cost_accounting",
-   "target": "upstream"
-  },
-  {
-   "path": "tests/unit/proxy/hooks/test_proxy_track_cost_callback.py",
    "capability": "cost_accounting",
    "target": "upstream"
   },
