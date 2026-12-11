@@ -70,6 +70,7 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
 )
+from staticduo_litellm.compatibility.mcp_events import notify_lazymcp_oauth_changed, notify_lazymcp_toolset_changed
 from typing_extensions import ReadOnly, Self, assert_never
 
 import litellm
@@ -4338,15 +4339,7 @@ class MCPServerManager:
                 ]
             for k in keys_to_remove:
                 in_mem.delete_cache(k)
-            try:
-                from staticduo_litellm.compatibility.mcp import invalidate_lazymcp_cache
-
-                invalidate_lazymcp_cache()
-            except (ImportError, RuntimeError) as lazy_exc:
-                verbose_logger.debug(
-                    "invalidate_toolset_cache: failed to evict LazyMCP entries: %s",
-                    lazy_exc,
-                )
+            notify_lazymcp_toolset_changed()
         except Exception as e:
             verbose_logger.warning("invalidate_toolset_cache: failed to evict in-memory entries: %s", e)
 
@@ -7659,12 +7652,7 @@ class MCPServerManager:
             verbose_logger.warning(
                 "Failed to drop legacy cached MCP OAuth token for user=%s server=%s: %s", user_id, server_id, exc
             )
-        try:
-            from staticduo_litellm.compatibility.mcp import invalidate_lazymcp_cache
-
-            invalidate_lazymcp_cache()
-        except Exception as exc:  # noqa: BLE001 - catalog cache TTL remains the backstop
-            verbose_logger.warning("Failed to invalidate LazyMCP catalog after MCP OAuth update: %s", exc)
+        notify_lazymcp_oauth_changed()
 
     async def _resolve_oauth2_headers_for_tool_call(
         self,

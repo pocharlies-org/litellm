@@ -177,6 +177,7 @@
   "runtime_modules": [
     "staticduo_litellm.compatibility.hooks",
     "staticduo_litellm.compatibility.mcp",
+    "staticduo_litellm.compatibility.mcp_events",
     "staticduo_litellm.compatibility.compression",
     "staticduo_litellm.compatibility.pricing",
     "staticduo_litellm.compatibility.routes",
@@ -185,6 +186,7 @@
   "required_files": [
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/hooks.py",
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/mcp.py",
+    "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/mcp_events.py",
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/compression.py",
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/pricing.py",
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/routes.py",

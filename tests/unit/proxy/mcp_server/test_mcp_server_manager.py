@@ -49,6 +49,7 @@ from respx import MockRouter
 import litellm
 import litellm.llms as litellm_llms
 from litellm.caching.caching import DualCache
+from litellm.caching.in_memory_cache import InMemoryCache
 from litellm.caching.llm_caching_handler import LLMClientCache
 from litellm.constants import MCP_METADATA_TIMEOUT, MCP_UPSTREAM_RATE_LIMIT_MAX_RETRIES
 from litellm.integrations.custom_guardrail import CustomGuardrail
@@ -24086,3 +24087,122 @@ async def test_a_profile_token_failure_reports_none_or_the_cred_error_tag(outcom
     failure: Final = await MCPServerManager(cred_provider=_Provider()).profile_token_failure(server, None)
 
     assert failure == expected
+
+
+class _FailingLazyMCPCatalogCache:
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def flush_cache(self) -> None:
+        raise self.error
+
+
+class _NoopOAuthTokenStore:
+    async def fetch(self, user_id: str, server_id: str) -> None:
+        return None
+
+    async def peek(self, user_id: str, server_id: str) -> None:
+        return None
+
+    async def refresh_now(self, user_id: str, server_id: str, failed_access_token: str) -> None:
+        raise NotImplementedError
+
+    async def invalidate(self, user_id: str, server_id: str) -> None:
+        return None
+
+
+class TestLazyMCPCatalogEvents:
+    """Both manager invalidation points reach the LazyMCP catalog on this worker, and a catalog failure stays
+    inside the notifier at the level each call site has always logged it."""
+
+    CATALOG_KEY: Final = "lazymcp:catalog:snapshot:scope:allowed"
+    TOOLSET_KEY: Final = "toolset_name:docs"
+
+    @pytest.fixture
+    def state_cache(self, monkeypatch: pytest.MonkeyPatch) -> DualCache:
+        cache: Final = DualCache()
+        cache.in_memory_cache.set_cache(key=self.TOOLSET_KEY, value="toolset-1")
+        monkeypatch.setattr(proxy_server, "mcp_state_cache", cache)
+        return cache
+
+    def _catalog(self, monkeypatch: pytest.MonkeyPatch, cache: object) -> None:
+        from staticduo_litellm.compatibility import mcp as lazymcp
+
+        monkeypatch.setattr(lazymcp, "_CATALOG_CACHE", cache)
+
+    def _filled_catalog(self, monkeypatch: pytest.MonkeyPatch) -> InMemoryCache:
+        cache: Final = InMemoryCache()
+        cache.set_cache(key=self.CATALOG_KEY, value={"servers": [{"name": "docs"}]})
+        self._catalog(monkeypatch, cache)
+        return cache
+
+    @staticmethod
+    def _lazymcp_records(caplog: pytest.LogCaptureFixture) -> tuple[tuple[int, str], ...]:
+        return tuple(
+            (record.levelno, record.getMessage()) for record in caplog.records if "LazyMCP" in record.getMessage()
+        )
+
+    def test_toolset_invalidation_evicts_the_lazymcp_catalog(
+        self, monkeypatch: pytest.MonkeyPatch, state_cache: DualCache
+    ) -> None:
+        catalog: Final = self._filled_catalog(monkeypatch)
+
+        MCPServerManager().invalidate_toolset_cache()
+
+        assert catalog.get_cache(key=self.CATALOG_KEY) is None
+        assert state_cache.in_memory_cache.get_cache(key=self.TOOLSET_KEY) is None
+
+    @pytest.mark.parametrize("error", [ImportError("extension missing"), RuntimeError("cache closed")])
+    def test_toolset_invalidation_absorbs_catalog_failure_at_debug(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        state_cache: DualCache,
+        error: Exception,
+    ) -> None:
+        self._catalog(monkeypatch, _FailingLazyMCPCatalogCache(error))
+
+        with caplog.at_level(logging.DEBUG, logger="LiteLLM"):
+            MCPServerManager().invalidate_toolset_cache()
+
+        assert state_cache.in_memory_cache.get_cache(key=self.TOOLSET_KEY) is None
+        assert self._lazymcp_records(caplog) == (
+            (logging.DEBUG, f"invalidate_toolset_cache: failed to evict LazyMCP entries: {error}"),
+        )
+
+    def test_toolset_invalidation_reports_other_catalog_failures_through_its_own_handler(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, state_cache: DualCache
+    ) -> None:
+        self._catalog(monkeypatch, _FailingLazyMCPCatalogCache(ValueError("bad entry")))
+
+        with caplog.at_level(logging.DEBUG, logger="LiteLLM"):
+            MCPServerManager().invalidate_toolset_cache()
+
+        assert self._lazymcp_records(caplog) == ()
+        assert (logging.WARNING, "invalidate_toolset_cache: failed to evict in-memory entries: bad entry") in [
+            (record.levelno, record.getMessage()) for record in caplog.records
+        ]
+
+    async def test_oauth_invalidation_evicts_the_lazymcp_catalog(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        catalog: Final = self._filled_catalog(monkeypatch)
+
+        await MCPServerManager(per_user_oauth_token_store=_NoopOAuthTokenStore()).invalidate_user_oauth_token_cache(
+            "alice", "srv-1"
+        )
+
+        assert catalog.get_cache(key=self.CATALOG_KEY) is None
+
+    @pytest.mark.parametrize("error", [ValueError("bad entry"), RuntimeError("cache closed")])
+    async def test_oauth_invalidation_absorbs_any_catalog_failure_at_warning(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: Exception
+    ) -> None:
+        self._catalog(monkeypatch, _FailingLazyMCPCatalogCache(error))
+
+        with caplog.at_level(logging.DEBUG, logger="LiteLLM"):
+            await MCPServerManager(per_user_oauth_token_store=_NoopOAuthTokenStore()).invalidate_user_oauth_token_cache(
+                "alice", "srv-1"
+            )
+
+        assert self._lazymcp_records(caplog) == (
+            (logging.WARNING, f"Failed to invalidate LazyMCP catalog after MCP OAuth update: {error}"),
+        )
