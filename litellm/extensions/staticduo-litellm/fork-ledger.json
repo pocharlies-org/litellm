@@ -207,11 +207,6 @@
    "target": "upstream"
   },
   {
-   "path": "litellm/cost/chat/providers/vertex_ai.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "litellm/cost/dispatch.py",
    "capability": "cost_accounting",
    "target": "upstream"
@@ -332,16 +327,6 @@
    "target": "hygiene"
   },
   {
-   "path": "litellm/harness/handlers/__init__.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "litellm/harness/handlers/cli_handler.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "litellm/harness/handlers/deepagents_handler.py",
    "capability": "cosmetic",
    "target": "hygiene"
@@ -353,26 +338,6 @@
   },
   {
    "path": "litellm/harness/runtime.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "litellm/harness/sandbox/docker.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "litellm/harness/sandbox/local.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "litellm/harness/sandbox/snapshot.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "litellm/harness/sync.py",
    "capability": "cosmetic",
    "target": "hygiene"
   },
@@ -400,21 +365,6 @@
    "path": "litellm/integrations/custom_logger_v2/dispatcher.py",
    "capability": "provider_fixes",
    "target": "upstream"
-  },
-  {
-   "path": "litellm/integrations/email_templates/key_created_email.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "litellm/integrations/email_templates/key_rotated_email.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "litellm/integrations/email_templates/user_invitation_email.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "litellm/integrations/lens/proxy/adapter.py",
@@ -714,11 +664,6 @@
    "target": "hygiene"
   },
   {
-   "path": "litellm/llms/deepagents/harness/transformation.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "litellm/llms/deepinfra/rerank/transformation.py",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -769,11 +714,6 @@
    "target": "upstream"
   },
   {
-   "path": "litellm/llms/mistral/chat/transformation.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "litellm/llms/ollama/chat/transformation.py",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -822,21 +762,6 @@
    "path": "litellm/llms/ragflow/chat/transformation.py",
    "capability": "provider_fixes",
    "target": "upstream"
-  },
-  {
-   "path": "litellm/llms/sap/chat/__init__.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "litellm/llms/sap/chat/handler.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "litellm/llms/sap/chat/transformation.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "litellm/llms/tencent/messages/transformation.py",
@@ -1067,11 +992,6 @@
    "target": "extension"
   },
   {
-   "path": "litellm/proxy/guardrails/guardrail_hooks/grayswan/grayswan.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "litellm/proxy/guardrails/guardrail_hooks/headroom/headroom.py",
    "capability": "guardrails",
    "target": "extension"
@@ -1297,11 +1217,6 @@
    "path": "litellm/proxy/openai_files_endpoints/files_endpoints.py",
    "capability": "provider_fixes",
    "target": "upstream"
-  },
-  {
-   "path": "litellm/proxy/pass_through_endpoints/llm_provider_handlers/cohere_passthrough_logging_handler.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "litellm/proxy/pass_through_endpoints/pass_through_endpoints.py",
@@ -2312,16 +2227,6 @@
    "target": "upstream"
   },
   {
-   "path": "tests/integration/database/migrations/test_prisma_toolchain.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "tests/integration/database/migrations/test_replica_identity_full.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "tests/integration/database/migrations/test_restore_daily_team_spend_key.py",
    "capability": "schema",
    "target": "core"
@@ -2387,24 +2292,9 @@
    "target": "upstream"
   },
   {
-   "path": "tests/integration/providers/test_api_base_url_join_host_owned_proxy.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "tests/integration/providers/test_api_base_url_join_wire.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "tests/integration/providers/test_bedrock_runtime_chat_completions_sad_wire.py",
    "capability": "provider_fixes",
    "target": "upstream"
-  },
-  {
-   "path": "tests/integration/providers/test_dashscope_video_wire.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "tests/integration/providers/test_fal_ai_passthrough_wire.py",
@@ -2582,11 +2472,6 @@
    "target": "upstream"
   },
   {
-   "path": "tests/unit/caching/test_gcs_cache.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "tests/unit/caching/test_redis_cache.py",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -2600,11 +2485,6 @@
    "path": "tests/unit/conftest.py",
    "capability": "provider_fixes",
    "target": "upstream"
-  },
-  {
-   "path": "tests/unit/cost/shared/test_azure_assistant_cost_tracking.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "tests/unit/cost/shared/test_llm_cost_calc_utils.py",
@@ -2707,11 +2587,6 @@
    "target": "upstream"
   },
   {
-   "path": "tests/unit/integrations/test_sqs.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "tests/unit/interactions/test_openapi_compliance.py",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -2772,19 +2647,9 @@
    "target": "core"
   },
   {
-   "path": "tests/unit/litellm_core_utils/test_url_utils.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "tests/unit/llms/anthropic/chat/test_anthropic_chat_transformation.py",
    "capability": "anthropic",
    "target": "core"
-  },
-  {
-   "path": "tests/unit/llms/anthropic/messages/adapters/test_streaming_iterator_mid_stream_error.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "tests/unit/llms/anthropic/messages/native/test_anthropic_messages_handler.py",
@@ -2817,16 +2682,6 @@
    "target": "upstream"
   },
   {
-   "path": "tests/unit/llms/azure/test_azure_common_utils.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "tests/unit/llms/azure/test_azure_embedding.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "tests/unit/llms/azure_ai/agents/test_handler.py",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -2835,21 +2690,6 @@
    "path": "tests/unit/llms/azure_ai/chat/test_azure_ai_transformation.py",
    "capability": "provider_fixes",
    "target": "upstream"
-  },
-  {
-   "path": "tests/unit/llms/azure_ai/claude/test_azure_anthropic_count_tokens_transformation.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "tests/unit/llms/azure_ai/claude/test_azure_anthropic_messages_transformation.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "tests/unit/llms/base_llm/embedding/test_provider_embedding_translation.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "tests/unit/llms/bedrock/chat/agentcore/test_agentcore_transformation.py",
@@ -2942,11 +2782,6 @@
    "target": "upstream"
   },
   {
-   "path": "tests/unit/llms/test_predibase_transformation.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "tests/unit/llms/vertex_ai/files/test_vertex_ai_files_streaming.py",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -2965,11 +2800,6 @@
    "path": "tests/unit/llms/vertex_ai/test_vertex_llm_base.py",
    "capability": "provider_fixes",
    "target": "upstream"
-  },
-  {
-   "path": "tests/unit/llms/vertex_ai/text_to_speech/test_transformation.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "tests/unit/proxy/_experimental/mcp_server/test_init.py",
@@ -3092,21 +2922,6 @@
    "target": "upstream"
   },
   {
-   "path": "tests/unit/proxy/db/test_gateway_request_tracking.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "tests/unit/proxy/db/test_replica_identity.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "tests/unit/proxy/db/test_request_error_tracking.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "tests/unit/proxy/discovery_endpoints/test_skill_hub_endpoints.py",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -3147,11 +2962,6 @@
    "target": "extension"
   },
   {
-   "path": "tests/unit/proxy/guardrails/test_prompt_security_guardrails.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "tests/unit/proxy/health_endpoints/test_health_endpoints.py",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -3177,19 +2987,9 @@
    "target": "upstream"
   },
   {
-   "path": "tests/unit/proxy/hooks/test_prompt_injection_detection.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "tests/unit/proxy/hooks/test_proxy_track_cost_callback.py",
    "capability": "cost_accounting",
    "target": "upstream"
-  },
-  {
-   "path": "tests/unit/proxy/management_endpoints/management_v1/test_teams.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "tests/unit/proxy/management_endpoints/test_access_group_management.py",
@@ -3235,11 +3035,6 @@
    "path": "tests/unit/proxy/management_endpoints/test_ui_sso.py",
    "capability": "auth_management",
    "target": "upstream"
-  },
-  {
-   "path": "tests/unit/proxy/management_helpers/test_bulk_user_creation.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "tests/unit/proxy/management_helpers/test_management_helpers_utils.py",
@@ -3360,11 +3155,6 @@
    "path": "tests/unit/proxy/pass_through_endpoints/test_pass_through_endpoints.py",
    "capability": "core_hubs",
    "target": "core"
-  },
-  {
-   "path": "tests/unit/proxy/pass_through_endpoints/test_streaming_handler.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "tests/unit/proxy/pass_through_endpoints/test_streaming_handler_interrupt.py",
@@ -3532,19 +3322,9 @@
    "target": "upstream"
   },
   {
-   "path": "tests/unit/proxy/utils/proxy_logging/test_guardrail_pipeline.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "tests/unit/realtime_api/test_main.py",
    "capability": "realtime_live",
    "target": "core"
-  },
-  {
-   "path": "tests/unit/responses/litellm_completion_transformation/test_compaction_items.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "tests/unit/responses/litellm_completion_transformation/test_litellm_completion_responses.py",
@@ -3622,29 +3402,14 @@
    "target": "core"
   },
   {
-   "path": "tests/unit/router_strategy/adaptive_router/test_router_dispatch.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "tests/unit/router_strategy/test_complexity_router.py",
    "capability": "core_hubs",
    "target": "core"
   },
   {
-   "path": "tests/unit/router_strategy/test_lowest_latency.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "tests/unit/router_strategy/test_lowest_tpm_rpm.py",
    "capability": "router_rust",
    "target": "upstream"
-  },
-  {
-   "path": "tests/unit/router_strategy/test_router_routing_groups.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "tests/unit/router_utils/pre_call_checks/test_encrypted_content_affinity_check.py",
@@ -3765,11 +3530,6 @@
    "path": "tests/unit/test_router/core/test_parity_failure_logging.py",
    "capability": "core_hubs",
    "target": "core"
-  },
-  {
-   "path": "tests/unit/test_router/core/test_parity_response_headers.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "tests/unit/test_router/core/test_registry_characterization_writes.py",
