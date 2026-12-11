@@ -80,7 +80,7 @@ class CodexStreamState:
 
 def _tool_input(item: Mapping[str, object]) -> tuple[str, str, Mapping[str, object], bool]:
     """(normalized name, native name, input, builtin) for a tool-like item."""
-    item_type: Final = item.get("type")
+    item_type = item.get("type")
     if item_type == "command_execution":
         return "bash", "command_execution", MappingProxyType({"command": item.get("command", "")}), True
     if item_type == "file_change":
@@ -88,21 +88,21 @@ def _tool_input(item: Mapping[str, object]) -> tuple[str, str, Mapping[str, obje
         return "edit", "apply_patch", MappingProxyType({"changes": changes}), True
     if item_type == "web_search":
         return "web_search", "web_search", MappingProxyType({"query": item.get("query", "")}), True
-    server: Final = str(item.get("server") or "")
-    tool: Final = str(item.get("tool") or "")
-    arguments: Final = item.get("arguments")
-    tool_args: Final = arguments if isinstance(arguments, dict) else MappingProxyType({"arguments": arguments})
-    name: Final = f"{server}.{tool}" if server else tool
+    server = str(item.get("server") or "")
+    tool = str(item.get("tool") or "")
+    arguments = item.get("arguments")
+    tool_args = arguments if isinstance(arguments, dict) else MappingProxyType({"arguments": arguments})
+    name = f"{server}.{tool}" if server else tool
     return name, tool, tool_args, False
 
 
 def _tool_output(item: Mapping[str, object]) -> tuple[str, bool]:
     """(output text, is_error) for a completed tool-like item."""
-    item_type: Final = item.get("type")
-    status: Final = item.get("status")
+    item_type = item.get("type")
+    status = item.get("status")
     if item_type == "command_execution":
-        exit_code: Final = item.get("exit_code")
-        is_error: Final = status == "failed" or (exit_code is not None and exit_code != 0)
+        exit_code = item.get("exit_code")
+        is_error = status == "failed" or (exit_code is not None and exit_code != 0)
         return str(item.get("aggregated_output") or ""), is_error
     if item_type == "file_change":
         changes: Final = _CHANGES.validate_python(item.get("changes") or ())
@@ -110,11 +110,11 @@ def _tool_output(item: Mapping[str, object]) -> tuple[str, bool]:
         return "\n".join(lines), status == "failed"
     if item_type == "web_search":
         return "", status == "failed"
-    error: Final = item.get("error")
+    error = item.get("error")
     if error:
-        message: Final = error.get("message") if isinstance(error, dict) else error
+        message = error.get("message") if isinstance(error, dict) else error
         return str(message), True
-    result: Final = item.get("result")
+    result = item.get("result")
     if result is None:
         return "", status == "failed"
     if isinstance(result, str):
@@ -135,9 +135,9 @@ def _tool_item_events(
 
 
 def _item_events(event_type: str, item: Mapping[str, object], state: CodexStreamState) -> Sequence[Event]:
-    item_type: Final = item.get("type")
-    item_id: Final = str(item.get("id") or "")
-    completed: Final = event_type == "item.completed"
+    item_type = item.get("type")
+    item_id = str(item.get("id") or "")
+    completed = event_type == "item.completed"
     if item_type == "agent_message":
         if not completed:
             return event_list()
@@ -163,7 +163,7 @@ def toml_value(value: object, depth: int = 0) -> str:
     if isinstance(value, str):
         return json.dumps(value)
     if isinstance(value, Mapping):
-        pairs: Final = ", ".join(f"{toml_key(k)} = {toml_value(v, depth + 1)}" for k, v in value.items())
+        pairs = ", ".join(f"{toml_key(k)} = {toml_value(v, depth + 1)}" for k, v in value.items())
         return "{" + pairs + "}"
     if isinstance(value, (list, tuple)):
         return "[" + ", ".join(toml_value(v, depth + 1) for v in value) + "]"
@@ -171,12 +171,12 @@ def toml_value(value: object, depth: int = 0) -> str:
 
 
 def toml_key(key: object) -> str:
-    text: Final = str(key)
+    text = str(key)
     return text if _BARE_TOML_KEY.match(text) else json.dumps(text)
 
 
 def _config_override(key: object, value: object) -> str:
-    dotted: Final = str(key)
+    dotted = str(key)
     if not dotted or "=" in dotted:
         raise OptionsMismatch(f"Invalid CodexOptions.config key: {dotted!r}")
     if dotted.split(".", 1)[0] in MANAGED_CONFIG_KEYS:
@@ -217,13 +217,13 @@ class CodexHarnessConfig(BaseCLIHarnessConfig[CodexOptions, CodexStreamState]):
         return "npm install -g @openai/codex (or brew install codex)"
 
     def validate_environment(self, ctx: SessionContext) -> None:
-        options: Final[CodexOptions] = self.get_options(ctx)
+        options: CodexOptions = self.get_options(ctx)
         config_overrides(options.config)
 
     def transform_session_setup(self, ctx: SessionContext, private_dir: str) -> HarnessSessionSetup:
         if ctx.endpoint is None:
             raise HarnessError("Codex needs the session model endpoint")
-        options: Final[CodexOptions] = self.get_options(ctx)
+        options: CodexOptions = self.get_options(ctx)
         files: Final[Mapping[str, bytes]] = (
             MappingProxyType(
                 {CODEX_SCHEMA_FILENAME: json.dumps(strict_json_schema(ctx.output.model_json_schema())).encode("utf-8")}
@@ -248,7 +248,7 @@ class CodexHarnessConfig(BaseCLIHarnessConfig[CodexOptions, CodexStreamState]):
     ) -> HarnessTurnRequest:
         if ctx.endpoint is None:
             raise HarnessError("Codex needs the session model endpoint")
-        options: Final[CodexOptions] = self.get_options(ctx)
+        options: CodexOptions = self.get_options(ctx)
         head: Final = (
             (CODEX_BINARY, "exec", "resume", native_session_id) if native_session_id else (CODEX_BINARY, "exec")
         )
@@ -273,8 +273,8 @@ class CodexHarnessConfig(BaseCLIHarnessConfig[CodexOptions, CodexStreamState]):
 
     def _provider_overrides(self, ctx: SessionContext) -> tuple[str, ...]:
         assert ctx.endpoint is not None
-        base_url: Final = ctx.sandbox.host_url(ctx.endpoint.port).rstrip("/") + "/v1"
-        prefix: Final = f"model_providers.{CODEX_PROVIDER_ID}"
+        base_url = ctx.sandbox.host_url(ctx.endpoint.port).rstrip("/") + "/v1"
+        prefix = f"model_providers.{CODEX_PROVIDER_ID}"
         return (
             f"model_provider={CODEX_PROVIDER_ID}",
             f"{prefix}.name={CODEX_PROVIDER_ID}",
@@ -317,20 +317,20 @@ class CodexHarnessConfig(BaseCLIHarnessConfig[CodexOptions, CodexStreamState]):
 
     def transform_stream_line(self, line: Mapping[str, object], state: CodexStreamState) -> Sequence[Event]:
         """turn.completed usage is ignored on purpose: the session endpoint accounts it."""
-        event_type: Final = line.get("type")
+        event_type = line.get("type")
         if event_type == "thread.started":
             if line.get("thread_id"):
                 state.thread_id = str(line["thread_id"])
             return event_list()
         if event_type in ("item.started", "item.updated", "item.completed"):
-            item: Final = line.get("item")
+            item = line.get("item")
             return _item_events(str(event_type), item, state) if isinstance(item, dict) else event_list()
         if event_type == "error":
             state.error = str(line.get("message") or "codex reported an error")
             return event_list()
         if event_type == "turn.failed":
-            error: Final = line.get("error")
-            message: Final = error.get("message") if isinstance(error, dict) else error
+            error = line.get("error")
+            message = error.get("message") if isinstance(error, dict) else error
             state.error = str(message or state.error or "codex turn failed")
             state.failed = True
         return event_list()
@@ -348,7 +348,7 @@ class CodexHarnessConfig(BaseCLIHarnessConfig[CodexOptions, CodexStreamState]):
         if state.failed:
             raise HarnessTurnError(f"codex turn failed: {state.error}")
         if exit_code != 0:
-            detail: Final = stderr_tail_text(stderr_tail) or state.error or "no output"
+            detail = stderr_tail_text(stderr_tail) or state.error or "no output"
             raise HarnessTurnError(f"codex exited with code {exit_code}: {detail}")
-        output_json: Final = state.final_text if ctx.output is not None else None
+        output_json = state.final_text if ctx.output is not None else None
         return HarnessTurnResponse(final_text=state.final_text, output_json=output_json)

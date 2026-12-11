@@ -55,19 +55,19 @@ _JSON_VALUE_ADAPTER: Final = TypeAdapter(object, config=ConfigDict(strict=True))
 _JSON_OBJECT_ADAPTER: Final = TypeAdapter(dict[str, object], config=ConfigDict(strict=True))
 _PORT_ADAPTER: Final = TypeAdapter(int, config=ConfigDict(strict=True))
 
-MISSING_DEPS_MESSAGE: Final = "litellm.harness needs starlette and uvicorn: pip install starlette uvicorn"
+MISSING_DEPS_MESSAGE = "litellm.harness needs starlette and uvicorn: pip install starlette uvicorn"
 
-ROUTE_MESSAGES: Final = "messages"
-ROUTE_CHAT: Final = "chat/completions"
-ROUTE_RESPONSES: Final = "responses"
-POST_ROUTES: Final = (ROUTE_MESSAGES, ROUTE_CHAT, ROUTE_RESPONSES)
+ROUTE_MESSAGES = "messages"
+ROUTE_CHAT = "chat/completions"
+ROUTE_RESPONSES = "responses"
+POST_ROUTES = (ROUTE_MESSAGES, ROUTE_CHAT, ROUTE_RESPONSES)
 ROUTE_PREFIXES: Final = ("", "/v1")
 
 # What an SDK call or its stream can raise: LiteLLM maps provider failures onto openai's
 # exception hierarchy; transport errors, bad request kwargs and unserializable chunks remain.
 SDK_ERRORS: Final = (openai.OpenAIError, httpx.HTTPError, HarnessError, ValueError, TypeError)
 
-HOP_BY_HOP_HEADERS: Final = frozenset(
+HOP_BY_HOP_HEADERS = frozenset(
     {
         "connection",
         "keep-alive",
@@ -82,16 +82,16 @@ HOP_BY_HOP_HEADERS: Final = frozenset(
         "content-length",
     }
 )
-DROPPED_REQUEST_HEADERS: Final = HOP_BY_HOP_HEADERS | frozenset(
+DROPPED_REQUEST_HEADERS = HOP_BY_HOP_HEADERS | frozenset(
     (
         "authorization",
         "x-api-key",
         "accept-encoding",
     )
 )
-DROPPED_RESPONSE_HEADERS: Final = HOP_BY_HOP_HEADERS | frozenset(("content-encoding",))
-COST_HEADER: Final = "x-litellm-response-cost"
-SSE_MEDIA_TYPE: Final = "text/event-stream"
+DROPPED_RESPONSE_HEADERS = HOP_BY_HOP_HEADERS | frozenset(("content-encoding",))
+COST_HEADER = "x-litellm-response-cost"
+SSE_MEDIA_TYPE = "text/event-stream"
 
 
 class _ApplicationsModule(Protocol):
@@ -188,8 +188,8 @@ def usage_from_mapping(usage: object) -> tuple[int, int]:
     """(input, output) from a usage dict using OpenAI or Anthropic/Responses field names."""
     if not isinstance(usage, Mapping):
         return 0, 0
-    input_tokens: Final = usage.get("input_tokens", usage.get("prompt_tokens"))
-    output_tokens: Final = usage.get("output_tokens", usage.get("completion_tokens"))
+    input_tokens = usage.get("input_tokens", usage.get("prompt_tokens"))
+    output_tokens = usage.get("output_tokens", usage.get("completion_tokens"))
     return _as_int(input_tokens), _as_int(output_tokens)
 
 
@@ -267,10 +267,10 @@ class SSEUsageParser:
             self._buffer = b""
 
     def _feed_line(self, line: bytes) -> None:
-        text: Final = line.strip()
+        text = line.strip()
         if not text.startswith(b"data:"):
             return
-        payload: Final = text[len(b"data:") :].strip()
+        payload = text[len(b"data:") :].strip()
         if not payload or payload == b"[DONE]":
             return
         try:
@@ -281,7 +281,7 @@ class SSEUsageParser:
             self.absorb(_JSON_OBJECT_ADAPTER.validate_python(event))
 
     def absorb(self, event: Mapping[str, object]) -> None:
-        event_type: Final = event.get("type")
+        event_type = event.get("type")
         if event_type == "message_start":
             self._absorb_message_start(event)
         elif event_type == "message_delta":
@@ -337,7 +337,7 @@ def compute_cost(
 
 
 def header_cost(headers: Mapping[str, str]) -> float | None:
-    raw: Final = headers.get(COST_HEADER)
+    raw = headers.get(COST_HEADER)
     if raw is None:
         return None
     try:
@@ -347,11 +347,11 @@ def header_cost(headers: Mapping[str, str]) -> float | None:
 
 
 def hidden_cost(response: object) -> float | None:
-    hidden: Final = getattr(response, "_hidden_params", None)
+    hidden = getattr(response, "_hidden_params", None)
     if not isinstance(hidden, Mapping):
         return None
     try:
-        cost: Final = hidden.get("response_cost")
+        cost = hidden.get("response_cost")
         return None if cost is None else float(cost)
     except (TypeError, ValueError):
         return None
@@ -384,7 +384,7 @@ def response_cost(response: ModelResponse) -> float | None:
 
 
 def extract_token(headers: Mapping[str, str]) -> str | None:
-    auth: Final = headers.get("authorization") or ""
+    auth = headers.get("authorization") or ""
     if auth.lower().startswith("bearer "):
         return auth[len("bearer ") :].strip()
     return headers.get("x-api-key")
@@ -397,14 +397,14 @@ def gateway_headers(
     metadata: Mapping[str, object] | None,
 ) -> Mapping[str, str]:
     """Incoming headers minus hop-by-hop/auth/x-litellm-*, plus gateway auth, tags, metadata."""
-    kept: Final = (
+    kept = (
         (name, value)
         for name, value in incoming.items()
         if name.lower() not in DROPPED_REQUEST_HEADERS and not name.lower().startswith("x-litellm-")
     )
-    metadata_json: Final = json.dumps(dict(metadata), default=str) if metadata else None  # mutable-ok: for json.dumps
-    metadata_header: Final = (("x-litellm-spend-logs-metadata", metadata_json),) if metadata_json is not None else ()
-    added: Final = (
+    metadata_json = json.dumps(dict(metadata), default=str) if metadata else None  # mutable-ok: for json.dumps
+    metadata_header = (("x-litellm-spend-logs-metadata", metadata_json),) if metadata_json is not None else ()
+    added = (
         ("authorization", f"Bearer {gateway.api_key}"),
         ("x-litellm-tags", f"harness,{harness.value}"),
         *metadata_header,
@@ -426,7 +426,7 @@ def sanitize(message: str, secret_values: tuple[str | None, ...]) -> str:
 
 
 def error_status(exc: BaseException) -> int:
-    status: Final = getattr(exc, "status_code", None)
+    status = getattr(exc, "status_code", None)
     if isinstance(status, int) and 400 <= status <= 599:
         return status
     return 500
@@ -457,8 +457,8 @@ def encode_anthropic_chunk(chunk: object) -> bytes:
         return chunk
     if isinstance(chunk, str):
         return chunk.encode()
-    data: Final = to_jsonable(chunk)
-    event_type: Final = data.get("type", "message") if isinstance(data, Mapping) else "message"
+    data = to_jsonable(chunk)
+    event_type = data.get("type", "message") if isinstance(data, Mapping) else "message"
     return f"event: {event_type}\ndata: {json.dumps(data)}\n\n".encode()
 
 
@@ -469,19 +469,19 @@ def encode_chat_chunk(chunk: object) -> bytes:
 
 
 def encode_responses_chunk(chunk: object) -> bytes:
-    data: Final = to_jsonable(chunk)
-    event_type: Final = data.get("type", "message") if isinstance(data, Mapping) else "message"
+    data = to_jsonable(chunk)
+    event_type = data.get("type", "message") if isinstance(data, Mapping) else "message"
     return f"event: {event_type}\ndata: {json.dumps(data)}\n\n".encode()
 
 
-STREAM_ENCODERS: Final = MappingProxyType(
+STREAM_ENCODERS = MappingProxyType(
     {
         ROUTE_MESSAGES: encode_anthropic_chunk,
         ROUTE_CHAT: encode_chat_chunk,
         ROUTE_RESPONSES: encode_responses_chunk,
     }
 )
-STREAM_TRAILERS: Final = MappingProxyType({ROUTE_CHAT: b"data: [DONE]\n\n"})
+STREAM_TRAILERS = MappingProxyType({ROUTE_CHAT: b"data: [DONE]\n\n"})
 
 
 def route_of(path: str) -> str:
@@ -570,7 +570,7 @@ class ModelEndpoint:
         """LiteLLM's shared cached async client, unless one was injected."""
         if self._injected_client is not None:
             return self._injected_client
-        handler: Final = get_async_httpx_client(
+        handler = get_async_httpx_client(
             llm_provider=httpxSpecialProvider.AgentHarness,
             params={  # mutable-ok: get_async_httpx_client takes a dict params argument
                 "timeout": HARNESS_ENDPOINT_REQUEST_TIMEOUT_SECONDS
@@ -606,8 +606,8 @@ class ModelEndpoint:
         return server
 
     def _build_app(self, deps: _ServerDeps) -> Starlette:
-        Route: Final = deps.routing.Route
-        post_routes: Final = tuple(
+        Route = deps.routing.Route
+        post_routes = tuple(
             Route(
                 f"{prefix}/{route}",
                 self._handle,
@@ -615,7 +615,7 @@ class ModelEndpoint:
             )
             for prefix, route in itertools.product(ROUTE_PREFIXES, POST_ROUTES)
         )
-        get_routes: Final = tuple(
+        get_routes = tuple(
             Route(f"{prefix}/models", self._models, methods=["GET"])  # mutable-ok: Starlette Route takes a methods list
             for prefix in ROUTE_PREFIXES
         )
@@ -630,7 +630,7 @@ class ModelEndpoint:
         return self._deps.responses
 
     def _authorized(self, request: Request) -> bool:
-        token: Final = extract_token(request.headers)
+        token = extract_token(request.headers)
         return token is not None and secrets.compare_digest(token.encode(), self.token.encode())
 
     def _json(self, body: object, status_code: int = 200) -> Response:
@@ -643,23 +643,18 @@ class ModelEndpoint:
         )
 
     def _error(self, exc: BaseException, status_code: int | None = None) -> Response:
-        message: Final = sanitize(str(exc), self._secrets())
+        message = sanitize(str(exc), self._secrets())
         return self._json(error_body(exc, message), status_code or error_status(exc))
 
     def _secrets(self) -> tuple[str | None, ...]:
-        gateway_key: Final = self.gateway.api_key if self.gateway else None
+        gateway_key = self.gateway.api_key if self.gateway else None
         return (gateway_key, self.api_key, self.token)
 
     async def _models(self, request: Request) -> Response:
         if not self._authorized(request):
             return self._unauthorized()
-        entry: Final = {
-            "id": self.model,
-            "object": "model",
-            "created": 0,
-            "owned_by": "litellm",
-        }  # mutable-ok: JSON body
-        data: Final = (entry,) if self.model else ()
+        entry = {"id": self.model, "object": "model", "created": 0, "owned_by": "litellm"}  # mutable-ok: JSON body
+        data = (entry,) if self.model else ()
         return self._json({"object": "list", "data": data})  # mutable-ok: JSON response body for Starlette JSONResponse
 
     async def _handle(self, request: Request) -> Response:
@@ -672,13 +667,13 @@ class ModelEndpoint:
         if not isinstance(parsed_body, dict):
             return self._error(ValueError("request body must be a JSON object"), 400)
         body: Final = _JSON_OBJECT_ADAPTER.validate_python(parsed_body)
-        route: Final = route_of(request.url.path)
+        route = route_of(request.url.path)
         if self.gateway is not None:
             return await self._forward(request, route, body)
         return await self._call_sdk(route, body)
 
     def _cost_model(self, body: Mapping[str, object]) -> str | None:
-        model: Final = self.model or body.get("model")
+        model = self.model or body.get("model")
         return model if isinstance(model, str) else None
 
     def _record(
@@ -698,14 +693,14 @@ class ModelEndpoint:
             raise HarnessError("gateway client is not started")
         if self.model:
             body = {**body, "model": self.model}  # mutable-ok: JSON request body re-sent upstream via httpx json=
-        upstream_request: Final = self._client.build_request(
+        upstream_request = self._client.build_request(
             "POST",
             f"{self.gateway.api_base}/v1/{route}",
             json=body,
             headers=gateway_headers(request.headers, self.gateway, self.harness, self.metadata),
         )
         try:
-            upstream: Final = await self._client.send(upstream_request, stream=True)
+            upstream = await self._client.send(upstream_request, stream=True)
         except httpx.HTTPError as e:
             return self._error(e, 502)
         return self._responses.StreamingResponse(
@@ -715,9 +710,9 @@ class ModelEndpoint:
         )
 
     async def _relay(self, upstream: httpx.Response, model: str | None) -> AsyncIterator[bytes]:
-        is_sse: Final = SSE_MEDIA_TYPE in upstream.headers.get("content-type", "")
-        parser: Final = SSEUsageParser()
-        collected: Final = bytearray()
+        is_sse = SSE_MEDIA_TYPE in upstream.headers.get("content-type", "")
+        parser = SSEUsageParser()
+        collected = bytearray()
         try:
             async for chunk in upstream.aiter_bytes():
                 if is_sse:
@@ -750,7 +745,7 @@ class ModelEndpoint:
     def _sdk_kwargs(
         self, body: Mapping[str, object]
     ) -> dict[str, object]:  # mutable-ok: SDK call kwargs, mutated by _invoke_sdk then splatted
-        kwargs: Final = {**body}
+        kwargs: dict[str, object] = {**body}  # mutable-ok: SDK call kwargs built from the JSON body, then overridden
         if self.model:
             kwargs["model"] = self.model
         if self.api_key:
@@ -769,7 +764,7 @@ class ModelEndpoint:
         if route == ROUTE_CHAT:
             if not kwargs.get("stream"):
                 return await litellm.acompletion(**decoded_json_object(kwargs))
-            stream_options: Final = kwargs.get("stream_options") or {}  # mutable-ok: empty default for a JSON field
+            stream_options = kwargs.get("stream_options") or {}  # mutable-ok: empty default for a JSON field
             return await litellm.acompletion(
                 **{
                     **kwargs,
@@ -780,10 +775,10 @@ class ModelEndpoint:
         return await litellm.aresponses(**decoded_json_object(kwargs))
 
     async def _call_sdk(self, route: str, body: Mapping[str, object]) -> Response:
-        kwargs: Final = self._sdk_kwargs(body)
-        model: Final = self._cost_model(kwargs)
+        kwargs = self._sdk_kwargs(body)
+        model = self._cost_model(kwargs)
         try:
-            response: Final = await self._invoke_sdk(route, kwargs)
+            response = await self._invoke_sdk(route, kwargs)
         except SDK_ERRORS as e:
             verbose_logger.debug("harness endpoint: SDK call failed: %s", type(e).__name__)
             return self._error(e)
@@ -797,18 +792,18 @@ class ModelEndpoint:
         return self._json(data)
 
     async def _sdk_stream(self, route: str, iterator: AsyncIterable[object], model: str | None) -> AsyncIterator[bytes]:
-        encode: Final = STREAM_ENCODERS[route]
-        parser: Final = SSEUsageParser()
+        encode = STREAM_ENCODERS[route]
+        parser = SSEUsageParser()
         try:
             async for chunk in iterator:
                 encoded = encode(chunk)
                 parser.feed(encoded)
                 yield encoded
-            trailer: Final = STREAM_TRAILERS.get(route)
+            trailer = STREAM_TRAILERS.get(route)
             if trailer:
                 yield trailer
         except SDK_ERRORS as e:
-            message: Final = sanitize(str(e), self._secrets())
+            message = sanitize(str(e), self._secrets())
             yield f"event: error\ndata: {json.dumps(error_body(e, message))}\n\n".encode()
         finally:
             parser.close()

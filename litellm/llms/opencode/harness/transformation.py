@@ -283,11 +283,11 @@ def _spread_items(value: object) -> Iterable[object]:
 
 
 def _tool_events(part: Mapping[str, object]) -> Sequence[Event]:
-    native: Final = str(part.get("tool") or "")
-    call_id: Final = str(part.get("callID") or part.get("id") or "")
-    state: Final = _as_dict(part.get("state"))
-    tool_input: Final = state.get("input")
-    call: Final = ToolCall(
+    native = str(part.get("tool") or "")
+    call_id = str(part.get("callID") or part.get("id") or "")
+    state = _as_dict(part.get("state"))
+    tool_input = state.get("input")
+    call = ToolCall(
         id=call_id,
         name=normalize_tool_name(native, NATIVE_TO_NORMALIZED),
         native_name=native,
@@ -295,10 +295,10 @@ def _tool_events(part: Mapping[str, object]) -> Sequence[Event]:
         builtin=native in OPENCODE_BUILTIN_TOOLS,
     )
     if state.get("status") == "error":
-        message: Final = str(state.get("error") or state.get("output") or "tool failed")
+        message = str(state.get("error") or state.get("output") or "tool failed")
         return event_list(call, ToolResult(id=call_id, output=message, is_error=True))
-    output: Final = state.get("output")
-    text: Final = output if isinstance(output, str) else json.dumps(output)
+    output = state.get("output")
+    text = output if isinstance(output, str) else json.dumps(output)
     # The `invalid` pseudo-tool is how opencode reports a call to an unavailable tool.
     return event_list(call, ToolResult(id=call_id, output=text, is_error=native == "invalid"))
 
@@ -306,7 +306,7 @@ def _tool_events(part: Mapping[str, object]) -> Sequence[Event]:
 def _error_message(error: object) -> str:
     if not isinstance(error, dict):
         return str(error or "opencode reported an error")
-    data: Final = error.get("data")
+    data = error.get("data")
     if isinstance(data, dict) and data.get("message"):
         return str(data["message"])
     return str(error.get("name") or "opencode reported an error")
@@ -371,13 +371,13 @@ def build_opencode_config(
     """The full opencode config: user config underneath, LiteLLM-managed keys on top."""
     user: Final = user_config or MappingProxyType({})
     validate_user_config(user)
-    qualified: Final = f"{OPENCODE_PROVIDER_ID}/{model}"
+    qualified = f"{OPENCODE_PROVIDER_ID}/{model}"
     extra_instructions: Final = (instructions_path,) if instructions_path else ()
     instructions: Final = [
         *_spread_items(user.get("instructions") or ()),
         *extra_instructions,
     ]  # mutable-ok: opencode config JSON
-    user_skills: Final = _as_dict(user.get("skills"))
+    user_skills = _as_dict(user.get("skills"))
     extra_skills: Final = (skills_path,) if skills_path else ()
     skill_paths: Final = [
         *_spread_items(user_skills.get("paths") or ()),
@@ -430,24 +430,24 @@ class OpenCodeHarnessConfig(BaseCLIHarnessConfig[OpenCodeOptions, OpenCodeStream
         return "npm install -g opencode-ai (or brew install sst/tap/opencode)"
 
     def validate_environment(self, ctx: SessionContext) -> None:
-        options: Final[OpenCodeOptions] = self.get_options(ctx)
+        options: OpenCodeOptions = self.get_options(ctx)
         validate_user_config(options.config)
 
     def transform_session_setup(self, ctx: SessionContext, private_dir: str) -> HarnessSessionSetup:
         if ctx.endpoint is None:
             raise HarnessError("OpenCode needs the session model endpoint")
-        model: Final = ctx.model or ctx.endpoint.model
+        model = ctx.model or ctx.endpoint.model
         if not model:
             raise ValueError("Harness.OPENCODE needs model= (a gateway model group or litellm model)")
-        options: Final[OpenCodeOptions] = self.get_options(ctx)
-        instructions: Final = build_instructions(ctx)
+        options: OpenCodeOptions = self.get_options(ctx)
+        instructions = build_instructions(ctx)
         token: Final = ctx.endpoint.token.encode("utf-8")
         files: Final = (
             MappingProxyType({TOKEN_FILENAME: token, INSTRUCTIONS_FILENAME: instructions.encode("utf-8")})
             if instructions is not None
             else MappingProxyType({TOKEN_FILENAME: token})
         )
-        config: Final = build_opencode_config(
+        config = build_opencode_config(
             model=model,
             images=takes_images(model, through_gateway=ctx.gateway is not None),
             base_url=ctx.sandbox.host_url(ctx.endpoint.port).rstrip("/") + "/v1",
@@ -478,8 +478,8 @@ class OpenCodeHarnessConfig(BaseCLIHarnessConfig[OpenCodeOptions, OpenCodeStream
         prompt: str,
         native_session_id: str | None,
     ) -> HarnessTurnRequest:
-        options: Final[OpenCodeOptions] = self.get_options(ctx)
-        model: Final = ctx.model or (ctx.endpoint.model if ctx.endpoint else None)
+        options: OpenCodeOptions = self.get_options(ctx)
+        model = ctx.model or (ctx.endpoint.model if ctx.endpoint else None)
         # --pure: never load plugins. A repo's .opencode/plugin/*.js would otherwise run as the
         # host user at startup, before any tool permission applies.
         argv: Final = (
@@ -508,11 +508,11 @@ class OpenCodeHarnessConfig(BaseCLIHarnessConfig[OpenCodeOptions, OpenCodeStream
 
     def transform_stream_line(self, line: Mapping[str, object], state: OpenCodeStreamState) -> Sequence[Event]:
         """step_finish token counts are ignored on purpose: the session endpoint accounts usage."""
-        session_id: Final = line.get("sessionID")
+        session_id = line.get("sessionID")
         if session_id and state.session_id is None:
             state.session_id = str(session_id)
-        event_type: Final = line.get("type")
-        part: Final = _as_dict(line.get("part"))
+        event_type = line.get("type")
+        part = _as_dict(line.get("part"))
         if event_type == "step_start":
             state.step_texts = ()
             return event_list()
@@ -529,7 +529,7 @@ class OpenCodeHarnessConfig(BaseCLIHarnessConfig[OpenCodeOptions, OpenCodeStream
         if event_type == "tool_use":
             return _tool_events(part)
         if event_type == "error":
-            message: Final = _error_message(line.get("error"))
+            message = _error_message(line.get("error"))
             state.error = f"{state.error}\n{message}" if state.error else message
         return event_list()
 
@@ -550,5 +550,5 @@ class OpenCodeHarnessConfig(BaseCLIHarnessConfig[OpenCodeOptions, OpenCodeStream
             raise HarnessTurnError(
                 f"opencode exited with code {exit_code}: {stderr_tail_text(stderr_tail) or 'no output'}"
             )
-        output_json: Final = last_json_object(state.final_text) if ctx.output is not None else None
+        output_json = last_json_object(state.final_text) if ctx.output is not None else None
         return HarnessTurnResponse(final_text=state.final_text, output_json=output_json)

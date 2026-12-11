@@ -103,12 +103,12 @@ def resolve_model_route(
     through the LiteLLM AI Gateway, using api_base/api_key or LITELLM_PROXY_API_BASE /
     LITELLM_PROXY_API_KEY. Anything else is called directly through the LiteLLM SDK.
     """
-    prefixed: Final = model is not None and model.startswith(LITELLM_PROXY_PREFIX)
+    prefixed = model is not None and model.startswith(LITELLM_PROXY_PREFIX)
     if not prefixed and not litellm.use_litellm_proxy:
         return model, None
-    group: Final = model[len(LITELLM_PROXY_PREFIX) :] if prefixed and model is not None else model
-    base: Final = (api_base or os.environ.get("LITELLM_PROXY_API_BASE") or "").strip()
-    key: Final = (api_key or os.environ.get("LITELLM_PROXY_API_KEY") or "").strip()
+    group = model[len(LITELLM_PROXY_PREFIX) :] if prefixed and model is not None else model
+    base = (api_base or os.environ.get("LITELLM_PROXY_API_BASE") or "").strip()
+    key = (api_key or os.environ.get("LITELLM_PROXY_API_KEY") or "").strip()
     if not base:
         raise ValueError("litellm_proxy/ models need the gateway URL: pass api_base= or set LITELLM_PROXY_API_BASE")
     if not key:
@@ -117,7 +117,7 @@ def resolve_model_route(
 
 
 def _normalize_skill(skill: str | os.PathLike[str]) -> str:
-    path: Final = os.path.abspath(os.fspath(skill))
+    path = os.path.abspath(os.fspath(skill))
     if not os.path.isfile(os.path.join(path, SKILL_FILE)):
         raise ValueError(f"Skill folder {path!r} has no {SKILL_FILE}")
     return path
@@ -148,7 +148,7 @@ def _check_options(config: SessionConfig, harness_config: BaseHarnessConfig) -> 
 
 
 def _check_capabilities(config: SessionConfig, caps: Capabilities, interactive: bool) -> None:
-    name: Final = f"Harness.{config.harness.name}"
+    name = f"Harness.{config.harness.name}"
     if config.permissions not in caps.permission_modes:
         raise CapabilityUnsupported(
             f"{name} does not support permissions={config.permissions!r}; supported: {sorted(caps.permission_modes)}"
@@ -196,7 +196,7 @@ def build_config(
     install: bool = False,
 ) -> SessionConfig:
     """Normalize public keyword arguments into a SessionConfig."""
-    resolved_harness: Final = require_harness(harness)
+    resolved_harness = require_harness(harness)
     routed_model, gateway = resolve_model_route(model, api_key, api_base)
     return SessionConfig(
         harness=resolved_harness,
@@ -245,7 +245,7 @@ def _context_for(config: SessionConfig) -> SessionContext:
 
 def parse_output(output: type[BaseModel], output_json: str | None, text: str) -> tuple[BaseModel | None, str | None]:
     """Return (model, None) on success or (None, error message) on failure."""
-    raw: Final = output_json or last_json_object(text)
+    raw = output_json or last_json_object(text)
     if raw is None:
         return None, "no JSON object found in the final answer"
     try:
@@ -276,7 +276,7 @@ class TurnControl:
 
 
 async def _aclose(events: AsyncIterator[Event]) -> None:
-    closer: Final = getattr(events, "aclose", None)
+    closer = getattr(events, "aclose", None)
     if closer is None:
         return
     try:
@@ -381,7 +381,7 @@ class _Turn:
         self.deadline: float | None = None
 
     async def _begin(self) -> None:
-        sandbox: Final = self.ctx.sandbox
+        sandbox = self.ctx.sandbox
         self.before = await sandbox.snapshot()
         self.before_contents = await capture_text_contents(sandbox, self.before)
         self.usage_before = self.session.usage_counters()
@@ -391,15 +391,15 @@ class _Turn:
             self.deadline = asyncio.get_running_loop().time() + self.ctx.timeout
 
     def _start_producer(self) -> None:
-        events: Final = self.session.handler.turn(self.ctx, self.prompt)
+        events = self.session.handler.turn(self.ctx, self.prompt)
         self.control.producer = asyncio.ensure_future(pump_events(events, self.queue, self.ctx.max_turns))
         if self.control.cancelled:
             self.control.producer.cancel()
 
     async def _stop_producer(self) -> None:
-        producer: Final = self.control.producer
-        live_producer: Final = (producer,) if producer is not None and not producer.done() else ()
-        pending: Final = (*(task for task in self.approval_tasks if not task.done()), *live_producer)
+        producer = self.control.producer
+        live_producer = (producer,) if producer is not None and not producer.done() else ()
+        pending = (*(task for task in self.approval_tasks if not task.done()), *live_producer)
         for task in pending:
             task.cancel()
         if pending:
@@ -408,7 +408,7 @@ class _Turn:
     async def _next_item(self) -> Event | _End:
         if self.deadline is None:
             return await self.queue.get()
-        remaining: Final = self.deadline - asyncio.get_running_loop().time()
+        remaining = self.deadline - asyncio.get_running_loop().time()
         try:
             if remaining <= 0:
                 raise asyncio.TimeoutError
@@ -431,7 +431,7 @@ class _Turn:
             self.stop_reason = end.reason
 
     async def _on_approval(self, approval: Approval) -> None:
-        handler: Final = self.ctx.on_approval
+        handler = self.ctx.on_approval
         if handler is not None:
             self.approval_tasks.append(asyncio.ensure_future(call_approval_handler(handler, approval)))
         elif not self.interactive:
@@ -461,10 +461,10 @@ class _Turn:
                 item.deny("approval not answered")
 
     async def _file_changes(self) -> list[FileChange]:  # mutable-ok: becomes the public Result.files list
-        sandbox: Final = self.ctx.sandbox
-        after: Final = await sandbox.snapshot()
-        files: Final = await build_file_changes(sandbox, self.before, after, self.before_contents)
-        seen: Final = {  # mutable-ok: dedupe set grown while merging streamed FileChange events
+        sandbox = self.ctx.sandbox
+        after = await sandbox.snapshot()
+        files = await build_file_changes(sandbox, self.before, after, self.before_contents)
+        seen = {  # mutable-ok: dedupe set grown while merging streamed FileChange events
             change.path for change in files
         }
         for event in self.events:
@@ -474,15 +474,15 @@ class _Turn:
         return files
 
     def _text(self) -> str:
-        text: Final = self.ctx.final_text or "".join(self.text_parts)
+        text = self.ctx.final_text or "".join(self.text_parts)
         if self.error_text is None:
             return text
         return f"{text}\n\n{self.error_text}" if text else self.error_text
 
     def _usage(self) -> tuple[Usage, float | None]:
-        now: Final = self.session.usage_counters()
-        before: Final = self.usage_before
-        usage: Final = Usage(
+        now = self.session.usage_counters()
+        before = self.usage_before
+        usage = Usage(
             input_tokens=now[0] - before[0],
             output_tokens=now[1] - before[1],
             calls=now[2] - before[2],
@@ -511,10 +511,10 @@ class _Turn:
 
     def _output(self) -> tuple[BaseModel | None, str | None, str | None]:
         """(parsed output, raw text, error) for the structured-output check."""
-        output_type: Final = self.ctx.output
+        output_type = self.ctx.output
         if output_type is None or self.stop_reason != "done":
             return None, None, None
-        text: Final = self._text()
+        text = self._text()
         parsed, error = parse_output(output_type, self.ctx.output_json, text)
         return parsed, self.ctx.output_json or text, error
 
@@ -528,13 +528,13 @@ class _Turn:
             await self._stop_producer()
         if self.stop_reason != "done":
             await self.session.interrupt()
-        files: Final = await self._file_changes()
+        files = await self._file_changes()
         for change in files:
             if (change.path, change.kind) not in self.emitted_files:
                 self.events.append(change)
                 yield change
         parsed, raw, error = self._output()
-        result: Final = self._result(files, parsed)
+        result = self._result(files, parsed)
         self.session.record(result)
         yield Done(result)
         if error is not None:
@@ -557,7 +557,7 @@ class AsyncEventStream:
         return self
 
     async def __anext__(self) -> Event:
-        event: Final = await self._source.__anext__()
+        event = await self._source.__anext__()
         if isinstance(event, Done):
             self._result = event.result
         return event
@@ -624,7 +624,7 @@ class AsyncSession:
     async def _open_endpoint(self) -> None:
         if not self.harness_config.uses_model_endpoint or self.ctx.endpoint is not None:
             return
-        endpoint: Final = ModelEndpoint(
+        endpoint = ModelEndpoint(
             self.config.harness,
             self.config.model,
             self.config.gateway,
@@ -673,7 +673,7 @@ class AsyncSession:
         self._restart_needed = False
 
     async def _close_endpoint(self) -> None:
-        endpoint: Final = self.ctx.endpoint
+        endpoint = self.ctx.endpoint
         self.ctx.endpoint = None
         if endpoint is None:
             return
@@ -723,11 +723,11 @@ class AsyncSession:
 
     def usage_counters(self) -> tuple[int, int, int, float, int]:
         """Token counts, calls, known cost subtotal and unpriced calls so far."""
-        endpoint: Final = self.ctx.endpoint
+        endpoint = self.ctx.endpoint
         if endpoint is not None:
-            usage: Final = endpoint.usage
+            usage = endpoint.usage
             return (usage.input_tokens, usage.output_tokens, usage.calls, usage.costs.known, usage.costs.unknown_calls)
-        ctx: Final = self.ctx
+        ctx = self.ctx
         return (ctx.input_tokens, ctx.output_tokens, ctx.calls, ctx.costs.known, ctx.costs.unknown_calls)
 
     def record(self, result: Result) -> None:
@@ -745,7 +745,7 @@ class AsyncSession:
             self._busy = False
 
     def astream(self, prompt: str) -> AsyncEventStream:
-        control: Final = TurnControl()
+        control = TurnControl()
         return AsyncEventStream(self.turn_events(prompt, control, interactive=True), control)
 
     async def arun(self, prompt: str) -> Result:
@@ -812,7 +812,7 @@ def aagent_session(
     install: bool = False,
 ) -> AsyncSession:
     """A multi-turn agent session: `async with litellm.aagent_session(...) as s:`."""
-    config: Final = build_config(
+    config = build_config(
         harness,
         sandbox=sandbox,
         model=model,
@@ -856,7 +856,7 @@ async def arun_agent(
     install: bool = False,
 ) -> Result:
     """Run one prompt to completion and return the Result."""
-    config: Final = build_config(
+    config = build_config(
         harness,
         sandbox=sandbox,
         model=model,
@@ -901,7 +901,7 @@ def astream_agent(
     install: bool = False,
 ) -> AsyncEventStream:
     """Stream events for one prompt. Validation errors raise here, before iteration."""
-    session: Final = aagent_session(
+    session = aagent_session(
         harness,
         sandbox=sandbox,
         model=model,
@@ -920,11 +920,11 @@ def astream_agent(
         options=options,
         install=install,
     )
-    control: Final = TurnControl()
+    control = TurnControl()
     return AsyncEventStream(_one_shot(session, prompt, control), control)
 
 
-def _coerce_state(state: object) -> State:
+def _coerce_state(state: State | bytes) -> State:
     if isinstance(state, (bytes, bytearray)):
         return State.loads(bytes(state))
     if not isinstance(state, State):
@@ -953,10 +953,10 @@ def aagent_resume(
     install: bool = False,
 ) -> AsyncSession:
     """Continue a detached/stopped session from its State."""
-    resolved: Final = _coerce_state(state)
+    resolved = _coerce_state(state)
     if not resolved.native_session_id:
         raise StateIncompatible("State has no native session id to resume")
-    config: Final = build_config(
+    config = build_config(
         resolved.harness,
         sandbox=sandbox,
         model=model if model is not None else resolved.model,

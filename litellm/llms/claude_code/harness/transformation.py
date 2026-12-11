@@ -176,7 +176,7 @@ def _str_field(block: Mapping[str, object], key: str) -> str:
 
 
 def _assistant_block_events(block: Mapping[str, Any], state: ClaudeCodeStreamState) -> tuple[Event, ...]:
-    kind: Final = block.get("type")
+    kind = block.get("type")
     if kind == "text" and block.get("text"):
         state.text_parts.append(block["text"])
         return (Text(delta=block["text"]),)
@@ -227,7 +227,7 @@ def _user_events(event: Mapping[str, object]) -> Sequence[Event]:
 
 
 def _system_events(event: Mapping[str, object], state: ClaudeCodeStreamState) -> Sequence[Event]:
-    subtype: Final = event.get("subtype")
+    subtype = event.get("subtype")
     if subtype == "init" and event.get("session_id"):
         state.session_id = str(event["session_id"])
         return event_list()
@@ -241,7 +241,7 @@ def _system_events(event: Mapping[str, object], state: ClaudeCodeStreamState) ->
 def _record_result(event: Mapping[str, object], state: ClaudeCodeStreamState) -> Sequence[Event]:
     state.result_seen = True
     state.is_error = bool(event.get("is_error", False))
-    result: Final = event.get("result")
+    result = event.get("result")
     state.result_text = result if isinstance(result, str) else None
     state.errors = [str(e) for e in iter_items(event.get("errors") or ())]  # mutable-ok: mirrors the JSON errors array
     state.structured_output = event.get("structured_output")
@@ -257,8 +257,8 @@ def turn_error_message(state: ClaudeCodeStreamState, exit_code: int, stderr_tail
     reason = state.result_text or "; ".join(state.errors)
     if not reason:
         reason = "no result event" if not state.result_seen else "unknown error"
-    message: Final = f"claude exited with code {exit_code}: {reason}"
-    tail: Final = stderr_tail_text(stderr_tail)
+    message = f"claude exited with code {exit_code}: {reason}"
+    tail = stderr_tail_text(stderr_tail)
     return f"{message}\nstderr:\n{tail}" if tail else message
 
 
@@ -291,11 +291,11 @@ class ClaudeCodeHarnessConfig(BaseCLIHarnessConfig[ClaudeCodeOptions, ClaudeCode
         return "npm install -g @anthropic-ai/claude-code"
 
     def validate_environment(self, ctx: SessionContext) -> None:
-        options: Final[ClaudeCodeOptions] = self.get_options(ctx)
-        clashing: Final = sorted(MANAGED_ENV_KEYS.intersection(options.env))
+        options: ClaudeCodeOptions = self.get_options(ctx)
+        clashing = sorted(MANAGED_ENV_KEYS.intersection(options.env))
         if clashing:
             raise OptionsMismatch(f"ClaudeCodeOptions.env may not set {', '.join(clashing)}; LiteLLM manages it")
-        managed: Final = sorted(MANAGED_CONFIG_KEYS.intersection(options.config))
+        managed = sorted(MANAGED_CONFIG_KEYS.intersection(options.config))
         if managed:
             raise OptionsMismatch(
                 f"ClaudeCodeOptions.config may not set {', '.join(managed)}; "
@@ -305,8 +305,8 @@ class ClaudeCodeHarnessConfig(BaseCLIHarnessConfig[ClaudeCodeOptions, ClaudeCode
     def transform_session_setup(self, ctx: SessionContext, private_dir: str) -> HarnessSessionSetup:
         if ctx.endpoint is None or not ctx.endpoint.token:
             raise HarnessError("Claude Code needs the session model endpoint")
-        options: Final[ClaudeCodeOptions] = self.get_options(ctx)
-        model: Final = ctx.model
+        options: ClaudeCodeOptions = self.get_options(ctx)
+        model = ctx.model
         # Background calls (titles, summaries) use the same model group, like OpenCode.
         model_env: Final[Mapping[str, str]] = (
             MappingProxyType({"ANTHROPIC_MODEL": model, "ANTHROPIC_SMALL_FAST_MODEL": model})
@@ -338,8 +338,8 @@ class ClaudeCodeHarnessConfig(BaseCLIHarnessConfig[ClaudeCodeOptions, ClaudeCode
         prompt: str,
         native_session_id: str | None,
     ) -> HarnessTurnRequest:
-        options: Final[ClaudeCodeOptions] = self.get_options(ctx)
-        schema: Final = ctx.output.model_json_schema() if ctx.output is not None else None
+        options: ClaudeCodeOptions = self.get_options(ctx)
+        schema = ctx.output.model_json_schema() if ctx.output is not None else None
         system_prompt: Final = build_system_prompt(ctx.instructions, schema)
         disallowed: Final = native_tool_names(ctx.disable_tools, NORMALIZED_TO_NATIVE)
         config: Final = dict(options.config)  # mutable-ok: json.dumps needs a plain dict
@@ -365,7 +365,7 @@ class ClaudeCodeHarnessConfig(BaseCLIHarnessConfig[ClaudeCodeOptions, ClaudeCode
         return ClaudeCodeStreamState()
 
     def transform_stream_line(self, line: Mapping[str, object], state: ClaudeCodeStreamState) -> Sequence[Event]:
-        kind: Final = line.get("type")
+        kind = line.get("type")
         if kind == "assistant":
             return _assistant_events(line, state)
         if kind == "user":
@@ -386,7 +386,7 @@ class ClaudeCodeHarnessConfig(BaseCLIHarnessConfig[ClaudeCodeOptions, ClaudeCode
         exit_code: int,
         stderr_tail: Sequence[str],
     ) -> HarnessTurnResponse:
-        error: Final = turn_error_message(state, exit_code, stderr_tail)
+        error = turn_error_message(state, exit_code, stderr_tail)
         if error is not None:
             raise HarnessTurnError(error)
         output_json: str | None = None
