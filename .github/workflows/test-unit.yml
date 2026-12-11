@@ -902,6 +902,7 @@ jobs:
               tests/unit/responses/test_responses_supported_endpoints_passthrough.py
               tests/unit/responses/test_responses_utils.py
               tests/unit/responses/test_responses_websocket_all_providers.py
+              tests/unit/responses/test_responses_websocket_all_providers_staticduo.py
               tests/unit/responses/test_rust_bridge_websocket.py
               tests/unit/responses/test_sse_output_recovery.py
               tests/unit/responses/test_streaming_iterator.py
