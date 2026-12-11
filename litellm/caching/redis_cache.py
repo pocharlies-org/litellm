@@ -494,6 +494,15 @@ def _redis_reply_error_types() -> tuple[type[Exception], type[Exception]]:
     return ResponseError, ReadOnlyError
 
 
+def _transaction_or_cluster_pipeline(commands: _AsyncRedisCommands) -> "Pipeline[bytes | str]":
+    from redis.exceptions import RedisClusterException
+
+    try:
+        return commands.pipeline(transaction=True)
+    except RedisClusterException:
+        return commands.pipeline(transaction=False)
+
+
 def _is_redis_reply(exc: BaseException) -> bool:
     """A reply that proves Redis answers. A replica refusing a write is the old primary mid-failover, so it does not."""
     try:
