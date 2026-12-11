@@ -179,6 +179,7 @@
     "staticduo_litellm.compatibility.mcp",
     "staticduo_litellm.compatibility.compression",
     "staticduo_litellm.compatibility.pricing",
+    "staticduo_litellm.compatibility.routes",
     "staticduo_litellm.compatibility.provider_providers_chatgpt_authenticator"
   ],
   "required_files": [
@@ -186,6 +187,7 @@
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/mcp.py",
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/compression.py",
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/pricing.py",
+    "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/routes.py",
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/provider_providers_chatgpt_authenticator.py",
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/pricing/catalog-v1.json"
   ],
