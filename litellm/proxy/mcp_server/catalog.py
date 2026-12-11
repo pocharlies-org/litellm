@@ -33,8 +33,9 @@ from litellm.proxy.mcp_server.policy_freshness import validated_listing
 from litellm.proxy.mcp_server.result_conversion import age_freshness, aggregate_freshness
 
 if TYPE_CHECKING:
-    from mcp.types import ListToolsResult, PaginatedRequestParams, PaginatedResult
+    from mcp.types import ListToolsResult, PaginatedRequestParams, PaginatedResult, Tool
 
+    from litellm.proxy._types import UserAPIKeyAuth
     from litellm.proxy.mcp_server.contracts import CatalogListRequest, CatalogListResult, OperationContext
     from litellm.proxy.mcp_server.db import OAuthCredentialPayload
     from litellm.proxy.mcp_server.faults.list_outcomes import AggregateToolListing, ServerOutcome
@@ -1049,6 +1050,9 @@ async def _get_filtered_server_tools_unbounded(
             filtered_tools = [with_mcp_proxy_identity(tool, server.server_id) for tool in filtered_tools]
         else:
             filtered_tools = apply_display_name_overrides(filtered_tools, server)
+            filtered_tools = await _remove_artifact_name_collisions(
+                server, filtered_tools, allowed_mcp_servers, user_api_key_auth
+            )
 
         verbose_logger.debug(
             "Successfully fetched %s tools from server %s, %s after filtering",
@@ -1066,6 +1070,24 @@ async def _get_filtered_server_tools_unbounded(
     except Exception as e:
         verbose_logger.exception("Error getting tools from server %s: %s", server.name, e)
         return ListToolsResult(tools=[]), classify_list_exception(e)
+
+
+async def _remove_artifact_name_collisions(
+    server: MCPServer,
+    tools: Sequence[Tool],
+    allowed_mcp_servers: Sequence[MCPServer],
+    caller: UserAPIKeyAuth | None,
+) -> list[Tool]:
+    from litellm.proxy.mcp_server.artifact_tools import ARTIFACT_TOOL_NAMES, builtin_artifact_tools_for_caller
+
+    if (
+        isinstance(server, BuiltinArtifactsServer)
+        or not any(tool.name in ARTIFACT_TOOL_NAMES for tool in tools)
+        or not any(isinstance(allowed, BuiltinArtifactsServer) for allowed in allowed_mcp_servers)
+    ):
+        return list(tools)
+    native_names: Final = frozenset(tool.name for tool in await builtin_artifact_tools_for_caller(caller))
+    return [tool for tool in tools if tool.name not in native_names]
 
 
 async def get_filtered_server_tools(

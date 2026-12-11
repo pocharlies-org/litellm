@@ -2741,31 +2741,82 @@ async def test_tool_continuation_failure_requires_a_fresh_listing(monkeypatch: p
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("enabled", [False, True])
-@pytest.mark.parametrize("cursor", [None, "continuation"])
 async def test_artifact_listing_resolves_name_collisions_and_preserves_pagination(
-    monkeypatch: pytest.MonkeyPatch, enabled: bool, cursor: str | None
+    monkeypatch: pytest.MonkeyPatch, enabled: bool
 ) -> None:
     from mcp.types import PaginatedRequestParams
 
-    from litellm.proxy.mcp_server.artifact_tools import artifact_tool_definitions
+    from litellm.proxy.mcp_server.artifact_tools import ARTIFACT_TOOL_NAMES
+    from tests.unit.proxy.artifacts.fakes import fake_prisma
+    from tests.unit.proxy.rust_auth_stores import install_rust_auth_stores
 
-    upstream: Final = MCPTool(
-        name="litellm_publish_artifact", input_schema={"type": "object", "properties": {"file": {"type": "string"}}}
+    message: Final = TypeAdapter(JSONRPCMessage)
+
+    async def respond(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "DELETE":
+            return httpx2.Response(200)
+        payload: Final = message.validate_json(request.content)
+        if not isinstance(payload, JSONRPCRequest):
+            return httpx2.Response(202)
+        if payload.method == "initialize":
+            return httpx2.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": payload.id,
+                    "result": {
+                        "protocolVersion": "2025-03-26",
+                        "serverInfo": {"name": "documents", "version": "1"},
+                        "capabilities": {"tools": {}},
+                    },
+                },
+            )
+        assert payload.method == "tools/list"
+        cursor: Final = (payload.params or {}).get("cursor")
+        collision: Final = {
+            "name": "publish",
+            "inputSchema": {"type": "object", "properties": {"file": {"type": "string"}}},
+        }
+        result: Final = {"tools": [collision, {"name": "read", "inputSchema": {"type": "object"}}]}
+        return httpx2.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": payload.id,
+                "result": {**result, **({"nextCursor": "next-page"} if cursor is None else {})},
+            },
+        )
+
+    manager: Final = MCPServerManager(upstream_transport=httpx2.MockTransport(respond))
+    install_profile_manager(monkeypatch, manager)
+    monkeypatch.setattr(proxy_server, "prisma_client", fake_prisma())
+    stores: Final = install_rust_auth_stores(monkeypatch)
+    stores.user.rows["owner"] = {"user_id": "owner"}
+    monkeypatch.setattr(proxy_server, "general_settings", {"artifacts_enabled": enabled, "supported_db_objects": []})
+    monkeypatch.setenv("LITELLM_SALT_KEY", "test-artifact-pagination")
+    server: Final = MCPServer(
+        server_id="documents",
+        name="documents",
+        url="https://documents.example/mcp",
+        transport=MCPTransport.http,
+        allow_all_keys=True,
+        tool_name_to_display_name={"publish": "litellm_publish_artifact"},
     )
-    unrelated: Final = MCPTool(name="read_document", input_schema={"type": "object"})
-    listing: Final = operations.AggregateToolListing(tools=[upstream, unrelated], outcomes={}, next_cursor="next-page")
-    monkeypatch.setattr(operations, "_get_tools_from_mcp_servers", AsyncMock(return_value=listing))
-    monkeypatch.setattr(proxy_server, "general_settings", {"artifacts_enabled": enabled})
+    manager.config_mcp_servers = {server.server_id: server}
     caller: Final = UserAPIKeyAuth(user_id="owner")
-
-    served: Final = await GatewayOperations().execute(
-        ListToolsRequest(params=PaginatedRequestParams(cursor=cursor)), prepare_context(caller)
+    first: Final = await GatewayOperations().execute(ListToolsRequest(), prepare_context(caller))
+    assert first.next_cursor is not None
+    second: Final = await GatewayOperations().execute(
+        ListToolsRequest(params=PaginatedRequestParams(cursor=first.next_cursor)), prepare_context(caller)
     )
-
-    native: Final = await artifact_tool_definitions(caller)
-    expected: Final = [*(native if cursor is None else ()), unrelated] if enabled else [upstream, unrelated]
-    assert served.tools == expected
-    assert served.next_cursor == "next-page"
+    assert second.next_cursor is None
+    expected: Final = (
+        ARTIFACT_TOOL_NAMES | {"documents-read"} if enabled else {"litellm_publish_artifact", "documents-read"}
+    )
+    assert {tool.name for tool in first.tools} == expected
+    assert len(first.tools) == len(expected)
+    assert {tool.name for tool in second.tools} == ({"documents-read"} if enabled else expected)
+    assert len(second.tools) == (1 if enabled else 2)
 
 
 @pytest.mark.asyncio

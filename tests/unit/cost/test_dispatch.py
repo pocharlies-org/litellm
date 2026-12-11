@@ -3289,6 +3289,36 @@ def test_hosted_vllm_rerank_logging_charges_the_deployment_price(
     assert logger.response_cost_calculator(response) == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("query_rate", [0.002, 0.0])
+def test_deepinfra_rerank_query_price_overrides_registered_token_rate(
+    _local_model_cost_map: None, query_rate: float
+) -> None:
+    model: Final = "deepinfra/test-rerank-overlay"
+    deployment_id: Final = "deepinfra-rerank-overlay-id"
+    litellm.register_model(
+        {deployment_id: {"litellm_provider": "deepinfra", "mode": "rerank", "input_cost_per_token": 1e-5}}
+    )
+    response: Final = RerankResponse(
+        id="rerank-overlay", results=[], meta={"billed_units": {"search_units": 3, "total_tokens": 42}}
+    )
+    logger: Final = Logging(
+        model=model,
+        messages=[],
+        stream=False,
+        call_type="rerank",
+        start_time=datetime.datetime(2025, 1, 1, tzinfo=datetime.timezone.utc),
+        litellm_call_id="rerank-overlay",
+        function_id="rerank-overlay",
+    )
+    logger.update_environment_variables(
+        litellm_params={"metadata": {"model_info": {"id": deployment_id, "input_cost_per_query": query_rate}}},
+        optional_params={},
+        custom_llm_provider="deepinfra",
+    )
+
+    assert logger.response_cost_calculator(response) == pytest.approx(3 * query_rate)
+
+
 def _provider_usage_rerank(usage: Mapping[str, object] | None) -> RerankResponse:
     return RerankResponse(
         id="rerank-cost-test", results=[], meta={"billed_units": {"search_units": _SEARCH_UNITS}}, usage=usage

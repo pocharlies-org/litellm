@@ -2656,6 +2656,7 @@ async def test_ProxyConfig_reload_search_tools_from_db_serializes_overlapping_re
     fake_router = MagicMock()
     fake_router.search_tools = []
 
+    monkeypatch.setattr(proxy_server, "DB_RECONCILE_LOCK", asyncio.Lock())
     stale_read_started = asyncio.Event()
     fresh_write_committed = asyncio.Event()
     snapshots = iter(
