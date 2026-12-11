@@ -2419,11 +2419,6 @@
    "target": "upstream"
   },
   {
-   "path": "tests/unit/litellm_core_utils/prompt_templates/test_litellm_core_utils_prompt_templates_factory.py",
-   "capability": "core_hubs",
-   "target": "core"
-  },
-  {
    "path": "tests/unit/litellm_core_utils/test_get_litellm_params.py",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -2442,11 +2437,6 @@
    "path": "tests/unit/litellm_core_utils/test_health_check_helpers.py",
    "capability": "provider_fixes",
    "target": "upstream"
-  },
-  {
-   "path": "tests/unit/litellm_core_utils/test_litellm_logging.py",
-   "capability": "core_hubs",
-   "target": "core"
   },
   {
    "path": "tests/unit/litellm_core_utils/test_max_streaming_duration.py",
