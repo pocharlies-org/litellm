@@ -28,11 +28,15 @@ Seams: `routes` (lazily mounted fork routes), `route_acl` (route lists for fork 
 
 The first classification comes from path rules over the 2026-12-11 delta and should be refined capability by capability as each one is migrated
 
-## Migrated seams
+## Seam status
 
 `routes`: `_lazy_features.py` passes the upstream registry through `contribute_lazy_features`, which inserts, narrows or widens features by name. A missing anchor fails at import, so an upstream rename shows up in the first test run instead of silently dropping a fork route. Core diff: +12/-2
 
 `route_acl`: the `openai_routes` group splices `*contributed_openai_routes()` right after `*MODEL_LIST_ROUTES` and the rest of the list is upstream bytes. Route checks only test membership, so access decisions are unchanged. The one visible difference is order: in the docs-filtered OpenAPI mode the live routes are listed after the model list routes instead of inside the realtime group. Core diff: +2 for the hook. The other 8 fork lines in `_types.py` belong to `request_origin` and to core MCP and spend log fields
+
+`request_origin`: kept inline for now. Upstream's public marker for internal sub-calls, `internal_call_origin` in request metadata, also marks the spend log row as internal and changes its OTel attributes, so reusing it for the realtime observer would change accounting. The fork only needs the parallel request limiter to skip the observer's slot and per-minute count. Upstream proposal: let a request declare that it holds no limiter slot, which would replace `InternalRequestOrigin` and the `internal_realtime_observer` parameter
+
+`cost_catalog`: 8 of the 9 overlay operations in `pricing/catalog-v1.json` correct upstream data: they drop `supports_pdf_input` from the four gpt-image-2.5 rows and point their `source` at the model pages instead of the generic pricing page, and upstream main 9dd5f047 still ships the old values. Those belong upstream as a `model_prices_and_context_window.json` fix. The remaining private row, `chatgpt/gpt-live-1-codex`, fits `litellm.register_model`, which upstream replays after every catalog reload. Once the data fix lands upstream, the overlay hooks in `get_model_cost_map.py` can go. Until then they stay, because `register_model` cannot remove a field and `GetModelCostMap.loaded_model_cost_map()` readers would not see registrations
 
 ## Merge discipline
 
