@@ -263,7 +263,8 @@ RUN uv sync --frozen --no-install-package litellm-proxy --no-default-groups --no
     --python python3.13
 
 FROM builder-app-${FLAVOR} AS builder
-RUN cp -r litellm/enterprise litellm/runtime "$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/litellm/"
+RUN chmod -R a+rX litellm/enterprise litellm/runtime && \
+    cp -r litellm/enterprise litellm/runtime "$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/litellm/"
 
 RUN HOME=/opt/prisma XDG_CACHE_HOME=/opt/prisma/.cache PRISMA_BINARY_CACHE_DIR=/opt/prisma/binaries \
     npm_config_cache=/root/.npm \
