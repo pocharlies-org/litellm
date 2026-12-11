@@ -230,7 +230,7 @@ def _customer_budget_metrics_enabled() -> bool:
     return litellm.enable_end_user_cost_tracking_prometheus_only is True and not litellm.disable_end_user_cost_tracking
 
 
-_MetricT = TypeVar("_MetricT", bound="MetricWrapperBase", covariant=True)
+_MetricT = TypeVar("_MetricT", bound="MetricWrapperBase")
 
 
 class _LabeledMetric(Generic[_MetricT]):
@@ -315,18 +315,6 @@ class _LabeledMetric(Generic[_MetricT]):
 
 _MetricLike: TypeAlias = "NoOpMetric | _LabeledMetric[_MetricT] | _MetricT"
 _GaugeLike: TypeAlias = "NoOpMetric | _LabeledMetric[Gauge] | Gauge"
-
-
-class _MetricFactory(Protocol[_MetricT]):
-    def __call__(
-        self,
-        name: str,
-        documentation: str,
-        labelnames: Sequence[str] = (),
-        buckets: Sequence[float] | None = None,
-        multiprocess_mode: str | None = None,
-    ) -> NoOpMetric | _LabeledMetric[_MetricT] | _MetricT: ...
-
 
 _RATE_LIMIT_LABELS: Final[TypeAdapter[Mapping[str, str | None]]] = TypeAdapter(Mapping[str, str | None])
 _METRIC_SAMPLE_VALUE: Final[TypeAdapter[float]] = TypeAdapter(float)
@@ -1758,31 +1746,23 @@ class PrometheusLogger(CustomLogger):
 
     def _create_metric_factory(
         self, metric_class: Callable[..., _MetricT], shares_overflow_series: bool = True
-    ) -> _MetricFactory[_MetricT]:
+    ) -> Callable[..., NoOpMetric | _MetricT | _LabeledMetric[_MetricT]]:
         """Create a factory function that returns either a real metric or a no-op metric"""
 
-        def factory(
-            name: str,
-            documentation: str,
-            labelnames: Sequence[str] = (),
-            buckets: Sequence[float] | None = None,
-            multiprocess_mode: str | None = None,
-        ) -> NoOpMetric | _LabeledMetric[_MetricT] | _MetricT:
-            metric_name: Final = name
+        def factory(*args: object, **kwargs) -> NoOpMetric | _MetricT | _LabeledMetric[_MetricT]:
+            # Extract metric name from the first argument or 'name' keyword argument
+            metric_name: Final = str(args[0] if args else kwargs.get("name", ""))
+
             if not self._is_metric_enabled(metric_name):
                 return NoOpMetric()
 
-            original_labelnames: Final = tuple(labelnames)
+            original_labelnames: Final = tuple(kwargs.get("labelnames") or ())
             kept: Final = tuple(name for name in original_labelnames if name not in self.exclude_labels)
-            bucket_options: Final = {} if buckets is None else {"buckets": buckets}
-            gauge_options: Final = {} if multiprocess_mode is None else {"multiprocess_mode": multiprocess_mode}
             if not original_labelnames or (kept == original_labelnames and not self._series_limits.enabled):
-                return metric_class(
-                    name, documentation, labelnames=original_labelnames, **bucket_options, **gauge_options
-                )
+                return metric_class(*args, **kwargs)
 
             return _LabeledMetric(
-                metric=metric_class(name, documentation, labelnames=kept, **bucket_options, **gauge_options),
+                metric=metric_class(*args, **{**kwargs, "labelnames": kept}),
                 metric_name=metric_name,
                 original_labelnames=original_labelnames,
                 excluded_labels=self.exclude_labels,
