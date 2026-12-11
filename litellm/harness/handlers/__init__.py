@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Final
-
 from litellm.harness.errors import HarnessError
 from litellm.harness.handlers.base import BaseHarnessHandler
 from litellm.harness.types import Harness, require_harness
@@ -15,7 +13,7 @@ from litellm.utils import ProviderConfigManager
 
 
 def get_harness_config(harness: Harness) -> BaseHarnessConfig:
-    config: Final = ProviderConfigManager.get_provider_harness_config(require_harness(harness))
+    config = ProviderConfigManager.get_provider_harness_config(require_harness(harness))
     if config is None:
         raise HarnessError(f"No harness config registered for Harness.{harness.name}")
     return config

@@ -497,7 +497,7 @@ def test_drop_params_drops_malformed_fields_and_unpriced_tiers_instead_of_answer
     gateway: Gateway, level: str
 ) -> None:
     with wire_server(task_api()) as wire, gateway.scenario() as scenario:
-        model: Final = deployed(gateway, scenario,
+        model: Final = deployed(gateway, scenario, 
             model="dashscope/wan2.7-t2v",
             api_base=wire.url,
             api_key=API_KEY,

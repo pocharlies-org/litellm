@@ -376,3 +376,4 @@ async def test_strip_base64_preserves_responses_api_input_and_output_text() -> N
             ],
         },
     ]
+

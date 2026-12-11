@@ -329,3 +329,11 @@ def test_run_prisma_prefers_the_console_script_on_path(
 
     assert [call["args"] for call in _fake_prisma_calls(log_path)] == [["--version"]]
     assert "module_argv" not in result.stdout
+
+
+
+
+
+
+
+

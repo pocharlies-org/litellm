@@ -925,3 +925,4 @@ async def test_gateway_request_buffer_clears_gauge_on_drain_and_idle_refresh(
     await worker.push({})
     await asyncio.sleep(0)
     assert getattr(redis, "llen_calls", 0) == 1
+

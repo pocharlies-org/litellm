@@ -21,7 +21,7 @@ import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
-from typing import Final, List, Optional
+from typing import Final, Iterator, List, Optional
 from unittest.mock import MagicMock
 
 import httpx
@@ -46,7 +46,9 @@ from litellm.types.utils import Delta, ModelResponseStream, StandardLoggingPaylo
 
 def _make_chunk(delta: Delta, finish_reason: Optional[str] = None) -> MagicMock:
     chunk = MagicMock()
-    chunk.choices = [StreamingChoices(finish_reason=finish_reason, index=0, delta=delta, logprobs=None)]
+    chunk.choices = [
+        StreamingChoices(finish_reason=finish_reason, index=0, delta=delta, logprobs=None)
+    ]
     chunk.usage = None
     chunk._hidden_params = {}
     return chunk

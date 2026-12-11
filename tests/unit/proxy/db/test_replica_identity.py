@@ -126,3 +126,5 @@ def test_setup_database_skips_replica_identity_when_migrations_fail(monkeypatch)
 
     assert ProxyExtrasDBManager.setup_database(use_migrate=True) is False
     assert applied == []
+
+

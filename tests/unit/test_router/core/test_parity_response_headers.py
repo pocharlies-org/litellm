@@ -217,3 +217,4 @@ def test_a_mocked_model_response_warns_once_per_dump_python_makes(make_core: Mak
         _ = make_core(model_list=[deployment("g", "d1", mock_response=BLOCKED_RESPONSE)], num_retries=0)
     serializer: Final = [w for w in caught if "Pydantic serializer warnings" in str(w.message)]
     assert len(serializer) == PYTHON_DUMPS_OF_A_DEPLOYMENT
+

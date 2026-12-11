@@ -531,20 +531,18 @@ class MistralConfig(OpenAIGPTConfig):
     @overload
     def transform_messages(
         self,
-        messages: list[AllMessageValues],  # mutable-ok: mirrors the inherited mutable message transformation contract
+        messages: list[AllMessageValues],  # mutable-ok: mirrors override contract
         model: str,
         is_async: Literal[True],
-    ) -> Coroutine[  # mutable-ok: resolves to the mutable message list
-        object, object, list[AllMessageValues]
-    ]: ...
+    ) -> Coroutine[object, object, list[AllMessageValues]]: ...  # mutable-ok: mirrors override contract
 
     @overload
     def transform_messages(
         self,
-        messages: list[AllMessageValues],  # mutable-ok: mirrors the inherited mutable message transformation contract
+        messages: list[AllMessageValues],  # mutable-ok: mirrors override contract
         model: str,
         is_async: Literal[False] = False,
-    ) -> list[AllMessageValues]: ...  # mutable-ok: returns the transformed mutable message list
+    ) -> list[AllMessageValues]: ...  # mutable-ok: mirrors override contract
 
     def transform_messages(
         self,
