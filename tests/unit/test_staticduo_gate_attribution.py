@@ -269,3 +269,34 @@ def test_upstream_points_refuse_when_head_sits_on_an_older_upstream(nightly: Pat
     result: Final = upstream_points(git_in(nightly), "nightly", "upstream")
 
     assert isinstance(result, Strict)
+
+
+def _ci_checkout(nightly: Path, tmp_path: Path, origin_args: tuple[str, ...], upstream_args: tuple[str, ...]) -> Path:
+    _git(nightly, "config", "uploadpack.allowFilter", "true")
+    clone: Final = tmp_path / "ci"
+    subprocess.run(
+        ("git", "clone", "-q", "--no-local", "--depth=1", "--branch", "nightly", f"file://{nightly}", str(clone)),
+        capture_output=True,
+        check=True,
+    )
+    _git(clone, "remote", "add", "upstream", f"file://{nightly}")
+    _git(clone, "fetch", "-q", "--no-tags", *origin_args, "origin", "+refs/heads/main:refs/remotes/origin/main")
+    _git(
+        clone, "fetch", "-q", "--no-tags", *upstream_args, "upstream", "+refs/heads/upstream:refs/remotes/upstream/main"
+    )
+    return clone
+
+
+def test_a_shallow_ci_checkout_cannot_prove_lineage_and_stays_strict(
+    nightly: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clone: Final = _ci_checkout(nightly, tmp_path, ("--depth=1",), ("--depth=1",))
+
+    assert run(_adapter(clone), "origin/main", "upstream/main", repo=clone, fetch=_no_fetch) == 1
+    assert "no merge-base" in capsys.readouterr().out
+
+
+def test_a_blobless_ci_checkout_with_full_history_attributes_upstream_violations(nightly: Path, tmp_path: Path) -> None:
+    clone: Final = _ci_checkout(nightly, tmp_path, ("--filter=blob:none", "--unshallow"), ("--filter=blob:none",))
+
+    assert run(_adapter(clone), "origin/main", "upstream/main", repo=clone, fetch=_no_fetch) == 0

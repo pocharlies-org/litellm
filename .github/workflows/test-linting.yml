@@ -99,6 +99,23 @@ jobs:
           retry git fetch --no-tags --depth=1 origin "$MERGE_BASE"
           echo "GATE_BASE_SHA=$MERGE_BASE" >> "$GITHUB_ENV"
 
+      - &fetch-upstream-history
+        name: Fetch fork and upstream history for per-diagnostic gate attribution
+        if: steps.changes.outputs.decision != 'skip'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          retry() { "$@" || { sleep 15; "$@"; } || { sleep 30; "$@"; }; }
+          git remote add upstream https://github.com/BerriAI/litellm.git
+          if retry git fetch --no-tags --filter=blob:none --unshallow origin "$HEAD_SHA" "$GATE_BASE_SHA" &&
+            retry git fetch --no-tags --filter=blob:none upstream +refs/heads/main:refs/remotes/upstream/main; then
+            echo "UPSTREAM_REF=refs/remotes/upstream/main" >> "$GITHUB_ENV"
+          else
+            echo "::warning::history unavailable, the gates keep the strict merge-base ceiling"
+          fi
+          printf 'gate base %s\nhead %s\nupstream main %s\n' "$GATE_BASE_SHA" "$(git rev-parse HEAD)" \
+            "$(git rev-parse --verify --quiet refs/remotes/upstream/main || echo unavailable)"
+
       - &head-tool-paths
         name: Find the lint tool paths the PR head carries
         if: steps.changes.outputs.decision != 'skip'
@@ -187,21 +204,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          uv run --no-sync python "$SCRIPTS_DIR/ruff_strict_gate.py" --base "$GATE_BASE_SHA"
+          uv run --no-sync python "$SCRIPTS_DIR/staticduo_attributed_gate.py" --gate ruff-strict --base "$GATE_BASE_SHA" ${UPSTREAM_REF:+--upstream-ref "$UPSTREAM_REF"}
 
       - name: Check type discipline (mutable collections / casts / type guards / kwargs / unexplained suppressions, delta vs merge-base counts)
         if: steps.changes.outputs.decision != 'skip'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          uv run --no-sync python "$SCRIPTS_DIR/type_discipline_gate.py" --base "$GATE_BASE_SHA"
+          uv run --no-sync python "$SCRIPTS_DIR/staticduo_attributed_gate.py" --gate type-discipline --base "$GATE_BASE_SHA" ${UPSTREAM_REF:+--upstream-ref "$UPSTREAM_REF"}
 
       - name: Check test quality (zero-assert / mock-echo tests, sys.path.insert, raw env writes, litellm global mutation, credential-gated skips, conftest snapshot inventory, delta vs merge-base counts)
         if: steps.changes.outputs.decision != 'skip'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          uv run --no-sync python "$SCRIPTS_DIR/test_quality_gate.py" --base "$GATE_BASE_SHA"
+          uv run --no-sync python "$SCRIPTS_DIR/staticduo_attributed_gate.py" --gate test-quality --base "$GATE_BASE_SHA" ${UPSTREAM_REF:+--upstream-ref "$UPSTREAM_REF"}
 
       - name: Check for circular imports
         if: steps.changes.outputs.decision != 'skip'
@@ -232,6 +249,7 @@ jobs:
       - *checkout-head
       - *detect-changes
       - *fetch-gate-base
+      - *fetch-upstream-history
       - *head-tool-paths
       - *setup-python
       - *setup-uv
@@ -240,12 +258,17 @@ jobs:
         if: steps.changes.outputs.decision != 'skip'
         uses: ./.github/actions/cache-prisma-binaries
 
+      - name: Install the attribution dependencies
+        if: steps.changes.outputs.decision != 'skip'
+        run: |
+          uv sync --frozen --only-group dev --no-install-project
+
       - name: Check basedpyright (delta vs merge-base counts)
         if: steps.changes.outputs.decision != 'skip'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python "$SCRIPTS_DIR/type_check_gate.py" --base "$GATE_BASE_SHA"
+          uv run --no-sync python "$SCRIPTS_DIR/staticduo_attributed_gate.py" --gate basedpyright --base "$GATE_BASE_SHA" ${UPSTREAM_REF:+--upstream-ref "$UPSTREAM_REF"}
 
       - name: Check tests/e2e basedpyright (zero errors)
         if: steps.changes.outputs.decision != 'skip'

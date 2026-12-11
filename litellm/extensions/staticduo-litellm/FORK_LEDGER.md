@@ -60,6 +60,8 @@ The gate falls back to the strict merge-base ceiling, and says why, when the ups
 
 `make lint` and `make check` use it when `UPSTREAM_REF` is set or `upstream/main` resolves, and run the original gates otherwise. Restoring cosmetically patched upstream files depends on it: the 48 files restored on 2026-12-11 would fail the strict ceiling (LIT010 45 to 124, BLE001 7 to 9) while their fork-owned diagnostic count is zero
 
+The `lint` workflow runs the same wrapper for its four gates. A step before them adds `upstream` (BerriAI/litellm), fetches the PR head and the gate base with full history and then upstream `main`, all blobless, and prints the gate base, head and upstream SHAs it verified. Only when both fetches succeed does it pass `--upstream-ref`, so a shallow or failed fetch leaves every gate on the strict merge-base ceiling. GitHub Actions is disabled on the fork, so today the same gates run locally on Fedora against the exact candidate
+
 ## Hygiene rounds
 
 The second round, also on 2026-12-11, returned 36 more files to upstream bytes and dropped them from the ledger. Their drift was `Final` on locals and module constants, `kwargs-ok` markers, removed shebangs, removed unused `TYPE_CHECKING` imports and package re-exports, lint-driven rewrites with the same behavior (comprehensions through `chain`, split conditions, extracted helpers, renamed locals and one renamed override parameter no caller passes by keyword), whitespace and CRLF line endings, and a docs sentence a rename had broken. Restored upstream lines add 207 type-discipline diagnostics (LIT010 198, LIT008 6, LIT014 3) and 4 ruff-strict diagnostics (SIM103, ANN003, PLR1714, PLR0916), all upstream-owned under the attributed gates
