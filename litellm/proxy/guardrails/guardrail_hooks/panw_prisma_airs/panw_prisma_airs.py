@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """
 Palo Alto Networks Prisma AI Runtime Security (AIRS) Guardrail Integration for LiteLLM
 

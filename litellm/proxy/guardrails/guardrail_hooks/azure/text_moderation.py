@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """
 Azure Text Moderation Native Guardrail Integrationfor LiteLLM
 """

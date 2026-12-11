@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """
 Azure Prompt Shield Native Guardrail Integrationfor LiteLLM
 """

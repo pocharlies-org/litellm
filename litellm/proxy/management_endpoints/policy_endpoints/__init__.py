@@ -17,4 +17,12 @@ from litellm.proxy.management_endpoints.policy_endpoints.endpoints import (  # n
     _build_refinement_prompt,  # pyright: ignore[reportPrivateUsage]  # backwards-compatible package export
     _clean_competitor_line,  # pyright: ignore[reportPrivateUsage]  # backwards-compatible package export
     _parse_variations_response,  # pyright: ignore[reportPrivateUsage]  # backwards-compatible package export
+    build_all_names_per_competitor,
+    build_comparison_blocked_words,
+    build_competitor_guardrail_definitions,
+    build_name_blocked_words,
+    build_recommendation_blocked_words,
+    build_refinement_prompt,
+    clean_competitor_line,
+    parse_variations_response,
 )
