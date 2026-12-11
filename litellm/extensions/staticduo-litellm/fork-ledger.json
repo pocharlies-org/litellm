@@ -2459,16 +2459,6 @@
    "target": "core"
   },
   {
-   "path": "tests/unit/llms/anthropic/chat/test_anthropic_chat_transformation.py",
-   "capability": "anthropic",
-   "target": "core"
-  },
-  {
-   "path": "tests/unit/llms/anthropic/messages/native/test_anthropic_messages_handler.py",
-   "capability": "anthropic",
-   "target": "core"
-  },
-  {
    "path": "tests/unit/llms/anthropic/messages/native/test_anthropic_messages_transformation.py",
    "capability": "anthropic",
    "target": "core"
