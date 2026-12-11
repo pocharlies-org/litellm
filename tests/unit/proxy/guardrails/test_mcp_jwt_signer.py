@@ -23,6 +23,14 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519, rsa
 
 import litellm
+from litellm.proxy.guardrails.guardrail_hooks.mcp_jwt_signer import mcp_jwt_signer as signer_module
+
+
+@pytest.fixture(autouse=True)
+def no_signer_outlives_its_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each MCPJWTSigner installs itself as the proxy-wide signer, which every later MCP call would use."""
+    monkeypatch.setattr(signer_module, "_mcp_jwt_signer_instance", None)
+
 
 # ---------------------------------------------------------------------------
 # Helpers
