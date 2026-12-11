@@ -2669,6 +2669,11 @@
    "target": "core"
   },
   {
+   "path": "tests/unit/proxy/conftest.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
    "path": "tests/unit/proxy/control_plane/common/test_tracing.py",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -2737,6 +2742,11 @@
    "path": "tests/unit/proxy/guardrails/test_llm_as_a_judge.py",
    "capability": "guardrails",
    "target": "extension"
+  },
+  {
+   "path": "tests/unit/proxy/guardrails/test_mcp_jwt_signer.py",
+   "capability": "guardrails",
+   "target": "upstream"
   },
   {
    "path": "tests/unit/proxy/health_endpoints/test_health_endpoints.py",
