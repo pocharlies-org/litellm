@@ -772,7 +772,7 @@ ui:
   # the externally-routable URL (typically the ingress host + /api or similar).
   # The backend's public origin, passed to the UI only when ingress.componentHosts is configured.
   backendUrl: ""
-  # Public origin of the UI, used for CORS and redirects from the backend to the UI.
+  # Public origin of the UI, used for backend and gateway CORS.
   publicUrl: ""
   resources:
     requests:
