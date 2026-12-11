@@ -153,6 +153,7 @@ from litellm._logging import ALL_LOGGERS  # noqa: E402  # same import-time depen
 from litellm.anthropic_beta_headers_manager import (
     reload_beta_headers_config,  # noqa: E402  # same import-time dependency
 )
+from litellm.integrations import prometheus_services  # noqa: E402  # same import-time dependency
 from litellm.litellm_core_utils.cached_imports import (  # noqa: E402  # same import-time dependency
     clear_cached_imports,
 )
@@ -488,6 +489,23 @@ def isolate_router_model_cost_state() -> Iterator[None]:
     model_cost_inputs.restore(original_model_cost_inputs)
     publish(litellm.model_cost)
     litellm.get_model_info.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def isolate_redis_breaker_collectors() -> Iterator[None]:
+    """The breaker families are built once per process, so a test that empties the Prometheus registry would
+    leave every later services logger writing to families nothing collects."""
+    yield
+    if prometheus_services._redis_breaker_collectors.cache_info().currsize == 0:  # pyright: ignore[reportPrivateUsage]  # the breaker families are built once per process
+        return
+    from prometheus_client import REGISTRY
+
+    built: Final = prometheus_services._redis_breaker_collectors()  # pyright: ignore[reportPrivateUsage]  # the breaker families are built once per process
+    prometheus_services._redis_breaker_collectors.cache_clear()  # pyright: ignore[reportPrivateUsage]  # the breaker families are built once per process
+    registered: Final = REGISTRY._collector_to_names  # pyright: ignore[reportPrivateUsage]  # the client keeps no public list
+    for collector in (built.state, built.transitions, built.failures):
+        if collector in registered:
+            REGISTRY.unregister(collector)
 
 
 def _provider_model_sets() -> tuple[set[str], ...]:
