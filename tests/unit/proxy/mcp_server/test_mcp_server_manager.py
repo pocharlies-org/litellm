@@ -8369,6 +8369,27 @@ class TestMCPServerManager:
             discoverable_endpoints._OAUTH_METADATA_CACHE.pop(metadata_key, None)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("initialize_mapping", [True, False])
+    async def test_maybe_register_openapi_tools_initializes_the_tool_mapping_only_when_asked(
+        self, initialize_mapping: bool
+    ) -> None:
+        """A DB reload registers every changed OpenAPI server first and maps tools once the new registry
+        is published, so a registration that opts out must not start a mapping over the stale registry."""
+        manager: Final = MCPServerManager()
+        register_openapi_tools: Final = AsyncMock()
+        manager._register_openapi_tools = register_openapi_tools
+        initialize_mapping_calls: Final = MagicMock()
+        manager.initialize_tool_name_to_mcp_server_name_mapping = initialize_mapping_calls
+        server: Final = MCPServer(
+            server_id="srv", name="srv", transport=MCPTransport.http, url="http://srv", spec_path="/spec.json"
+        )
+
+        await manager.maybe_register_openapi_tools(server, initialize_mapping=initialize_mapping)
+
+        register_openapi_tools.assert_awaited_once()
+        assert initialize_mapping_calls.call_count == int(initialize_mapping)
+
+    @pytest.mark.asyncio
     async def test_user_oauth_refresh_keeps_listed_tools(self):
         manager = MCPServerManager()
         server = MCPServer(server_id="srv", name="srv", transport=MCPTransport.http, url="http://srv")
