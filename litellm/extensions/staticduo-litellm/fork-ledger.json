@@ -3414,6 +3414,11 @@
    "target": "core"
   },
   {
+   "path": "tests/unit/types/test_utils.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
    "path": "uv.lock",
    "capability": "build_ci",
    "target": "core"
