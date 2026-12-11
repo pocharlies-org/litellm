@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 from starlette.types import Message
 
 from litellm._internal_context import with_service_target
+from litellm._lazy_imports import resolve_lazy_attribute
 from litellm._logging import verbose_proxy_logger
 from litellm.constants import AZURE_OPENAI_AUDIO_PROVIDERS, REALTIME_SESSION_SUCCESS_LOGGED_KEY
 
@@ -1678,9 +1679,7 @@ async def _azure_live_session(
     params: Mapping[str, object],
     provider: str,
 ) -> None:
-    import litellm
-
-    arealtime: Final = _REALTIME_CALL.validate_python(vars(litellm)["_arealtime"])
+    arealtime: Final = _REALTIME_CALL.validate_python(resolve_lazy_attribute("litellm", "_arealtime"))
     metadata: Final = _MAPPING.validate_python(prepared.processed.get("litellm_metadata") or _EMPTY)
     model_info: Final = _MAPPING.validate_python(selected["model_info"])
     await arealtime(

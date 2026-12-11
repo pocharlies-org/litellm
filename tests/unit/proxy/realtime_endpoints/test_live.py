@@ -303,7 +303,7 @@ def route_client(monkeypatch):
                 aliases=lambda: {},
                 access_groups=lambda **kwargs: {},
                 index=lambda _: {},
-                deployments=lambda model_name, team_id=None: (
+                deployments=lambda model_name, team_id=None, source="group": (
                     (deployment,) if model_name in ("voice", "voice-group") else ()
                 ),
                 has_deployment=lambda _model_id: False,
@@ -1124,6 +1124,7 @@ def test_primary_websocket_routes_configured_azure_alias_to_selected_resource(mo
     )
     router: Final = litellm.Router(model_list=list(models))
     pick: Final = AsyncMock(side_effect=models)
+    monkeypatch.delitem(vars(litellm), "_arealtime", raising=False)
     monkeypatch.setattr(router, "select", pick)
     monkeypatch.setattr(proxy_server, "llm_router", router)
     monkeypatch.setattr(proxy_server, "llm_model_list", list(models))
