@@ -262,7 +262,6 @@ class LiteLLMRoutes(enum.Enum):
         "model_list",  # OpenAI /v1/models route
     ]
     openai_routes = [
-        *contributed_openai_routes(),
         # chat completions
         "/engines/{model}/chat/completions",
         "/openai/deployments/{model}/chat/completions",
@@ -344,6 +343,7 @@ class LiteLLMRoutes(enum.Enum):
         "/v1/threads/{thread_id}/runs",
         # models
         *MODEL_LIST_ROUTES,
+        *contributed_openai_routes(),
         # token counter
         "/utils/token_counter",
         "/utils/model_info",
