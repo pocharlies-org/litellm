@@ -137,11 +137,6 @@
    "target": "upstream"
   },
   {
-   "path": "litellm/_internal_context.py",
-   "capability": "core_hubs",
-   "target": "core"
-  },
-  {
    "path": "litellm/_lazy_imports.py",
    "capability": "core_hubs",
    "target": "core"
@@ -167,11 +162,6 @@
    "target": "core"
   },
   {
-   "path": "litellm/batch_completion/main.py",
-   "capability": "core_hubs",
-   "target": "core"
-  },
-  {
    "path": "litellm/caching/caching.py",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -180,11 +170,6 @@
    "path": "litellm/caching/caching_handler.py",
    "capability": "anthropic",
    "target": "core"
-  },
-  {
-   "path": "litellm/caching/in_memory_cache.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
   },
   {
    "path": "litellm/caching/redis_cache.py",
@@ -237,28 +222,8 @@
    "target": "upstream"
   },
   {
-   "path": "litellm/cost/shared/zero_cost_diagnostic.py",
-   "capability": "cost_accounting",
-   "target": "upstream"
-  },
-  {
    "path": "litellm/cost_calculator.py",
    "capability": "cost_accounting",
-   "target": "upstream"
-  },
-  {
-   "path": "litellm/decisions/call.py",
-   "capability": "router_rust",
-   "target": "upstream"
-  },
-  {
-   "path": "litellm/decisions/main.py",
-   "capability": "core_hubs",
-   "target": "core"
-  },
-  {
-   "path": "litellm/deploy/docker/.env.example",
-   "capability": "provider_fixes",
    "target": "upstream"
   },
   {
@@ -270,11 +235,6 @@
    "path": "litellm/deploy/docker/Dockerfile.dockerignore",
    "capability": "build_ci",
    "target": "hygiene"
-  },
-  {
-   "path": "litellm/deploy/docker/build_admin_ui.sh",
-   "capability": "provider_fixes",
-   "target": "upstream"
   },
   {
    "path": "litellm/deploy/helm/litellm/templates/backend/deployment.yaml",
@@ -293,11 +253,6 @@
   },
   {
    "path": "litellm/deploy/helm/litellm/tests/ingress_controller_tests.yaml",
-   "capability": "provider_fixes",
-   "target": "upstream"
-  },
-  {
-   "path": "litellm/deploy/helm/litellm/values.yaml",
    "capability": "provider_fixes",
    "target": "upstream"
   },
@@ -322,31 +277,6 @@
    "target": "core"
   },
   {
-   "path": "litellm/harness/endpoint.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "litellm/harness/handlers/deepagents_handler.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "litellm/harness/handlers/tool_loop_handler.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "litellm/harness/runtime.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
-   "path": "litellm/harness/types.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
-  },
-  {
    "path": "litellm/images/main.py",
    "capability": "core_hubs",
    "target": "core"
@@ -360,11 +290,6 @@
    "path": "litellm/integrations/custom_guardrail.py",
    "capability": "guardrails",
    "target": "extension"
-  },
-  {
-   "path": "litellm/integrations/custom_logger_v2/dispatcher.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
   },
   {
    "path": "litellm/integrations/lens/proxy/adapter.py",
@@ -553,11 +478,6 @@
    "target": "upstream"
   },
   {
-   "path": "litellm/llms/azure_ai/agents/transformation.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
-  },
-  {
    "path": "litellm/llms/azure_ai/chat/transformation.py",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -644,16 +564,6 @@
    "target": "core"
   },
   {
-   "path": "litellm/llms/claude_code/harness/transformation.py",
-   "capability": "anthropic",
-   "target": "core"
-  },
-  {
-   "path": "litellm/llms/codex/harness/transformation.py",
-   "capability": "chatgpt_codex",
-   "target": "core"
-  },
-  {
    "path": "litellm/llms/custom_httpx/llm_http_handler.py",
    "capability": "chatgpt_codex",
    "target": "core"
@@ -704,11 +614,6 @@
    "target": "upstream"
   },
   {
-   "path": "litellm/llms/langflow/chat/transformation.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
-  },
-  {
    "path": "litellm/llms/minimax/messages/transformation.py",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -747,11 +652,6 @@
    "path": "litellm/llms/openai/responses/transformation.py",
    "capability": "responses_sse",
    "target": "core"
-  },
-  {
-   "path": "litellm/llms/opencode/harness/transformation.py",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "litellm/llms/opencode/messages/transformation.py",
@@ -799,11 +699,6 @@
    "target": "core"
   },
   {
-   "path": "litellm/mcp_client/Readme.md",
-   "capability": "lazymcp",
-   "target": "core"
-  },
-  {
    "path": "litellm/mcp_client/client.py",
    "capability": "lazymcp",
    "target": "core"
@@ -822,11 +717,6 @@
    "path": "litellm/models/mcp_server.py",
    "capability": "lazymcp",
    "target": "core"
-  },
-  {
-   "path": "litellm/models/skills.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
   },
   {
    "path": "litellm/packaging/litellm-core/pyproject.toml",
@@ -982,16 +872,6 @@
    "target": "extension"
   },
   {
-   "path": "litellm/proxy/guardrails/guardrail_hooks/azure/prompt_shield.py",
-   "capability": "guardrails",
-   "target": "extension"
-  },
-  {
-   "path": "litellm/proxy/guardrails/guardrail_hooks/azure/text_moderation.py",
-   "capability": "guardrails",
-   "target": "extension"
-  },
-  {
    "path": "litellm/proxy/guardrails/guardrail_hooks/headroom/headroom.py",
    "capability": "guardrails",
    "target": "extension"
@@ -1003,16 +883,6 @@
   },
   {
    "path": "litellm/proxy/guardrails/guardrail_hooks/llm_as_a_judge/__init__.py",
-   "capability": "guardrails",
-   "target": "extension"
-  },
-  {
-   "path": "litellm/proxy/guardrails/guardrail_hooks/openai/moderations.py",
-   "capability": "guardrails",
-   "target": "extension"
-  },
-  {
-   "path": "litellm/proxy/guardrails/guardrail_hooks/panw_prisma_airs/panw_prisma_airs.py",
    "capability": "guardrails",
    "target": "extension"
   },
@@ -1088,11 +958,6 @@
   },
   {
    "path": "litellm/proxy/management_endpoints/model_access_group_management_endpoints.py",
-   "capability": "auth_management",
-   "target": "upstream"
-  },
-  {
-   "path": "litellm/proxy/management_endpoints/policy_endpoints/__init__.py",
    "capability": "auth_management",
    "target": "upstream"
   },
@@ -1187,16 +1052,6 @@
    "capability": "lazymcp",
    "target": "seam",
    "seam": "mcp_events"
-  },
-  {
-   "path": "litellm/proxy/mcp_server/state_tokens.py",
-   "capability": "lazymcp",
-   "target": "core"
-  },
-  {
-   "path": "litellm/proxy/mcp_server/tool_catalog_guard.py",
-   "capability": "lazymcp",
-   "target": "core"
   },
   {
    "path": "litellm/proxy/mcp_server/ui_session_utils.py",
@@ -1356,11 +1211,6 @@
    "target": "core"
   },
   {
-   "path": "litellm/repositories/verification_token_repository.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
-  },
-  {
    "path": "litellm/responses/litellm_completion_transformation/custom_tools.py",
    "capability": "responses_sse",
    "target": "core"
@@ -1487,27 +1337,7 @@
    "target": "upstream"
   },
   {
-   "path": "litellm/router_strategy/auto_router/auto_router.py",
-   "capability": "core_hubs",
-   "target": "core"
-  },
-  {
-   "path": "litellm/router_strategy/complexity_router/complexity_router.py",
-   "capability": "core_hubs",
-   "target": "core"
-  },
-  {
-   "path": "litellm/router_strategy/complexity_router/config.py",
-   "capability": "router_rust",
-   "target": "upstream"
-  },
-  {
    "path": "litellm/router_strategy/lowest_tpm_rpm.py",
-   "capability": "router_rust",
-   "target": "upstream"
-  },
-  {
-   "path": "litellm/router_strategy/tag_based_routing.py",
    "capability": "router_rust",
    "target": "upstream"
   },
@@ -1874,11 +1704,6 @@
    "target": "core"
   },
   {
-   "path": "litellm/types/llms/base_model.py",
-   "capability": "core_hubs",
-   "target": "core"
-  },
-  {
    "path": "litellm/types/llms/openai.py",
    "capability": "core_hubs",
    "target": "core"
@@ -1937,11 +1762,6 @@
    "path": "litellm/ui/litellm-dashboard/package.json",
    "capability": "core_hubs",
    "target": "core"
-  },
-  {
-   "path": "litellm/ui/litellm-dashboard/public/assets/moyai/logos/deepseek.svg",
-   "capability": "cosmetic",
-   "target": "hygiene"
   },
   {
    "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/apps/_components/AppsManager.integration.test.tsx",
