@@ -6,10 +6,10 @@ import re
 from collections.abc import Callable
 from dataclasses import replace
 from functools import reduce
-from typing import TYPE_CHECKING, Final, Protocol, cast
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
-    from fastapi import APIRouter, FastAPI
+    from fastapi import FastAPI
 
     from litellm.proxy._lazy_features import LazyFeature
 
@@ -23,10 +23,6 @@ LAZYMCP_PROTECTED_RESOURCE: Final = (
     re.compile(r"/toolset/[^/]+/lazymcp/\.well-known/oauth-protected-resource"),
 )
 LAZYMCP_TRANSPORT: Final = re.compile(r"(?:/lazymcp(?:/[^/]+)?|/toolset/[^/]+/lazymcp)/?")
-
-
-class _RouterModule(Protocol):
-    router: APIRouter
 
 
 def contributed_openai_routes() -> tuple[str, ...]:
@@ -44,7 +40,9 @@ def matches_lazymcp_transport(path: str) -> bool:
 def include_discoverable_router(app: FastAPI, module: object) -> None:
     from fastapi import APIRouter
 
-    router: Final = cast(_RouterModule, module).router  # cast-ok: lazy import returns an untyped module
+    router: Final[object] = getattr(module, "router", None)
+    if not isinstance(router, APIRouter):
+        raise TypeError(f"{module!r} does not expose an APIRouter named router")
     ordered_routes: Final = sorted(  # mutable-ok: FastAPI requires a list; sorting copies the source routes
         router.routes,
         key=lambda route: "oauth-protected-resource" not in getattr(route, "path", ""),

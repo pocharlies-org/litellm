@@ -30,7 +30,7 @@ def _by_name(features: tuple[LazyFeature, ...]) -> dict[str, LazyFeature]:  # mu
     return {feature.name: feature for feature in features}
 
 
-def test_fork_features_land_at_their_registry_positions():
+def test_fork_features_land_at_their_registry_positions() -> None:
     names: Final = [feature.name for feature in contribute_lazy_features(LazyFeature, UPSTREAM)]
 
     assert names == [
@@ -48,7 +48,7 @@ def test_fork_features_land_at_their_registry_positions():
     ]
 
 
-def test_untouched_upstream_features_pass_through_unchanged():
+def test_untouched_upstream_features_pass_through_unchanged() -> None:
     contributed: Final = _by_name(contribute_lazy_features(LazyFeature, UPSTREAM))
 
     assert contributed["unrelated"] is UPSTREAM[4]
@@ -79,23 +79,23 @@ def test_untouched_upstream_features_pass_through_unchanged():
         ("usage_ai", "/usage/ai/chat", True),
     ],
 )
-def test_contributed_matching(feature: str, path: str, expected: bool):
+def test_contributed_matching(feature: str, path: str, expected: bool) -> None:
     assert _by_name(contribute_lazy_features(LazyFeature, UPSTREAM))[feature].matches(path) is expected
 
 
-def test_discoverable_router_keeps_protected_resource_routes_first():
+def test_discoverable_router_keeps_protected_resource_routes_first() -> None:
     assert _by_name(contribute_lazy_features(LazyFeature, UPSTREAM))["mcp_discoverable"].register_fn is (
         include_discoverable_router
     )
 
 
 @pytest.mark.parametrize("missing", ["tools", "mcp_app", "realtime", "live_sessions", "vantage"])
-def test_missing_upstream_anchor_fails_loudly(missing: str):
+def test_missing_upstream_anchor_fails_loudly(missing: str) -> None:
     with pytest.raises(LookupError, match=missing):
         contribute_lazy_features(LazyFeature, tuple(feature for feature in UPSTREAM if feature.name != missing))
 
 
-def test_proxy_registry_includes_contributions():
+def test_proxy_registry_includes_contributions() -> None:
     names: Final = [feature.name for feature in LAZY_FEATURES]
 
     assert names.index("lazymcp_routes") == names.index("mcp_app") + 1
@@ -119,13 +119,13 @@ def test_proxy_registry_includes_contributions():
         ("/v1/live/call_1/extra", False),
     ],
 )
-def test_contributed_live_routes_are_llm_api_routes(route: str, expected: bool):
+def test_contributed_live_routes_are_llm_api_routes(route: str, expected: bool) -> None:
     from litellm.proxy.auth.route_checks import RouteChecks
 
     assert RouteChecks.is_llm_api_route(route=route) is expected
 
 
-def test_openai_route_group_contains_each_contributed_route_once():
+def test_openai_route_group_contains_each_contributed_route_once() -> None:
     from litellm.proxy._types import LiteLLMRoutes
 
     contributed: Final = contributed_openai_routes()
