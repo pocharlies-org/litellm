@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable
 from dataclasses import replace
 from functools import reduce
+from itertools import product
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
@@ -25,11 +26,15 @@ LAZYMCP_PROTECTED_RESOURCE: Final = (
 LAZYMCP_TRANSPORT: Final = re.compile(r"(?:/lazymcp(?:/[^/]+)?|/toolset/[^/]+/lazymcp)/?")
 
 
+def _joined(prefixes: tuple[str, ...], suffixes: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(prefix + suffix for prefix, suffix in product(prefixes, suffixes))
+
+
 def contributed_openai_routes() -> tuple[str, ...]:
     return (
-        *(route for prefix in WEBRTC_PREFIXES for route in (prefix, f"{prefix}/{{session_id}}/attach")),
-        *(route for prefix in LIVE_PREFIXES for route in (prefix, f"{prefix}/{{call_id}}")),
-        *(f"{prefix}/{{session_id}}/{action}" for prefix in LIVE_SESSION_PREFIXES for action in LIVE_SESSION_ACTIONS),
+        *_joined(WEBRTC_PREFIXES, ("", "/{session_id}/attach")),
+        *_joined(LIVE_PREFIXES, ("", "/{call_id}")),
+        *_joined(LIVE_SESSION_PREFIXES, tuple(f"/{{session_id}}/{action}" for action in LIVE_SESSION_ACTIONS)),
     )
 
 
@@ -43,7 +48,7 @@ def include_discoverable_router(app: FastAPI, module: object) -> None:
     router: Final[object] = getattr(module, "router", None)
     if not isinstance(router, APIRouter):
         raise TypeError(f"{module!r} does not expose an APIRouter named router")
-    ordered_routes: Final = sorted(  # mutable-ok: FastAPI requires a list; sorting copies the source routes
+    ordered_routes: Final = sorted(
         router.routes,
         key=lambda route: "oauth-protected-resource" not in getattr(route, "path", ""),
     )
