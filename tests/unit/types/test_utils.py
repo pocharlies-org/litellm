@@ -1,8 +1,11 @@
+from typing import Final
+
 import pytest
 
 from litellm.litellm_core_utils.initialize_dynamic_callback_params import validate_excluded_services_value
 from litellm.types.utils import (
     CAPTURE_MESSAGE_CONTENT_VALUES,
+    AdapterCompletionStreamWrapper,
     CallTypes,
     CaptureMessageContent,
     captures_span_content,
@@ -55,3 +58,10 @@ def test_captures_span_content(mode: str | None, captures: bool) -> None:
 @pytest.mark.parametrize("call_type", ["compact_responses", "acompact_responses"])
 def test_responses_compact_call_types_round_trip_their_public_names(call_type: str) -> None:
     assert CallTypes(call_type).value == call_type
+
+
+def test_adapter_stream_wrapper_keeps_stream_failures_off_stdout(capsys: pytest.CaptureFixture[str]) -> None:
+    wrapper: Final = AdapterCompletionStreamWrapper(iter((None,)))
+
+    assert next(wrapper) is None
+    assert capsys.readouterr().out == ""
