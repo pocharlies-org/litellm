@@ -2683,11 +2683,17 @@ if MCP_AVAILABLE:
                 },
             )
 
-        mcp_server_record = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            await get_mcp_server(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                prisma_client, server_id
+        from litellm.proxy.mcp_server.artifact_tools import ARTIFACTS_MCP_ID
+
+        if server_id == ARTIFACTS_MCP_ID:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": "The built-in artifacts MCP server cannot be deleted. Set general_settings.artifacts_enabled to false to disable it."
+                },
             )
-        )  # rebind-ok: framework flow intentionally updates request or lifecycle state
+
+        mcp_server_record: Final = await get_mcp_server(prisma_client, server_id)
         cleaned_references = await cleanup_mcp_server_references(  # rebind-ok: framework flow intentionally updates request or lifecycle state
             prisma_client, server_id
         )  # rebind-ok: framework flow intentionally updates request or lifecycle state
@@ -3462,6 +3468,16 @@ if MCP_AVAILABLE:
                     "error": "Call not allowed to update MCP server. User is not a proxy admin. route={}".format(
                         "PUT /v1/mcp/server"
                     )
+                },
+            )
+
+        from litellm.proxy.mcp_server.artifact_tools import ARTIFACTS_MCP_ID
+
+        if payload.server_id == ARTIFACTS_MCP_ID:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": "The built-in artifacts MCP server cannot be edited. Set general_settings.artifacts_enabled to false to disable it."
                 },
             )
 

@@ -475,6 +475,11 @@ _COUNTED_LITELLM_PARAMS: Final = (
     "previous_response_id",
     "conversation",
     "truncation",
+    "instructions",
+    "stop_sequences",
+    "reasoning_effort",
+    "reasoning_summary",
+    "reasoningSummary",
 )
 
 

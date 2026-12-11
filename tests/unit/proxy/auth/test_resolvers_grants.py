@@ -1,26 +1,34 @@
-from types import SimpleNamespace
+from collections.abc import Mapping
+from types import MappingProxyType, SimpleNamespace
 from typing import TYPE_CHECKING, Final, cast
 
 import httpx
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, status
 
 from litellm.proxy._types import (
     LiteLLM_TeamMembership,
     LiteLLM_TeamTableCachedObj,
     LiteLLM_UserTable,
+    ModelAccessDeniedProxyException,
     ProxyException,
+    SpecialModelNames,
 )
-from litellm.proxy.auth.auth_checks import TeamNotFoundError, UserNotFoundError, forget_missing_user
+from litellm.proxy.auth.auth_checks import TeamNotFoundError, UserNotFoundError, can_user_call_model, forget_missing_user
 from litellm.proxy.auth.resolvers.grants import (
     GrantResolver,
     LookupDegraded,
     NotAMember,
     ResolvedGrants,
+    RestrictedModelGrant,
     TeamGone,
+    UnreadableModelGrant,
+    UnrestrictedModelGrant,
     UserGone,
     UserLookup,
+    UserModelGrant,
     raise_public,
+    read_user_model_grant,
     user_models,
 )
 from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
@@ -255,3 +263,67 @@ def test_raise_public_maps_a_deleted_team_to_404():
 )
 def test_user_models_reads_the_column_as_a_tuple_of_names(stored, expected):
     assert user_models(LiteLLM_UserTable(user_id=USER_ID, models=stored)) == expected
+
+
+@pytest.mark.parametrize(
+    ("user_object", "expected"),
+    [
+        (None, UnreadableModelGrant()),
+        (LiteLLM_UserTable(user_id=USER_ID, models=[]), UnrestrictedModelGrant()),
+        (
+            LiteLLM_UserTable(user_id=USER_ID, models=["gpt-5.5", "claude-opus-5"]),
+            RestrictedModelGrant(models=("gpt-5.5", "claude-opus-5")),
+        ),
+        (LiteLLM_UserTable(user_id=USER_ID, models=[{"not": "a model"}]), UnreadableModelGrant()),
+        (LiteLLM_UserTable(user_id=USER_ID, models=[123]), UnreadableModelGrant()),
+        (LiteLLM_UserTable.model_construct(user_id=USER_ID, models=None), UnreadableModelGrant()),
+        (LiteLLM_UserTable.model_construct(user_id=USER_ID, models="gpt-5.5"), UnreadableModelGrant()),
+    ],
+    ids=[
+        "missing-user",
+        "explicit-unrestricted",
+        "restricted-list",
+        "dict-entry",
+        "int-entry",
+        "none-column",
+        "bare-string",
+    ],
+)
+def test_read_user_model_grant_separates_unrestricted_from_unreadable(
+    user_object: LiteLLM_UserTable | None,
+    expected: UserModelGrant,
+) -> None:
+    assert read_user_model_grant(user_object) == expected
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected", "allowed"),
+    [
+        ({"models": ["allowed-model"]}, RestrictedModelGrant(("allowed-model",)), True),
+        ({"models": ("allowed-model",)}, RestrictedModelGrant(("allowed-model",)), True),
+        ({"models": ["other-model"]}, RestrictedModelGrant(("other-model",)), False),
+        ({"models": []}, UnrestrictedModelGrant(), True),
+        ({}, UnreadableModelGrant(), False),
+        ({"models": None}, UnreadableModelGrant(), False),
+        ({"models": "allowed-model"}, UnreadableModelGrant(), False),
+        ({"models": ["allowed-model", 123]}, UnreadableModelGrant(), False),
+        ({"models": [b"allowed-model"]}, UnreadableModelGrant(), False),
+        ({"models": frozenset()}, UnreadableModelGrant(), False),
+        (
+            {"models": [SpecialModelNames.no_default_models.value]},
+            RestrictedModelGrant((SpecialModelNames.no_default_models.value,)),
+            False,
+        ),
+    ],
+)
+async def test_cached_user_model_grant_enforces_access(
+    stored: Mapping[str, object], expected: UserModelGrant, allowed: bool
+) -> None:
+    user_object: Final = MappingProxyType(stored)
+    assert read_user_model_grant(user_object) == expected
+    if allowed:
+        assert await can_user_call_model("allowed-model", None, user_object) is True
+        return
+    with pytest.raises(ModelAccessDeniedProxyException) as exc_info:
+        await can_user_call_model("allowed-model", None, user_object)
+    assert int(exc_info.value.code) == status.HTTP_403_FORBIDDEN

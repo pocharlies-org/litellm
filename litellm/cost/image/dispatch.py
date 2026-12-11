@@ -7,8 +7,8 @@ from pydantic import TypeAdapter
 
 import litellm
 from litellm.cost.shared.constants import IMAGE_CALL_TYPES
-from litellm.cost.shared.image_pricing import default_image_cost_calculator
-from litellm.cost.shared.utils import ImageTokenCostReporter, deployment_pricing
+from litellm.cost.shared.image_pricing import default_image_cost_calculator, prices_image_units
+from litellm.cost.shared.utils import ImageTokenCostReporter, deployment_pricing, prices_tokens
 from litellm.types.utils import CallTypes, ImageResponse, ModelInfo
 
 _IMAGE_REQUEST_PARAMS: Final[TypeAdapter[Mapping[str, object] | None]] = TypeAdapter(Mapping[str, object] | None)
@@ -25,6 +25,40 @@ def _deployment_prices_images_without_an_output_price(
     return pricing is not None and (
         "input_cost_per_pixel" in pricing or ("input_cost_per_image" in pricing and output_prices.isdisjoint(pricing))
     )
+
+
+def _deployment_prices_image_from_usage(pricing: ModelInfo | None, image_response: ImageResponse) -> bool:
+    return (
+        pricing is not None
+        and image_response.usage is not None
+        and prices_tokens(pricing)
+        and not prices_image_units(pricing)
+    )
+
+
+def _openai_image_cost_from_usage(
+    model: str,
+    image_response: ImageResponse,
+    custom_llm_provider: str,
+    pricing: ModelInfo | None,
+    report_token_cost: ImageTokenCostReporter | None,
+) -> float | None:
+    from litellm.cost.image.providers.openai import cost_calculator as openai_gpt_image_cost_calculator
+
+    bill_usage: Final = partial(
+        openai_gpt_image_cost_calculator,
+        model=model,
+        image_response=image_response,
+        custom_llm_provider=custom_llm_provider,
+        model_info=pricing,
+    )
+    if _uses_token_based_image_pricing(model, custom_llm_provider) or (
+        custom_llm_provider in ("openai", "azure")
+        and _deployment_prices_image_from_usage(pricing, image_response)
+        and bill_usage() > 0
+    ):
+        return bill_usage(report_token_cost=report_token_cost)
+    return None
 
 
 _IMAGE_SIZE_PATTERN: Final = re.compile(r"\d+(?:x|-x-|\*)\d+")
@@ -196,16 +230,12 @@ class CostCalculatorUtils:
             custom_llm_provider, model, pricing, report_token_cost
         )
 
-        if _uses_token_based_image_pricing(model, custom_llm_provider):
-            from litellm.cost.image.providers.openai import cost_calculator as openai_image_cost_calculator
-
-            return openai_image_cost_calculator(
-                model=model,
-                image_response=completion_response,
-                custom_llm_provider=custom_llm_provider,
-                model_info=pricing,
-                report_token_cost=report_token_cost,
+        if custom_llm_provider in ("openai", "azure", "chatgpt"):
+            usage_cost: Final = _openai_image_cost_from_usage(
+                model, completion_response, custom_llm_provider, pricing, report_token_cost
             )
+            if usage_cost is not None:
+                return usage_cost
         if model_priced_calculator is not None:
             return model_priced_calculator(model=model, image_response=completion_response, model_info=pricing)
         if custom_llm_provider == litellm.LlmProviders.VERTEX_AI.value:
