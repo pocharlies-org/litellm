@@ -163,8 +163,8 @@
   },
   {
    "path": "litellm/accounting/worker.py",
-   "capability": "cost_accounting",
-   "target": "upstream"
+   "capability": "schema",
+   "target": "core"
   },
   {
    "path": "litellm/batch_completion/main.py",
@@ -178,8 +178,8 @@
   },
   {
    "path": "litellm/caching/caching_handler.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
+   "capability": "anthropic",
+   "target": "core"
   },
   {
    "path": "litellm/caching/in_memory_cache.py",
@@ -388,8 +388,8 @@
   },
   {
    "path": "litellm/integrations/prometheus.py",
-   "capability": "cost_accounting",
-   "target": "upstream"
+   "capability": "cosmetic",
+   "target": "hygiene"
   },
   {
    "path": "litellm/integrations/shadow_eval_logger.py",
@@ -459,8 +459,8 @@
   },
   {
    "path": "litellm/litellm_core_utils/prompt_templates/common_utils.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
+   "capability": "chatgpt_codex",
+   "target": "core"
   },
   {
    "path": "litellm/litellm_core_utils/prompt_templates/factory.py",
@@ -469,8 +469,8 @@
   },
   {
    "path": "litellm/litellm_core_utils/prompt_templates/file_id_utils.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
+   "capability": "cosmetic",
+   "target": "hygiene"
   },
   {
    "path": "litellm/litellm_core_utils/prompt_templates/reasoning_utils.py",
@@ -655,8 +655,8 @@
   },
   {
    "path": "litellm/llms/custom_httpx/llm_http_handler.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
+   "capability": "chatgpt_codex",
+   "target": "core"
   },
   {
    "path": "litellm/llms/deepagents/harness/sandbox_backend.py",
@@ -686,7 +686,7 @@
   {
    "path": "litellm/llms/hosted_vllm/chat/transformation.py",
    "capability": "hosted_vllm",
-   "target": "upstream"
+   "target": "core"
   },
   {
    "path": "litellm/llms/hosted_vllm/rerank/transformation.py",
@@ -725,8 +725,8 @@
   },
   {
    "path": "litellm/llms/openai/chat/gpt_transformation.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
+   "capability": "hosted_vllm",
+   "target": "core"
   },
   {
    "path": "litellm/llms/openai/chat/guardrail_translation/handler.py",
@@ -780,8 +780,8 @@
   },
   {
    "path": "litellm/llms/vertex_ai/gemini/vertex_and_google_ai_studio_gemini.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
+   "capability": "cosmetic",
+   "target": "hygiene"
   },
   {
    "path": "litellm/llms/vertex_ai/gemini_embeddings/batch_embed_content_transformation.py",
@@ -810,8 +810,8 @@
   },
   {
    "path": "litellm/messages/dispatch.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
+   "capability": "anthropic",
+   "target": "core"
   },
   {
    "path": "litellm/model_prices_and_context_window_backup.json",
@@ -840,8 +840,8 @@
   },
   {
    "path": "litellm/proxy-extras/litellm_proxy_extras/destructive_migrations/20261210013000_restore_daily_team_spend_key.sql",
-   "capability": "cost_accounting",
-   "target": "upstream"
+   "capability": "schema",
+   "target": "core"
   },
   {
    "path": "litellm/proxy-extras/litellm_proxy_extras/migrations/20260804162853_add_budget_window_spend_table/migration.sql",
@@ -922,8 +922,8 @@
   },
   {
    "path": "litellm/proxy/auth/user_api_key_auth.py",
-   "capability": "auth_management",
-   "target": "upstream"
+   "capability": "realtime_live",
+   "target": "core"
   },
   {
    "path": "litellm/proxy/common_request_processing.py",
@@ -938,8 +938,8 @@
   },
   {
    "path": "litellm/proxy/common_utils/encrypt_decrypt_utils.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
+   "capability": "cosmetic",
+   "target": "hygiene"
   },
   {
    "path": "litellm/proxy/common_utils/http_parsing_utils.py",
@@ -968,8 +968,8 @@
   },
   {
    "path": "litellm/proxy/db/destructive_migrations.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
+   "capability": "schema",
+   "target": "core"
   },
   {
    "path": "litellm/proxy/db/prisma_client.py",
@@ -1053,13 +1053,13 @@
   },
   {
    "path": "litellm/proxy/hooks/parallel_request_limiter.py",
-   "capability": "cost_accounting",
-   "target": "upstream"
+   "capability": "realtime_live",
+   "target": "core"
   },
   {
    "path": "litellm/proxy/hooks/parallel_request_limiter_v3.py",
-   "capability": "cost_accounting",
-   "target": "upstream"
+   "capability": "realtime_live",
+   "target": "core"
   },
   {
    "path": "litellm/proxy/hooks/parallel_request_limiter_v3_native.py",
@@ -1109,7 +1109,7 @@
   {
    "path": "litellm/proxy/management_endpoints/ui_sso.py",
    "capability": "auth_management",
-   "target": "upstream"
+   "target": "core"
   },
   {
    "path": "litellm/proxy/management_helpers/object_permission_utils.py",
@@ -1255,8 +1255,9 @@
   },
   {
    "path": "litellm/proxy/response_api_endpoints/endpoints.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
+   "capability": "responses_sse",
+   "target": "seam",
+   "seam": "exception_mapper"
   },
   {
    "path": "litellm/proxy/response_polling/background_streaming.py",
@@ -1310,8 +1311,8 @@
   },
   {
    "path": "litellm/proxy/spend_tracking/budget_reservation.py",
-   "capability": "cost_accounting",
-   "target": "upstream"
+   "capability": "anthropic",
+   "target": "core"
   },
   {
    "path": "litellm/proxy/spend_tracking/legacy_spend_log_rows.py",
@@ -1320,8 +1321,8 @@
   },
   {
    "path": "litellm/proxy/spend_tracking/ptu_flat_cost_rollup.py",
-   "capability": "cost_accounting",
-   "target": "upstream"
+   "capability": "schema",
+   "target": "core"
   },
   {
    "path": "litellm/proxy/spend_tracking/rust_spend_log_rows.py",
@@ -1446,23 +1447,24 @@
   },
   {
    "path": "litellm/router_rust/core.py",
-   "capability": "router_rust",
-   "target": "upstream"
+   "capability": "chatgpt_codex",
+   "target": "core"
   },
   {
    "path": "litellm/router_rust/invoke/endpoints.py",
-   "capability": "router_rust",
-   "target": "upstream"
+   "capability": "chatgpt_codex",
+   "target": "core"
   },
   {
    "path": "litellm/router_rust/invoke/shaping.py",
-   "capability": "router_rust",
-   "target": "upstream"
+   "capability": "chatgpt_codex",
+   "target": "core"
   },
   {
    "path": "litellm/router_rust/invoke/streaming.py",
    "capability": "router_rust",
-   "target": "upstream"
+   "target": "seam",
+   "seam": "retry_classifier"
   },
   {
    "path": "litellm/router_rust/steps/precall.py",
@@ -1511,8 +1513,8 @@
   },
   {
    "path": "litellm/router_utils/fallback_event_handlers.py",
-   "capability": "router_rust",
-   "target": "upstream"
+   "capability": "chatgpt_codex",
+   "target": "core"
   },
   {
    "path": "litellm/router_utils/pre_call_checks/encrypted_content_affinity_check.py",
@@ -1597,7 +1599,7 @@
   {
    "path": "litellm/rust/crates/python-bridge/src/logger/process.rs",
    "capability": "router_rust",
-   "target": "upstream"
+   "target": "hygiene"
   },
   {
    "path": "litellm/rust/crates/python-bridge/src/model_cost/mod.rs",
@@ -1828,8 +1830,8 @@
   },
   {
    "path": "litellm/scripts/build_core_distribution.py",
-   "capability": "provider_fixes",
-   "target": "upstream"
+   "capability": "build_ci",
+   "target": "core"
   },
   {
    "path": "litellm/scripts/check_type_discipline.py",
@@ -1843,8 +1845,8 @@
   },
   {
    "path": "litellm/scripts/pre_commit_lint.sh",
-   "capability": "provider_fixes",
-   "target": "upstream"
+   "capability": "build_ci",
+   "target": "core"
   },
   {
    "path": "litellm/scripts/ruff_strict_gate.py",
@@ -1938,8 +1940,8 @@
   },
   {
    "path": "litellm/ui/litellm-dashboard/public/assets/moyai/logos/deepseek.svg",
-   "capability": "hosted_vllm",
-   "target": "upstream"
+   "capability": "cosmetic",
+   "target": "hygiene"
   },
   {
    "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/apps/_components/AppsManager.integration.test.tsx",

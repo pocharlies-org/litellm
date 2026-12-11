@@ -28,9 +28,9 @@ Ordenadas por la colisión acumulada de los ficheros upstream de los que la prop
 | 3 | Contribución a `LAZY_FEATURES` y a `openai_routes` | `_types.py` (32, 2), `_lazy_features.py` (10, 1), `tests/unit/proxy/test__lazy_features.py` (2, 0) | 44 | 3 | `_lazy_features.py` y su test, junto con higiene | media |
 | 4 | Fix de datos de las filas gpt-image-2.5 | `get_model_cost_map.py` (12, 5), `tests/unit/litellm_core_utils/test_get_model_cost_map.py` (6, 1) | 18 | 6 | los dos | alta |
 | 5 | Resolver de credenciales por deployment para ChatGPT | `llms/chatgpt/authenticator.py` (1, 1) | 1 | 1 | el fichero | baja, y prioridad baja |
-| 6 | Entradas del ledger con target `upstream` | 391 ficheros | 1.922 | 267 | depende de cada fix | variable |
+| 6 | Entradas del ledger con target `upstream` | 362 ficheros | 1.633 | 198 | depende de cada fix | variable |
 
-La 6 no es una propuesta sino un inventario. Su exposición agregada supera a las otras cinco juntas, pero no se ahorra de una vez: cada fichero necesita su propia PR, la clasificación del ledger se hizo por rutas y el repaso del top 10 (sección 6) muestra que buena parte de esos parches no son fixes generales
+La 6 no es una propuesta sino un inventario. Su exposición agregada supera a las otras cinco juntas, pero no se ahorra de una vez: cada fichero necesita su propia PR, y 207 de esas entradas son tests. La sección 6 recoge la reclasificación del 11/12, que sacó 29 entradas de este grupo porque sus parches no eran fixes generales
 
 Secuencia recomendada para abrirlas: la 4 primero, aunque está cuarta en el orden, porque es un fix de datos de una línea por campo, con la mejor relación entre coste y conflictos reales y la mayor probabilidad de aceptación. Después la 1, la 3 y la 2. La 1 y la 2 tocan `common_request_processing.py`; si se aceptan las dos, solo queda allí la rama de cancelación por desconexión de `CodexCapacityRetry` (+6/-2). La 1 y la 3 tocan `_types.py`, que en cualquier caso conserva parches de MCP y de spend logs con target `core`
 
@@ -231,38 +231,82 @@ Baja. Upstream no ha tocado `litellm/llms/chatgpt/authenticator.py` desde el 04/
 
 ## 6. Entradas del ledger con target `upstream`
 
-`fork-ledger.json` tiene 391 entradas con target `upstream` (de 716). La clasificación salió de reglas por ruta sobre el delta del 11/12 y el propio ledger pide refinarla capacidad a capacidad
+`fork-ledger.json` tiene 362 entradas con target `upstream` (de 716). La primera clasificación salió de reglas por ruta sobre el delta del 11/12. El 11/12 se revisó el diff del fork de las 46 entradas con target `upstream` que no son tests y cambian más de 30 líneas: 29 se reclasificaron según lo que hace el parche y 17 siguen como `upstream`. Las 138 entradas que no son tests y cambian 30 líneas o menos (1.321 líneas en total) conservan la clasificación por ruta
+
+### Reclasificación
+
+| Target | Antes | Después |
+|---|---|---|
+| `core` | 236 | 257 |
+| `extension` | 23 | 23 |
+| `hygiene` | 51 | 57 |
+| `seam` | 15 | 17 |
+| `upstream` | 391 | 362 |
+
+Criterio: el comportamiento propio de un proveedor o de una capacidad del fork pasa a `core` con su capacidad real, o a `seam` si encaja en un seam ya definido. Las ediciones solo de tipado, supresiones, refactor sin cambio de comportamiento o fin de línea pasan a `hygiene`. Solo los fixes generales siguen como `upstream`. Si un fichero mezcla un fix general con comportamiento propio dominante, manda lo propio, porque el fichero seguirá parcheado aunque upstream acepte el fix; la parte general se anota en la tabla
+
+| Fichero | Líneas | Colisión | Conflictos de 668 | Capacidad anterior | Ahora | Motivo |
+|---|---|---|---|---|---|---|
+| `litellm/proxy/auth/user_api_key_auth.py` | +150/-63 | 29 | 9 | `auth_management` | `realtime_live`, core | autenticación WebSocket de llamadas realtime con modelo fijado y `call_id`; la extracción de clave en WebSocket (`get_websocket_api_key`) es la parte general |
+| `litellm/integrations/prometheus.py` | +120/-90 | 20 | 5 | `cost_accounting` | `cosmetic`, hygiene | tipado de la factoría de métricas, guardas `NoOpMetric` y extracción a métodos de cierres upstream. Antes de revertir, comprobar que la factoría upstream pasa `buckets` y `multiprocess_mode` |
+| `litellm/llms/custom_httpx/llm_http_handler.py` | +151/-43 | 21 | 2 | `provider_fixes` | `chatgpt_codex`, core | stream nativo forzado y reintento de capacidad para `chatgpt`, identidad OAuth en señalización realtime |
+| `litellm/llms/vertex_ai/gemini/vertex_and_google_ai_studio_gemini.py` | +97/-93 | 9 | 0 | `provider_fixes` | `cosmetic`, hygiene | extracción a helpers para contratos de tipo, sin cambio de comportamiento declarado |
+| `litellm/litellm_core_utils/prompt_templates/common_utils.py` | +154/-20 | 13 | 1 | `provider_fixes` | `chatgpt_codex`, core | detección de ficheros ligados a una cuenta del proveedor para el aislamiento multicuenta |
+| `litellm/llms/hosted_vllm/chat/transformation.py` | +137/-3 | 8 | 5 | `hosted_vllm` | `hosted_vllm`, core | reenvío del razonamiento histórico y política de razonamiento, que dependen de módulos propios (`reasoning_content_utils.py`, `hosted_vllm/reasoning_policy.py`); unir mensajes `system` y `developer` es la parte general |
+| `litellm/router_rust/core.py` | +93/-30 | 26 | 8 | `router_rust` | `chatgpt_codex`, core | política de pools de perfiles ChatGPT, clasificación de capacidad y grupos OAuth de Anthropic gestionados |
+| `litellm/proxy/hooks/parallel_request_limiter_v3.py` | +109/-2 | 20 | 2 | `cost_accounting` | `realtime_live`, core | arrendamiento y renovación de la plaza de una llamada realtime (`RealtimeCallLease`) |
+| `litellm/proxy/hooks/parallel_request_limiter.py` | +96/-7 | 6 | 4 | `cost_accounting` | `realtime_live`, core | reservas de adjuntos realtime; las 8 líneas de `InternalRequestOrigin` son la propuesta 1 |
+| `litellm/router_rust/invoke/shaping.py` | +86/-6 | 11 | 3 | `router_rust` | `chatgpt_codex`, core | aplicación de la política de perfiles y exclusión de credenciales del llamante en deployments OAuth gestionados |
+| `litellm/router_utils/fallback_event_handlers.py` | +92/-0 | 10 | 7 | `router_rust` | `chatgpt_codex`, core | pools de cuentas con replay de historial y validación de perfiles OAuth de Anthropic |
+| `litellm/proxy-extras/litellm_proxy_extras/destructive_migrations/20261210013000_restore_daily_team_spend_key.sql` | +0/-87 | 0 | 0 | `cost_accounting` | `schema`, core | el fork no aplica la migración destructiva upstream de la clave de `LiteLLM_DailyTeamSpend` (tablas retenidas) |
+| `litellm/litellm_core_utils/prompt_templates/file_id_utils.py` | +34/-44 | 5 | 2 | `provider_fixes` | `cosmetic`, hygiene | tipos `Sequence` y `Mapping` y transformación inmutable equivalente |
+| `litellm/proxy/spend_tracking/ptu_flat_cost_rollup.py` | +32/-44 | 0 | 1 | `cost_accounting` | `schema`, core | retira la rama upstream de clave ancha que acompaña a esa migración |
+| `litellm/proxy/management_endpoints/ui_sso.py` | +45/-22 | 8 | 3 | `auth_management` | `auth_management`, core | login con UI en otro host mediante `get_ui_base_url`, que solo existe en el fork |
+| `litellm/proxy/response_api_endpoints/endpoints.py` | +38/-16 | 14 | 2 | `provider_fixes` | `responses_sse`, seam `exception_mapper` | el `except CodexCapacityProxyException` que devuelve SSE; es la propuesta 2 |
+| `litellm/llms/openai/chat/gpt_transformation.py` | +47/-5 | 13 | 2 | `provider_fixes` | `hosted_vllm`, core | normalización del campo de razonamiento histórico, que es la misma capacidad propia; las sobrecargas son tipado |
+| `litellm/ui/litellm-dashboard/public/assets/moyai/logos/deepseek.svg` | +25/-25 | 0 | 0 | `hosted_vllm` | `cosmetic`, hygiene | solo fin de línea |
+| `litellm/messages/dispatch.py` | +44/-2 | 8 | 1 | `provider_fixes` | `anthropic`, core | cliente nativo de Anthropic e historial de thinking firmado y vacío |
+| `litellm/scripts/build_core_distribution.py` | +38/-6 | 2 | 0 | `provider_fixes` | `build_ci`, core | incluye la extensión en la distribución del core |
+| `litellm/proxy/common_utils/encrypt_decrypt_utils.py` | +19/-24 | 8 | 1 | `provider_fixes` | `cosmetic`, hygiene | quita un `try/except` que relanza y comentarios, sin cambio de comportamiento |
+| `litellm/scripts/pre_commit_lint.sh` | +31/-10 | 2 | 0 | `provider_fixes` | `build_ci`, core | tooling de lint del fork (rechazo de `GIT_INDEX_FILE` alternativo, binarios locales del dashboard) |
+| `litellm/router_rust/invoke/endpoints.py` | +36/-4 | 20 | 1 | `router_rust` | `chatgpt_codex`, core | recursos ligados a cuenta en fallbacks y experimentos silenciosos con OAuth de Anthropic; el 404 de tool de búsqueda desconocida es la parte general |
+| `litellm/accounting/worker.py` | +10/-27 | 0 | 0 | `cost_accounting` | `schema`, core | retira la recomprobación de clave de la misma migración |
+| `litellm/caching/caching_handler.py` | +30/-7 | 12 | 4 | `provider_fixes` | `anthropic`, core | no cachear llamadas por el SDK nativo de Anthropic |
+| `litellm/proxy/spend_tracking/budget_reservation.py` | +28/-9 | 13 | 3 | `cost_accounting` | `anthropic`, core | reservas de presupuesto de suscripción con OAuth de Anthropic gestionado; el modelo ausente (`65f8037723`) es la parte general |
+| `litellm/proxy/db/destructive_migrations.py` | +3/-31 | 1 | 0 | `provider_fixes` | `schema`, core | retira la detección de clave ancha de la misma migración |
+| `litellm/rust/crates/python-bridge/src/logger/process.rs` | +4/-28 | 0 | 2 | `router_rust` | `router_rust`, hygiene | solo `mod tests`: el fork conserva una versión anterior del test upstream |
+| `litellm/router_rust/invoke/streaming.py` | +30/-1 | 10 | 1 | `router_rust` | `router_rust`, seam `retry_classifier` | desenvuelve el error de capacidad en streams para el reintento; `response.reasoning_part.added` es la parte general |
+
+Las 29 entradas suman 2.528 líneas, 289 colisiones y 69 conflictos de 668 que la cifra anterior atribuía al upstreaming. Las nuevas entradas `hygiene` (6 ficheros, 603 líneas) pueden volver a bytes upstream con el gate atribuido sin esperar a BerriAI
 
 ### Por capacidad
 
-Líneas: suma de añadidas y borradas de `git diff --numstat U HEAD`. Colisión y conflictos con la misma métrica que arriba, sumados por fichero
+Líneas: suma de añadidas y borradas de `git diff --numstat U HEAD`. Colisión y conflictos con la misma métrica que arriba, sumados por fichero. Tests: rutas bajo `tests/`, ficheros `test_*.py`, tests de UI y tests de crates Rust
 
 | Capacidad | Ficheros | De ellos tests | Líneas | Colisión acumulada | Conflictos de 668 | Conflictos de los 170 registrados |
 |---|---|---|---|---|---|---|
-| `provider_fixes` | 223 | 116 | 7.731 | 961 | 107 | 25 |
-| `cost_accounting` | 75 | 35 | 3.314 | 327 | 56 | 15 |
-| `router_rust` | 50 | 14 | 2.437 | 241 | 34 | 12 |
-| `auth_management` | 38 | 21 | 3.175 | 378 | 61 | 11 |
-| `hosted_vllm` | 5 | 2 | 576 | 15 | 9 | 4 |
-| Total | 391 | 188 | 17.233 | 1.922 | 267 | 67 |
+| `provider_fixes` | 211 | 118 | 6.744 | 853 | 92 | 23 |
+| `cost_accounting` | 68 | 43 | 2.653 | 268 | 41 | 13 |
+| `router_rust` | 44 | 23 | 2.027 | 164 | 12 | 3 |
+| `auth_management` | 36 | 21 | 2.895 | 341 | 49 | 9 |
+| `hosted_vllm` | 3 | 2 | 386 | 7 | 4 | 2 |
+| Total | 362 | 207 | 14.705 | 1.633 | 198 | 50 |
 
-188 de las 391 entradas son tests upstream editados. No son fixes por sí mismos: o acompañan a un fix que se proponga, o expresan semántica del fork y deben pasar a tests propios (fase 2 de `ALTERNATIVAS.md`)
+207 de las 362 entradas son tests upstream editados. No son fixes por sí mismos: o acompañan a un fix que se proponga, o expresan semántica del fork y deben pasar a tests propios (fase 2 de `ALTERNATIVAS.md`). Su clasificación sigue siendo la de las reglas por ruta
 
 ### Top 10 por líneas cambiadas, sin tests
 
 | # | Fichero | Líneas | Colisión | Conflictos de 668 | Qué contiene | Veredicto |
 |---|---|---|---|---|---|---|
-| 1 | `litellm/proxy/auth/user_api_key_auth.py` | +150/-63 | 29 | 9 | `get_websocket_api_key`, que acepta en WebSocket las mismas cabeceras de clave que en HTTP (cabecera personalizada, `x-litellm-api-key`, `Authorization`, `api-key`, subprotocolo `openai-insecure-api-key.`); modelo realtime fijado que no se reescribe en fallback de presupuesto; crédito de rollover | mixto: la extracción de clave en WebSocket es un fix general; el modelo fijado es `realtime_live` y conviene reclasificarlo |
-| 2 | `litellm/integrations/prometheus.py` | +120/-90 | 20 | 5 | tipado de la factoría de métricas y guardas `NoOpMetric`; la etiqueta de identidad del deployment en fallos cae a los metadatos de `litellm_params` | casi todo tipado: `hygiene`. La caída a metadatos es un fix general pequeño |
-| 3 | `litellm/llms/custom_httpx/llm_http_handler.py` | +151/-43 | 21 | 2 | `finalize_request` y `transform_extra_body` del proveedor; cabecera de afinidad por defecto; stream nativo forzado y reintento de capacidad para `chatgpt` | mayoritariamente `chatgpt_codex`: reclasificar hacia los seams `exception_mapper` y `retry_classifier`. El gancho `finalize_request` puede ser general |
-| 4 | `litellm/llms/vertex_ai/gemini/vertex_and_google_ai_studio_gemini.py` | +97/-93 | 9 | 0 | extracción de la transformación de tools a helpers para cumplir contratos de tipo | `hygiene`: devolver a bytes upstream salvo que un test muestre un cambio de comportamiento |
-| 5 | `litellm/litellm_core_utils/prompt_templates/common_utils.py` | +154/-20 | 13 | 1 | `request_contains_provider_file_ids`, que detecta referencias a ficheros ligados a una cuenta del proveedor en varios dialectos; reescritura tipada del recorrido de imágenes | específico de multicuenta ChatGPT: reclasificar a `chatgpt_codex` |
-| 6 | `litellm/proxy/management_endpoints/key_management_endpoints.py` | +107/-45 | 27 | 4 | `GenerateKeyHelperPayload` como `TypedDict`; 403 en lugar de error genérico al regenerar una clave sin licencia | el 403 es un fix general pequeño; el `TypedDict` es tipado y va a `hygiene` |
-| 7 | `litellm/llms/hosted_vllm/chat/transformation.py` | +137/-3 | 8 | 5 | unir mensajes `system` y `developer` para plantillas de chat que solo admiten uno; validación del campo de razonamiento; normalización de `reasoning_effort` para modelos DeepSeek | general, buen candidato detrás de opción de configuración |
-| 8 | `litellm/proxy/spend_tracking/spend_management_endpoints.py` | +99/-25 | 10 | 1 | validación y tope de paginación de `/spend/logs` legado; el filtro de `session_id` respeta el alcance del llamante en totales y ordenación | general, buen candidato; la parte de alcance tiene impacto de seguridad |
-| 9 | `litellm/router_rust/core.py` | +93/-30 | 26 | 8 | política de pools de perfiles ChatGPT, clasificación de errores de capacidad, desactivar fallbacks en grupos OAuth gestionados | mayoritariamente específico: reclasificar a `chatgpt_codex` y al seam `retry_classifier` |
-| 10 | `litellm/proxy/management_endpoints/team_endpoints.py` | +82/-34 | 25 | 1 | crear el equipo y sus membresías en la misma transacción, con bloqueos consultivos para creaciones concurrentes que comparten miembros nuevos | general, buen candidato: corrige una carrera |
+| 1 | `litellm/proxy/management_endpoints/key_management_endpoints.py` | +107/-45 | 27 | 4 | 403 en lugar de error genérico al regenerar una clave sin licencia; `GenerateKeyHelperPayload` como `TypedDict` | el 403 es un fix general pequeño; el `TypedDict` es tipado y se revierte al proponerlo |
+| 2 | `litellm/proxy/spend_tracking/spend_management_endpoints.py` | +99/-25 | 10 | 1 | validación y tope de paginación de `/spend/logs` legado; el filtro de `session_id` respeta el alcance del llamante en totales y ordenación | general, buen candidato; la parte de alcance tiene impacto de seguridad |
+| 3 | `litellm/proxy/management_endpoints/team_endpoints.py` | +82/-34 | 25 | 1 | crear el equipo y sus membresías en la misma transacción, con bloqueos consultivos para creaciones concurrentes que comparten miembros nuevos | general, buen candidato: corrige una carrera |
+| 4 | `litellm/proxy/auth/auth_checks.py` | +82/-20 | 27 | 8 | lecturas de membresía de equipo que fallan cerradas, `strict_grant_lookup` para rutas de enforcement, patrón de modelos permitido escapado como glob, objetos de usuario como mapping | general, con impacto de seguridad; proponer por separado el escape del patrón y la membresía fail-closed |
+| 5 | `litellm/caching/redis_cache.py` | +66/-34 | 8 | 2 | transacciones con `WATCH` en Redis Cluster sobre el primario de la clave y reintento tras `MOVED`; fallback del pipeline en cluster (`c8c456fee0`) | general, pero revisar hunk por hunk: parte del diff es código upstream (`SET ... GET` con fallback para Redis anterior a 6.2) que el fork no tiene |
+| 6 | `litellm/cost/shared/model_resolution.py` | +43/-17 | 1 | 0 | precio de perfiles de inferencia de Bedrock con las tarifas registradas del modelo servido; precio por deployment desde `model_info` registrado en los metadatos | general |
+| 7 | `litellm/cost/shared/utils.py` | +33/-27 | 2 | 1 | detalle de tokens de imagen en caché con validación de que no superan los de entrada; quita un `cast` | general; el `cast` es tipado |
+| 8 | `litellm/rust/crates/gateway/src/admit/checks/config.rs` | +27/-33 | 6 | 1 | el gateway exige redactar cabeceras MCP antes de registrar en S3 siempre que haya base de datos, porque el catálogo MCP es mutable | general, de seguridad |
+| 9 | `litellm/proxy/policy_engine/policy_registry.py` | +24/-32 | 0 | 0 | las versiones de política recién publicadas se resuelven por ID y se descartan las antiguas | general |
+| 10 | `litellm/google_genai/adapters/handler.py` | +41/-9 | 1 | 1 | conserva el uso facturado cuando falla la traducción a GenerateContent y registra un único resultado por petición adaptada | general |
 
-Del top 10, cuatro tienen un fix general claro (7, 8, 10 y la extracción de clave de WebSocket de 1), dos son sobre todo tipado que debería volver a bytes upstream (2 y 4, más el `TypedDict` de 6) y tres son específicos del fork mal clasificados por ruta (3, 5 y 9). Antes de proponer nada de este grupo conviene reclasificar esas entradas en `fork-ledger.json`, porque la cifra de 1.922 colisiones sobrestima lo que el upstreaming puede ahorrar
-
-Cada fix general se propone por separado y en pequeño: las 9 PRs anteriores de features grandes se cerraron sin merge. Una PR aceptada retira su entrada del ledger
+Del top 10 anterior solo tres ficheros siguen como `upstream` (gestión de claves, spend y equipos); cinco eran comportamiento propio del fork y dos eran tipado. Ahora todo el top 10 tiene un fix general identificable. Aun así cada uno se propone por separado y en pequeño: las 9 PRs anteriores de features grandes se cerraron sin merge. Una PR aceptada retira su entrada del ledger
