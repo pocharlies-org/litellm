@@ -51,7 +51,7 @@ def _cipher(purpose: str) -> Result[AESGCM, StateTokenError]:
 def seal_state(value: JsonValue, *, purpose: str, expires_at: int, now: int) -> Result[str, StateTokenError]:
     cipher: Final = _cipher(purpose)
     if isinstance(cipher, Error):
-        return Error(cipher.error)
+        return cipher
     if expires_at <= now:
         return Error(StateTokenError.EXPIRED)
     plaintext: Final = _Envelope(expires_at=expires_at, value=value).model_dump_json().encode("utf-8")
@@ -66,7 +66,7 @@ def seal_state(value: JsonValue, *, purpose: str, expires_at: int, now: int) -> 
 def open_state(token: str, *, purpose: str, now: int) -> Result[JsonValue, StateTokenError]:
     cipher: Final = _cipher(purpose)
     if isinstance(cipher, Error):
-        return Error(cipher.error)
+        return cipher
     if len(token) > _MAX_TOKEN_LENGTH:
         return Error(StateTokenError.TOO_LARGE)
     if not token.startswith(_PREFIX):

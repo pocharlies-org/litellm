@@ -256,20 +256,14 @@ class AutoRouter(CustomLogger):
             if outcome.route_name
             else "semantic_no_match"
         )
-        failure_fields: Final[StandardLoggingRoutingDecision] = (
-            {"classifier_failure_reason": outcome.failure_reason} if outcome.failure_reason is not None else {}
-        )
-        error_fields: Final[StandardLoggingRoutingDecision] = (
-            {"classifier_error_type": outcome.error_type} if outcome.error_type is not None else {}
-        )
         decision: Final[StandardLoggingRoutingDecision] = {
             "router_model_name": self.model_name,
             "router_type": "semantic",
             "routed_model": routed_model,
             "cause": cause,
             "classifier_model": self.embedding_model,
-            **failure_fields,
-            **error_fields,
+            **({"classifier_failure_reason": outcome.failure_reason} if outcome.failure_reason is not None else {}),
+            **({"classifier_error_type": outcome.error_type} if outcome.error_type is not None else {}),
         }
 
         return PreRoutingHookResponse(

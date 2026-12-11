@@ -1949,10 +1949,10 @@ class ComplexityRouter(CustomLogger):
         `score` because the score is only interpretable against the boundaries that
         mapped it to a tier.
         """
-        failure_fields: Final[StandardLoggingRoutingDecision] = (
+        failure: Final[StandardLoggingRoutingDecision] = (
             {"classifier_failure_reason": classifier_failure_reason} if classifier_failure_reason is not None else {}
         )
-        error_fields: Final[StandardLoggingRoutingDecision] = (
+        error: Final[StandardLoggingRoutingDecision] = (
             {"classifier_error_type": classifier_error_type} if classifier_error_type is not None else {}
         )
         decision: Final[StandardLoggingRoutingDecision] = {
@@ -1961,8 +1961,8 @@ class ComplexityRouter(CustomLogger):
             "routed_model": routed_model,
             "cause": cause,
             "conversation_continuing": conversation_continuing,
-            **failure_fields,
-            **error_fields,
+            **failure,
+            **error,
         }
         if (baseline := self.savings_baseline) is not None:
             decision["savings_baseline_model"] = baseline.model

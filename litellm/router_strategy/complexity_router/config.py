@@ -82,10 +82,8 @@ LLM_CLASSIFIER_TYPES: Final[frozenset[str]] = frozenset({"llm", "capability", "l
 
 def configured_local_heuristic(config: Mapping[str, object]) -> Literal["heuristic", "heuristic_v2"] | None:
     classifier_type: Final = config.get("classifier_type", "heuristic")
-    if classifier_type == "heuristic":
-        return "heuristic"
-    if classifier_type == "heuristic_v2":
-        return "heuristic_v2"
+    if classifier_type == "heuristic" or classifier_type == "heuristic_v2":
+        return classifier_type
     if classifier_type in ("heuristic_first", "hybrid"):
         return "heuristic_v2" if config.get("local_heuristic") == "heuristic_v2" else "heuristic"
     return None
