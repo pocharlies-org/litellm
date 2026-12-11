@@ -552,14 +552,17 @@ def test_label_survives_accounting_settings(accounting_rig: _Rig, backend: _Back
 
 @_EACH_PREFIX
 @_STREAMS
-def test_non_gemini_spend_row_keeps_the_acompletion_call_type(gateway: Gateway, stream: bool, prefix: str) -> None:
+def test_non_gemini_spend_row_records_the_adapted_call_type(gateway: Gateway, stream: bool, prefix: str) -> None:
     with wire_server(_upstream) as wire, gateway.scenario() as scenario:
         model: Final = _deployment(scenario, wire, _NON_GEMINI)
         tenant: Final = _tenant(scenario, model)
         response: Final = _generate(gateway, model, tenant.key, stream, prefix=prefix)
         assert response.status_code == 200, response.text
         rows: Final = _spend_rows(gateway, tenant.key)
-        assert rows[0]["call_type"] == "acompletion", rows
+        assert rows[0]["call_type"] == ("acompletion" if stream else "agenerate_content"), rows
+        metrics: Final = _only_under(gateway, tenant.team, _label(stream))
+        _assert_usage(metrics, _NON_GEMINI.usage())
+        _assert_matches_rows(metrics, rows)
 
 
 @_STREAMS
