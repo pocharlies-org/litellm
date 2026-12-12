@@ -101,7 +101,7 @@ class GatewayCoreBindings(CoreMCPBindings, Protocol):
         self,
         user_api_key_auth: UserAPIKeyAuth | None,
         mcp_auth_header: str | None = None,
-        mcp_servers: list[str] | None = None,
+        mcp_servers: list[str] | None = None,  # mutable-ok: mirrors upstream server.set_auth_context
         mcp_server_auth_headers: ServerHeaders | None = None,
         oauth2_headers: HeaderMap | None = None,
         raw_headers: HeaderMap | None = None,

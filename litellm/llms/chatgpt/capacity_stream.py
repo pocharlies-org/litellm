@@ -31,9 +31,9 @@ class CodexCapacityResponsesStream(ResponsesAPIStreamingIterator):
         responses_api_provider_config: BaseResponsesAPIConfig,
         logging_obj: LiteLLMLoggingObj,
         decoded_events: AsyncIterator[ServerSentEvent] | None,
-        litellm_metadata: dict[str, object] | None = None,
+        litellm_metadata: dict[str, object] | None = None,  # mutable-ok: mirrors the upstream iterator signature
         custom_llm_provider: str | None = None,
-        request_data: dict[str, object] | None = None,
+        request_data: dict[str, object] | None = None,  # mutable-ok: mirrors the upstream iterator signature
         call_type: str | None = None,
     ) -> None:
         super().__init__(

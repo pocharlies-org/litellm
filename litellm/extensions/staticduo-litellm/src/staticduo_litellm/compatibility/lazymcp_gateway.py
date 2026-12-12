@@ -112,7 +112,7 @@ class LazyMCPGateway:
                 except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
                     verbose_logger.exception("LazyMCP tool call failed: %s", e)
                     return CallToolResult(
-                        content=[  # mutable-ok: MCP result content is a list
+                        content=[
                             TextContent(
                                 text=json.dumps({"error": "Upstream MCP tool call failed.", "details": str(e)}),
                                 type="text",
@@ -123,14 +123,12 @@ class LazyMCPGateway:
 
     async def _dispatch(self, name: str, arguments: Mapping[str, object]) -> CallToolResult:
         if name == "mcp_describe":
-            return lazy_schema.text_result(await self.service.describe(dict(arguments)))
+            return lazy_schema.text_result(dict(await self.service.describe(dict(arguments))))
         if name == "mcp_status":
             return lazy_schema.text_result(await self.service.status())
         if name == "mcp_call":
             return await self.service.call(dict(arguments))
-        return CallToolResult(
-            content=[TextContent(text=_UNKNOWN_TOOL, type="text")], is_error=True
-        )  # mutable-ok: MCP result content is a list
+        return CallToolResult(content=[TextContent(text=_UNKNOWN_TOOL, type="text")], is_error=True)
 
     async def prepare_request_context(self, scope: Scope, path: str) -> None:
         (

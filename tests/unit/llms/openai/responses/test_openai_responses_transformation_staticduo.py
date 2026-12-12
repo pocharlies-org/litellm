@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import Final
 from unittest.mock import Mock
 
@@ -33,7 +34,7 @@ from litellm.types.llms.openai import ResponsesAPIStreamEvents
         ),
     ],
 )
-def test_completed_stream_event_reports_responses_usage(usage: dict[str, object]) -> None:
+def test_completed_stream_event_reports_responses_usage(usage: Mapping[str, object]) -> None:
     event: Final = OpenAIResponsesAPIConfig().transform_streaming_response(
         model="gpt-5.5",
         parsed_chunk={
