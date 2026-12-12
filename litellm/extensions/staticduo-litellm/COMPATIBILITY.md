@@ -25,7 +25,7 @@ baseline/hash. Updating the range for a new minor core release requires reviewin
 and testing the interface contracts. Neither a newer arbitrary SHA nor a matching
 version alone proves compatibility.
 
-The reviewed core range covers 1.106.x through 1.114.x and rejects 1.115.0.
+The reviewed core range covers 1.106.x through 1.115.x and rejects 1.116.0.
 The 1.114.0 review preserves the nine declared interface signatures and the
 historical OAuth baseline and hash. The 2026-12-12 seams add thirteen more: the
 core MCP server functions the LazyMCP gateway binds to, which live under
