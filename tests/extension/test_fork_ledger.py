@@ -15,6 +15,7 @@ from staticduo_fork_ledger import (
     merge_conflicts,
     merge_preview,
     patched_upstream_files,
+    remerge_evidence,
 )
 
 ROOT: Final = Path(__file__).resolve().parents[2]
@@ -120,3 +121,39 @@ def test_ledger_rejects_unsorted_or_duplicate_paths():
 
 def test_committed_ledger_is_valid():
     assert load_ledger(ROOT).entries
+
+
+def _resolved_merge(repo: Path) -> tuple[str, str]:
+    fork_tip: Final = _git(repo, "rev-parse", "main").strip()
+    upstream_tip: Final = _git(repo, "rev-parse", "upstream").strip()
+    merged: Final = subprocess.run(
+        ("git", "-C", str(repo), "merge", "--no-edit", "upstream"), capture_output=True, text=True, check=False
+    )
+    assert merged.returncode == 1
+    _commit(repo, {"hub.py": "x = 12\ny = 2\n"}, "merge upstream")
+    return fork_tip, upstream_tip
+
+
+def test_remerge_evidence_records_only_the_hand_resolved_conflict(forked_repo: Path):
+    fork_tip, upstream_tip = _resolved_merge(forked_repo)
+
+    evidence, diff = remerge_evidence(forked_repo, "main")
+
+    assert evidence.merge == _git(forked_repo, "rev-parse", "main").strip()
+    assert evidence.parents == (fork_tip, upstream_tip)
+    assert evidence.files == ("hub.py",)
+    assert evidence.hunks == 1
+    assert "+x = 12" in diff
+
+
+def test_remerge_command_writes_the_diff_and_rejects_a_plain_commit(
+    forked_repo: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]
+):
+    _resolved_merge(forked_repo)
+    out: Final = tmp_path_factory.mktemp("evidence") / "remerge.diff"
+
+    assert main(["remerge", "--repo", str(forked_repo), "--ref", "main", "--diff-out", str(out)]) == 0
+    assert '"files": [\n    "hub.py"\n  ]' in capsys.readouterr().out
+    assert "+x = 12" in out.read_text()
+    with pytest.raises(RuntimeError, match="not a merge commit"):
+        remerge_evidence(forked_repo, "main^1")

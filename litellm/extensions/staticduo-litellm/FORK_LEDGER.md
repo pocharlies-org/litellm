@@ -8,11 +8,14 @@
 python litellm/scripts/staticduo_fork_ledger.py check --upstream-ref upstream/main
 python litellm/scripts/staticduo_fork_ledger.py preview --upstream-ref upstream/main
 python litellm/scripts/staticduo_fork_ledger.py summary
+python litellm/scripts/staticduo_fork_ledger.py remerge --ref <merge> --diff-out <evidence-dir>/remerge.diff
 ```
 
 `check` exits 1 when an upstream file is patched without a ledger entry, or when an entry names a file that is no longer patched. Run it after fetching upstream, on the integration branch and again on the final candidate. A new entry needs a capability and a target chosen by whoever adds the patch
 
 `preview` runs `git merge-tree --write-tree` in memory against the fetched upstream, without a worktree or checkout, and groups the files that would conflict by capability and target. Conflicts in files outside the ledger show up as `unledgered`. Use it before creating the nightly worktree to plan the night and to record the expected conflict count
+
+`remerge` runs `git show --remerge-diff` on a merge commit and prints its parents, the files whose resolution differs from Git's automatic merge and the number of hunks. With `--diff-out` it also writes the full diff, so a nightly keeps the `preview` output from before the merge and the `remerge` output from after it as evidence. It needs Git 2.36 or later and does not read the ledger
 
 ## Targets
 
@@ -56,7 +59,7 @@ The first classification comes from path rules over the 2026-12-11 delta and sho
 
 ## Merge discipline
 
-The upstream merge commit only resolves conflicts by combining both sides. New fork logic goes in separate commits on the same branch, after the merge, so it shows up in history with its own message. Review each resolution with `git show --remerge-diff <merge>` and keep that output with the nightly evidence. `rerere` can be enabled with `rerere.autoUpdate=false`, so a reused resolution stays visible in the working tree and still goes through every gate. Measured over 39 nightly merges, only 6% of conflict hunks repeated, so its value is mostly for retries of the same night
+The upstream merge commit only resolves conflicts by combining both sides. New fork logic goes in separate commits on the same branch, after the merge, so it shows up in history with its own message. Review each resolution with `git show --remerge-diff <merge>` and keep that output with the nightly evidence. `rerere` can be enabled per command, without changing the shared repository config, as `git -c rerere.enabled=true -c rerere.autoUpdate=false merge upstream/main`, so a reused resolution stays visible in the working tree, unstaged, and still goes through every gate. Keep `git rerere diff` with the evidence when it reused anything. Measured over 39 nightly merges, only 6% of conflict hunks repeated, so its value is mostly for retries of the same night
 
 ## Upstream attribution in the lint gates
 

@@ -1,4 +1,4 @@
-"""Track the upstream files the StaticDuo fork patches and preview upstream merge conflicts."""
+"""Track the upstream files the StaticDuo fork patches, preview upstream merge conflicts and record merge resolutions."""
 
 from __future__ import annotations
 
@@ -102,6 +102,15 @@ class MergePreview(BaseModel):
     by_target: tuple[ConflictGroup, ...]
 
 
+class RemergeEvidence(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    merge: str
+    parents: tuple[str, ...]
+    files: tuple[str, ...]
+    hunks: int
+
+
 def git(repo: Path, *args: str, ok_codes: frozenset[int] = frozenset({0})) -> str:
     result: Final = subprocess.run(("git", "-C", str(repo), *args), capture_output=True, text=True, check=False)
     if result.returncode not in ok_codes:
@@ -132,6 +141,20 @@ def merge_conflicts(repo: Path, ref: str, upstream_ref: str) -> tuple[str, ...]:
         ok_codes=frozenset({0, 1}),
     )
     return tuple(sorted(frozenset(line for line in output.splitlines()[1:] if line)))
+
+
+def remerge_evidence(repo: Path, ref: str) -> tuple[RemergeEvidence, str]:
+    merge: Final = git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+    parents: Final = tuple(git(repo, "rev-list", "--parents", "-n", "1", merge).split()[1:])
+    if len(parents) < 2:
+        raise RuntimeError(f"{ref} is not a merge commit")
+    diff: Final = git(repo, "show", "--remerge-diff", "--no-color", "--format=", merge)
+    lines: Final = diff.splitlines()
+    files: Final = tuple(
+        sorted(frozenset(line.rsplit(" b/", 1)[1] for line in lines if line.startswith("diff --git a/")))
+    )
+    hunks: Final = sum(1 for line in lines if line.startswith("@@"))
+    return RemergeEvidence(merge=merge, parents=parents, files=files, hunks=hunks), diff
 
 
 def _grouped(pairs: Iterable[tuple[str, str]]) -> tuple[ConflictGroup, ...]:
@@ -170,28 +193,37 @@ def load_ledger(repo: Path) -> Ledger:
 
 def _parser() -> argparse.ArgumentParser:
     parser: Final = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "preview", "summary"))
+    parser.add_argument("command", choices=("check", "preview", "remerge", "summary"))
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--ref", default="HEAD")
     parser.add_argument("--upstream-ref", default="upstream/main")
+    parser.add_argument("--diff-out", type=Path, help="remerge: also write the full remerge diff to this file")
     return parser
 
 
 def main(argv: Sequence[str]) -> int:
     args: Final = _parser().parse_args(argv)
-    ledger: Final = load_ledger(args.repo)
     match args.command:
+        case "remerge":
+            evidence, diff = remerge_evidence(args.repo, args.ref)
+            if args.diff_out is not None:
+                _ = args.diff_out.write_text(diff)
+            sys.stdout.write(evidence.model_dump_json(indent=2) + "\n")
+            return 0
         case "summary":
-            sys.stdout.write(json.dumps(summary(ledger), indent=2) + "\n")
+            sys.stdout.write(json.dumps(summary(load_ledger(args.repo)), indent=2) + "\n")
             return 0
         case "preview":
             conflicts: Final = merge_conflicts(args.repo, args.ref, args.upstream_ref)
             sys.stdout.write(
-                merge_preview(ledger, conflicts, args.ref, args.upstream_ref).model_dump_json(indent=2) + "\n"
+                merge_preview(load_ledger(args.repo), conflicts, args.ref, args.upstream_ref).model_dump_json(indent=2)
+                + "\n"
             )
             return 0
         case _:
-            drift: Final = ledger_drift(ledger, patched_upstream_files(args.repo, args.ref, args.upstream_ref))
+            drift: Final = ledger_drift(
+                load_ledger(args.repo), patched_upstream_files(args.repo, args.ref, args.upstream_ref)
+            )
             sys.stdout.write(drift.model_dump_json(indent=2) + "\n")
             return 1 if drift.unledgered or drift.stale else 0
 
