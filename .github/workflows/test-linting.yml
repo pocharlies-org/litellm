@@ -98,22 +98,14 @@ jobs:
           test -n "$MERGE_BASE"
           retry git fetch --no-tags --depth=1 origin "$MERGE_BASE"
           echo "GATE_BASE_SHA=$MERGE_BASE" >> "$GITHUB_ENV"
-
-      - &fetch-upstream-history
-        name: Fetch fork and upstream history for per-diagnostic gate attribution
-        if: steps.changes.outputs.decision != 'skip'
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          retry() { "$@" || { sleep 15; "$@"; } || { sleep 30; "$@"; }; }
           git remote add upstream https://github.com/BerriAI/litellm.git
-          if retry git fetch --no-tags --filter=blob:none --unshallow origin "$HEAD_SHA" "$GATE_BASE_SHA" &&
+          if retry git fetch --no-tags --filter=blob:none --unshallow origin "$HEAD_SHA" "$MERGE_BASE" &&
             retry git fetch --no-tags --filter=blob:none upstream +refs/heads/main:refs/remotes/upstream/main; then
             echo "UPSTREAM_REF=refs/remotes/upstream/main" >> "$GITHUB_ENV"
           else
             echo "::warning::history unavailable, the gates keep the strict merge-base ceiling"
           fi
-          printf 'gate base %s\nhead %s\nupstream main %s\n' "$GATE_BASE_SHA" "$(git rev-parse HEAD)" \
+          printf 'gate base %s\nhead %s\nupstream main %s\n' "$MERGE_BASE" "$(git rev-parse HEAD)" \
             "$(git rev-parse --verify --quiet refs/remotes/upstream/main || echo unavailable)"
 
       - &head-tool-paths
@@ -249,7 +241,6 @@ jobs:
       - *checkout-head
       - *detect-changes
       - *fetch-gate-base
-      - *fetch-upstream-history
       - *head-tool-paths
       - *setup-python
       - *setup-uv
