@@ -301,21 +301,12 @@ def _set_fallback_rules(block: JsonValue) -> None:
     set_fallback_generalizations(rules if isinstance(rules, list) else None)
 
 
-def _catalog_entry(name: str, row: Mapping[str, object]) -> Mapping[str, object]:
-    if isinstance(row, AliasedCostEntry) and name != row.names[0]:
-        return {"alias_of": row.names[0]}
-    return row
-
-
 def _overlay_rows(
     rows: dict[str, dict[str, object]],  # mutable-ok: native live model_cost
 ) -> dict[str, dict[str, object]]:  # mutable-ok: live model_cost
-    from staticduo_litellm.compatibility.pricing import apply_catalog_overlay
+    from staticduo_litellm.compatibility.pricing import overlay_installed_rows
 
-    document: Final = {name: _catalog_entry(name, row) for name, row in rows.items()}
-    overlaid: Final = apply_catalog_overlay(document)
-    installed: Final = ModelCostMap.finalize(json.dumps(overlaid, separators=(",", ":")).encode())
-    return rows if isinstance(installed, RustRejected) else installed.rows
+    return overlay_installed_rows(rows)
 
 
 def _rows_with_rules_set(installed: RustInstalled) -> dict[str, dict[str, object]]:  # mutable-ok: live model_cost
