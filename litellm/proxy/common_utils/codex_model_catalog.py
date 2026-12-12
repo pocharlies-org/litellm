@@ -5,9 +5,11 @@ Codex CLI discovers a provider's models with ``GET <model_catalog_url>?client_ve
 feature on) and decodes the body as its own ``ModelsResponse``, ``{"models": [ModelInfo, ...]}``,
 never the OpenAI list shape. This module builds that body from the rows ``/v1/models`` already
 lists: a model Codex knows keeps Codex's own entry for it, any other model gets the fallback entry
-Codex itself uses for an unknown slug, and ``model_info.service_tiers`` becomes the entry's
+Codex itself uses for an unknown slug, ``model_info.service_tiers`` becomes the entry's
 ``service_tiers``, which Codex turns into slash commands (``/ultrafast``) that send ``service_tier``
-upstream.
+upstream, and ``model_info.supported_reasoning_efforts`` becomes that fallback entry's
+``supported_reasoning_levels``, which Codex turns into the ``/effort`` choices that send
+``reasoning_effort`` upstream.
 
 The stock entries are Codex 0.159.3's bundled catalog, vendored unchanged from
 https://github.com/openai/codex/blob/rust-v0.159.3/codex-rs/models-manager/models.json (Apache-2.0)
@@ -20,7 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, reduce
 from itertools import accumulate, pairwise
 from pathlib import Path
 from types import MappingProxyType, NoneType
@@ -29,6 +31,10 @@ from typing import TYPE_CHECKING, Annotated, Final, Literal
 from pydantic import ConfigDict, StringConstraints, TypeAdapter, ValidationError
 
 from litellm._logging import verbose_proxy_logger
+from litellm.router_utils.reasoning_effort_capability import (
+    REASONING_EFFORT_ADVERTISEMENT_ORDER,
+    intersect_supported_reasoning_efforts,
+)
 from litellm.types.llms.base_model import LiteLLMBaseModel
 
 if TYPE_CHECKING:
@@ -65,11 +71,22 @@ class _ConfiguredTier(LiteLLMBaseModel):
 
 
 _CONFIGURED_TIERS: Final = TypeAdapter(tuple[_TierId | _ConfiguredTier, ...])
+_CONFIGURED_EFFORTS: Final = TypeAdapter(tuple[str, ...])
 
 
 class CodexTruncationPolicy(LiteLLMBaseModel):
     mode: Literal["bytes"] = "bytes"
     limit: int = 10_000
+
+
+class CodexReasoningLevel(LiteLLMBaseModel):
+    """One ``supported_reasoning_levels`` entry: Codex offers ``effort`` in its ``/effort`` picker and
+    sends it as the request's ``reasoning_effort``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    effort: str
+    description: str
 
 
 class CodexFallbackModel(LiteLLMBaseModel):
@@ -85,7 +102,7 @@ class CodexFallbackModel(LiteLLMBaseModel):
     slug: str
     display_name: str
     description: NoneType = None
-    supported_reasoning_levels: tuple[()] = ()
+    supported_reasoning_levels: tuple[CodexReasoningLevel, ...] = ()
     shell_type: Literal["unified_exec"] = "unified_exec"
     visibility: Literal["list"] = "list"
     supported_in_api: Literal[True] = True
@@ -142,7 +159,8 @@ class CodexCatalogRow:
     """What the catalog needs to know about one listed model: its public id, the listing's mode and
     input limit, the upstream model behind it, and the `model_info` values the operator set;
     `service_tiers` holds one raw `model_info.service_tiers` value per deployment behind the id, None
-    where a deployment sets none."""
+    where a deployment sets none, and `supported_reasoning_efforts` one raw
+    `model_info.supported_reasoning_efforts` value, likewise."""
 
     id: str
     mode: str | None = None
@@ -150,6 +168,7 @@ class CodexCatalogRow:
     upstream_model: str | None = None
     display_name: str | None = None
     service_tiers: tuple[object, ...] = ()
+    supported_reasoning_efforts: tuple[object, ...] = ()
 
 
 @cache
@@ -242,6 +261,39 @@ def configured_service_tiers(
     return offered
 
 
+def _deployment_efforts(raw: object, model_id: str) -> tuple[str, ...] | None:
+    if raw is None:
+        return None
+    try:
+        return _CONFIGURED_EFFORTS.validate_python(raw)
+    except ValidationError as e:
+        verbose_proxy_logger.warning(
+            "model_info.supported_reasoning_efforts for %s declares no level, expected a list of effort ids: %s",
+            model_id,
+            e.errors()[0]["msg"],
+        )
+        return None
+
+
+def configured_reasoning_levels(per_deployment: Sequence[object], model_id: str) -> tuple[CodexReasoningLevel, ...]:
+    """The levels `model_info.supported_reasoning_efforts` declares for `model_id`, given each of its
+    deployments' raw value (None where unset), or () when no deployment declares any.
+
+    A request to `model_id` can route to any of its deployments, so a level is offered only when every
+    deployment that names one names it too; a deployment that names none, or names a value that is not a
+    list of effort ids, leaves the set as it is, the latter logged. The levels come out in litellm's
+    effort order, and one litellm has no effort for is left out rather than offered, since the request
+    path would reject it.
+    """
+    named: Final = tuple(_deployment_efforts(raw, model_id) for raw in per_deployment)
+    shared: Final = frozenset(reduce(intersect_supported_reasoning_efforts, named, None) or ())
+    return tuple(
+        CodexReasoningLevel(effort=effort, description=f"Sends reasoning_effort={effort} upstream")
+        for effort in REASONING_EFFORT_ADVERTISEMENT_ORDER
+        if effort in shared
+    )
+
+
 def _codex_can_drive(row: CodexCatalogRow) -> bool:
     return "*" not in row.id and (row.mode is None or row.mode in CODEX_CHAT_MODES)
 
@@ -272,6 +324,7 @@ def _entry(
             display_name=row.display_name if row.display_name is not None else row.id,
             priority=index,
             service_tiers=configured if configured is not None else (),
+            supported_reasoning_levels=configured_reasoning_levels(row.supported_reasoning_efforts, row.id),
             context_window=row.max_input_tokens,
             base_instructions=instructions,
         )
@@ -385,6 +438,9 @@ def _catalog_row(
         upstream_model=llm_router.get_routable_upstream_model(lookup_id, team_id) if llm_router is not None else None,
         display_name=llm_router.get_configured_display_name(label_id) if llm_router is not None else None,
         service_tiers=llm_router.get_configured_service_tiers(lookup_id, team_id) if llm_router is not None else (),
+        supported_reasoning_efforts=(
+            llm_router.get_configured_reasoning_efforts(lookup_id, team_id) if llm_router is not None else ()
+        ),
     )
 
 
