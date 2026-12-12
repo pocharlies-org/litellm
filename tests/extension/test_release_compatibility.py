@@ -66,9 +66,26 @@ def test_version_mismatch_rejected(core, extension):
 @pytest.mark.parametrize(
     "core",
     [
-        "1.106.0", "1.106.99", "1.107.0", "1.107.99", "1.108.0", "1.108.99",
-        "1.109.0", "1.109.99", "1.110.0", "1.110.99", "1.111.0", "1.111.99",
-        "1.112.0", "1.112.99", "1.113.0", "1.113.99", "1.114.0", "1.114.99", "1.115.0", "1.115.99",
+        "1.106.0",
+        "1.106.99",
+        "1.107.0",
+        "1.107.99",
+        "1.108.0",
+        "1.108.99",
+        "1.109.0",
+        "1.109.99",
+        "1.110.0",
+        "1.110.99",
+        "1.111.0",
+        "1.111.99",
+        "1.112.0",
+        "1.112.99",
+        "1.113.0",
+        "1.113.99",
+        "1.114.0",
+        "1.114.99",
+        "1.115.0",
+        "1.115.99",
     ],
 )
 def test_reviewed_minor_and_patch_releases_allowed(core):
@@ -398,7 +415,9 @@ def test_baker_rejects_installed_source_and_catalog_drift(tmp_path, monkeypatch)
     paths = []
     for name in inventory:
         path = metadata.PackagePath(name)
-        path.dist = SimpleNamespace(locate_file=lambda item: ROOT / "litellm/extensions/staticduo-litellm/src" / str(item))
+        path.dist = SimpleNamespace(
+            locate_file=lambda item: ROOT / "litellm/extensions/staticduo-litellm/src" / str(item)
+        )
         paths.append(path)
     monkeypatch.setattr(contracts.metadata, "files", lambda name: paths)
     monkeypatch.setattr(
