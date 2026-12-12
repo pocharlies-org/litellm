@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextvars
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from types import MappingProxyType, ModuleType
@@ -11,8 +12,11 @@ from pydantic import JsonValue, TypeAdapter
 
 from litellm._logging import verbose_logger
 from litellm.caching.in_memory_cache import InMemoryCache
+from litellm.constants import MCP_TOOL_LISTING_TIMEOUT
 from litellm.proxy.mcp_server.auth_profile_selection import resolve_effective_servers
+from litellm.proxy.mcp_server.utils import strip_known_server_prefix
 from litellm.types.mcp import MCPAuth
+from staticduo_litellm.lazy.engine import LazyMCPService
 from staticduo_litellm.lazy.ports import AuthContext, CatalogIdentity, CatalogServerScope
 from staticduo_litellm.lazy.schema import (
     LAZYMCP_CACHE_TTL_SECONDS,
@@ -110,10 +114,8 @@ class CoreMCPAdapter:
         mcp_servers: list[str] | None,  # mutable-ok: framework contract requires mutable request or response containers
         client_ip: str | None,
     ) -> list[MCPServer]:  # mutable-ok: framework contract requires mutable request or response containers
-        user_api_key_auth = await self.core._merge_toolset_permissions(  # rebind-ok: framework flow intentionally updates request or lifecycle state  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
-            user_api_key_auth
-        )
-        scope: Final = await _catalog_server_scope(self.core, user_api_key_auth, mcp_servers, client_ip)
+        merged_auth: Final = await self.merge_toolset_permissions(user_api_key_auth)
+        scope: Final = await _catalog_server_scope(self.core, merged_auth, mcp_servers, client_ip)
         return list(scope.usable)
 
     async def server_tools(
@@ -170,12 +172,16 @@ class CoreMCPAdapter:
             server_id=server.server_id,
             user_api_key_auth=user_api_key_auth,
         )
-        return self.core.apply_tool_overrides(tools, server)
+        return self.core.apply_display_name_overrides(tools, server)
 
 
-class LegacyMCPPorts:
-    def __init__(self, core: ModuleType) -> None:
+class GatewayPorts:
+    """``MCPPorts`` over the core MCP server module, the catalog adapter and the LazyMCP service."""
+
+    def __init__(self, core: ModuleType, adapter: CoreMCPAdapter, service: Callable[[], LazyMCPService]) -> None:
         self.core: Final = cast(CoreMCPBindings, core)  # cast-ok: canonical core ABI adapter
+        self.adapter: Final = adapter
+        self._service: Final = service
 
     @property
     def active_toolset(self) -> contextvars.ContextVar[str | None]:
@@ -183,7 +189,7 @@ class LegacyMCPPorts:
 
     @property
     def listing_timeout(self) -> float:
-        return self.core.MCP_TOOL_LISTING_TIMEOUT
+        return MCP_TOOL_LISTING_TIMEOUT
 
     async def has_user_oauth_token(self, server: MCPServer, auth: UserAPIKeyAuth | None) -> bool:
         return await self.core.global_mcp_server_manager.has_user_oauth_token(server, auth)
@@ -191,9 +197,8 @@ class LegacyMCPPorts:
     def current_snapshot(self) -> CatalogIdentity | None:
         return self.core.global_mcp_server_manager.catalog.current()
 
-    @property
-    def consume_listing_task(self) -> Callable[..., None]:
-        return self.core._consume_lazymcp_listing_task  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
+    def consume_listing_task(self, task: asyncio.Task[object]) -> None:
+        self._service().consume_listing_task(task)
 
     async def catalog_server_scope(
         self,
@@ -205,55 +210,55 @@ class LegacyMCPPorts:
 
     @property
     def catalog_entry(self) -> Callable[..., Awaitable[CatalogEntry]]:
-        return self.core._get_bounded_lazymcp_catalog_server_entry  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
+        return self._service().catalog_entry
 
     @property
     def bounded_server_tools(self) -> Callable[..., Awaitable[tuple[ToolList, str]]]:
-        return self.core._get_bounded_lazymcp_server_tools  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
+        return self._service().bounded_server_tools
 
     @property
     def lazy_allowed_servers(self) -> Callable[..., Awaitable[ServerList]]:
-        return self.core._get_lazymcp_allowed_servers  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
+        return self.adapter.allowed_servers
 
     @property
     def catalog(self) -> Callable[..., Awaitable[LazyCatalog]]:
-        return self.core._get_lazymcp_catalog  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
+        return self._service().catalog
 
     @property
     def server_tools(self) -> Callable[..., Awaitable[ToolList]]:
-        return self.core._get_lazymcp_server_tools  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
+        return self.adapter.server_tools
 
     @property
     def cache_get(self) -> Callable[..., Awaitable[object | None]]:
-        return self.core._lazymcp_cache_get  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
+        return self.adapter.cache_get
 
     @property
     def cache_scope(self) -> Callable[..., str]:
-        return self.core._lazymcp_cache_scope  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
+        return self._service().cache_scope
 
     @property
     def cache_set(self) -> Callable[..., Awaitable[None]]:
-        return self.core._lazymcp_cache_set  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
+        return self.adapter.cache_set
 
     @property
-    def _lazymcp_call(self) -> Callable[..., Awaitable[CallToolResult]]:
-        return self.core._lazymcp_call  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
+    def call(self) -> Callable[..., Awaitable[CallToolResult]]:
+        return self._service().call
 
     @property
-    def _lazymcp_describe(self) -> Callable[..., Awaitable[Mapping[str, object]]]:
-        return self.core._lazymcp_describe  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
+    def describe(self) -> Callable[..., Awaitable[Mapping[str, object]]]:
+        return self._service().describe
 
     @property
-    def _lazymcp_status(self) -> Callable[..., Awaitable[Mapping[str, object]]]:
-        return self.core._lazymcp_status  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
+    def status(self) -> Callable[..., Awaitable[Mapping[str, object]]]:
+        return self._service().status
 
     @property
     def merge_toolset_permissions(self) -> Callable[..., Awaitable[UserAPIKeyAuth | None]]:
-        return self.core._merge_toolset_permissions  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
+        return self.adapter.merge_toolset_permissions
 
     @property
     def resolve_tool(self) -> Callable[..., tuple[MCPTool | None, Mapping[str, str] | None]]:
-        return self.core._resolve_lazymcp_tool  # pyright: ignore[reportPrivateUsage]  # versioned adapter delegates canonical core operations
+        return self._service().resolve_tool
 
     @property
     def call_mcp_tool(self) -> Callable[..., Awaitable[CallToolResult]]:
@@ -265,11 +270,11 @@ class LegacyMCPPorts:
 
     @property
     def invalidate_lazymcp_cache(self) -> Callable[[], None]:
-        return self.core.invalidate_lazymcp_cache
+        return self.adapter.invalidate_lazymcp_cache
 
-    @property
-    def strip_known_server_prefix(self) -> Callable[..., str]:
-        return self.core.strip_known_server_prefix
+    @staticmethod
+    def strip_known_server_prefix(name: str, server: MCPServer | None) -> str:
+        return strip_known_server_prefix(name, server)
 
 
 invalidate_lazymcp_cache: Final = CoreMCPAdapter.invalidate_lazymcp_cache
