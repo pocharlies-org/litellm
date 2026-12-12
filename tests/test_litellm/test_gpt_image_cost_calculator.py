@@ -278,7 +278,7 @@ class TestGPTImageCostRouting:
 
     def test_openai_gpt_image_routes_to_token_calculator(self):
         """Test that OpenAI gpt-image-1 routes to token-based calculator"""
-        from litellm.cost.shared.utils import CostCalculatorUtils
+        from litellm.cost.image.dispatch import CostCalculatorUtils
 
         usage = ImageUsage(
             input_tokens=100,
@@ -307,7 +307,7 @@ class TestGPTImageCostRouting:
 
     def test_openai_gpt_image_2_routes_to_token_calculator(self):
         """Test that OpenAI gpt-image-2 routes to token-based calculator"""
-        from litellm.cost.shared.utils import CostCalculatorUtils
+        from litellm.cost.image.dispatch import CostCalculatorUtils
 
         usage = Usage(
             prompt_tokens=100,
@@ -339,7 +339,7 @@ class TestGPTImageCostRouting:
         pixel path is exercised against an injected size/quality entry at OpenAI's
         published $0.04 rate for standard 1024x1024.
         """
-        from litellm.cost.shared.utils import CostCalculatorUtils
+        from litellm.cost.image.dispatch import CostCalculatorUtils
 
         monkeypatch.setitem(
             litellm.model_cost,

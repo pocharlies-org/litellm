@@ -307,6 +307,11 @@
    "target": "core"
   },
   {
+   "path": "litellm/integrations/otel/model/spans.py",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
    "path": "litellm/integrations/otel/plumbing/providers.py",
    "capability": "provider_fixes",
    "target": "upstream"
@@ -2795,6 +2800,11 @@
   },
   {
    "path": "tests/unit/proxy/management_endpoints/test_model_management_endpoints.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/management_endpoints/test_team_default_params.py",
    "capability": "auth_management",
    "target": "upstream"
   },

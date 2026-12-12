@@ -303,8 +303,14 @@ def route_client(monkeypatch):
                 aliases=lambda: {},
                 access_groups=lambda **kwargs: {},
                 index=lambda _: {},
-                deployments=lambda model_name, team_id=None, source="group": (
-                    (deployment,) if model_name in ("voice", "voice-group") else ()
+                deployments=lambda model_name=None, team_id=None, source="group": tuple(
+                    {
+                        "model_name": group,
+                        "litellm_params": {"model": "openai/gpt-live", "api_key": "upstream-key"},
+                        "model_info": {"id": "deployment-a"},
+                    }
+                    for group in ("voice", "voice-group")
+                    if model_name in (None, group)
                 ),
                 has_deployment=lambda _model_id: False,
                 deployment=lambda model_id: (

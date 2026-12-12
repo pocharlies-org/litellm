@@ -231,6 +231,7 @@ class TestNewTeamDefaultParamsApplied:
 
         create: Final = AsyncMock(side_effect=_create)
         tx: Final = MagicMock()
+        tx.query_raw = AsyncMock(return_value=[])
         tx.litellm_teamtable.create = create
         prisma_client.db.tx.return_value.__aenter__.return_value = tx
         reconcile: Final = AsyncMock(return_value=())
