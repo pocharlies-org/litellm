@@ -9,6 +9,7 @@ import importlib
 import json
 from collections.abc import Mapping, Sequence
 from importlib import metadata, resources
+from itertools import chain
 from pathlib import Path
 from types import ModuleType
 from typing import Final, Protocol
@@ -211,8 +212,17 @@ def check_versions(manifest: ReleaseContract, versions: Mapping[str, str]) -> No
         raise CompatibilityError("Extension distribution version does not match compatibility manifest")
 
 
+def _module_scope(tree: ast.Module) -> tuple[ast.stmt, ...]:
+    return tuple(
+        chain.from_iterable(
+            (*statement.body, *statement.orelse) if isinstance(statement, ast.If) else (statement,)
+            for statement in tree.body
+        )
+    )
+
+
 def _find_function(tree: ast.Module, symbol: str) -> ast.FunctionDef | ast.AsyncFunctionDef:
-    body: Sequence[ast.stmt] = tree.body  # rebind-ok: descend into each qualified symbol's AST body
+    body: Sequence[ast.stmt] = _module_scope(tree)  # rebind-ok: descend into each qualified symbol's AST body
     found: ast.stmt | None = None  # rebind-ok: traversal selects the current qualified symbol
     for name in symbol.split("."):
         matches = [

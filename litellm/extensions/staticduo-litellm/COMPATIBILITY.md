@@ -27,7 +27,10 @@ version alone proves compatibility.
 
 The reviewed core range covers 1.106.x through 1.114.x and rejects 1.115.0.
 The 1.114.0 review preserves the nine declared interface signatures and the
-historical OAuth baseline and hash. Source contract tests cover supported
+historical OAuth baseline and hash. The 2026-12-12 seams add thirteen more: the
+core MCP server functions the LazyMCP gateway binds to, which live under
+`if MCP_AVAILABLE:` and are found at module scope, and the Responses stream and
+managed WebSocket methods the Codex capacity subclasses override. Source contract tests cover supported
 minor versions, signature drift, historical provenance and release artifacts.
 Runtime acceptance still belongs to the final built candidate.
 

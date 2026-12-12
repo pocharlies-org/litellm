@@ -172,6 +172,229 @@
         "kwarg": null,
         "is_async": true
       }
+    },
+    {
+      "path": "litellm/proxy/mcp_server/server.py",
+      "symbol": "extract_mcp_auth_context",
+      "signature": {
+        "positional": [
+          "scope",
+          "path"
+        ],
+        "keyword_only": [],
+        "defaults": 0,
+        "keyword_defaults": [],
+        "vararg": null,
+        "kwarg": null,
+        "is_async": true
+      }
+    },
+    {
+      "path": "litellm/proxy/mcp_server/server.py",
+      "symbol": "set_auth_context",
+      "signature": {
+        "positional": [
+          "user_api_key_auth",
+          "mcp_auth_header",
+          "mcp_servers",
+          "mcp_server_auth_headers",
+          "oauth2_headers",
+          "raw_headers",
+          "client_ip"
+        ],
+        "keyword_only": [],
+        "defaults": 6,
+        "keyword_defaults": [],
+        "vararg": null,
+        "kwarg": null,
+        "is_async": false
+      }
+    },
+    {
+      "path": "litellm/proxy/mcp_server/server.py",
+      "symbol": "apply_toolset_scope",
+      "signature": {
+        "positional": [
+          "user_api_key_auth",
+          "toolset_id",
+          "acting_user",
+          "granted"
+        ],
+        "keyword_only": [],
+        "defaults": 2,
+        "keyword_defaults": [],
+        "vararg": null,
+        "kwarg": null,
+        "is_async": true
+      }
+    },
+    {
+      "path": "litellm/proxy/mcp_server/server.py",
+      "symbol": "_legacy_operation_context",
+      "signature": {
+        "positional": [
+          "ctx"
+        ],
+        "keyword_only": [
+          "trace"
+        ],
+        "defaults": 0,
+        "keyword_defaults": [
+          false
+        ],
+        "vararg": null,
+        "kwarg": null,
+        "is_async": true
+      }
+    },
+    {
+      "path": "litellm/proxy/mcp_server/server.py",
+      "symbol": "_handle_stale_mcp_session",
+      "signature": {
+        "positional": [
+          "scope",
+          "receive",
+          "send",
+          "mgr"
+        ],
+        "keyword_only": [],
+        "defaults": 0,
+        "keyword_defaults": [],
+        "vararg": null,
+        "kwarg": null,
+        "is_async": true
+      }
+    },
+    {
+      "path": "litellm/proxy/mcp_server/server.py",
+      "symbol": "initialize_session_managers",
+      "signature": {
+        "positional": [],
+        "keyword_only": [],
+        "defaults": 0,
+        "keyword_defaults": [],
+        "vararg": null,
+        "kwarg": null,
+        "is_async": true
+      }
+    },
+    {
+      "path": "litellm/proxy/mcp_server/server.py",
+      "symbol": "_proxy_exception_to_http_exception",
+      "signature": {
+        "positional": [
+          "exc"
+        ],
+        "keyword_only": [],
+        "defaults": 0,
+        "keyword_defaults": [],
+        "vararg": null,
+        "kwarg": null,
+        "is_async": false
+      }
+    },
+    {
+      "path": "litellm/responses/streaming_iterator.py",
+      "symbol": "BaseResponsesAPIStreamingIterator._map_error_event_exception",
+      "signature": {
+        "positional": [
+          "self",
+          "error_obj"
+        ],
+        "keyword_only": [],
+        "defaults": 0,
+        "keyword_defaults": [],
+        "vararg": null,
+        "kwarg": null,
+        "is_async": false
+      }
+    },
+    {
+      "path": "litellm/responses/streaming_iterator.py",
+      "symbol": "BaseResponsesAPIStreamingIterator._maybe_raise_for_error_event",
+      "signature": {
+        "positional": [
+          "self",
+          "result"
+        ],
+        "keyword_only": [],
+        "defaults": 0,
+        "keyword_defaults": [],
+        "vararg": null,
+        "kwarg": null,
+        "is_async": false
+      }
+    },
+    {
+      "path": "litellm/responses/streaming_iterator.py",
+      "symbol": "ResponsesAPIStreamingIterator.__init__",
+      "signature": {
+        "positional": [
+          "self",
+          "response",
+          "model",
+          "responses_api_provider_config",
+          "logging_obj",
+          "litellm_metadata",
+          "custom_llm_provider",
+          "request_data",
+          "call_type",
+          "replays_stored_stream"
+        ],
+        "keyword_only": [],
+        "defaults": 5,
+        "keyword_defaults": [],
+        "vararg": null,
+        "kwarg": null,
+        "is_async": false
+      }
+    },
+    {
+      "path": "litellm/responses/streaming_iterator.py",
+      "symbol": "ResponsesAPIStreamingIterator._close_after_cut",
+      "signature": {
+        "positional": [
+          "self"
+        ],
+        "keyword_only": [],
+        "defaults": 0,
+        "keyword_defaults": [],
+        "vararg": null,
+        "kwarg": null,
+        "is_async": true
+      }
+    },
+    {
+      "path": "litellm/responses/streaming_iterator.py",
+      "symbol": "ManagedResponsesWebSocketHandler.run",
+      "signature": {
+        "positional": [
+          "self"
+        ],
+        "keyword_only": [],
+        "defaults": 0,
+        "keyword_defaults": [],
+        "vararg": null,
+        "kwarg": null,
+        "is_async": true
+      }
+    },
+    {
+      "path": "litellm/responses/streaming_iterator.py",
+      "symbol": "ManagedResponsesWebSocketHandler._process_response_create",
+      "signature": {
+        "positional": [
+          "self",
+          "raw_message",
+          "turn_admission"
+        ],
+        "keyword_only": [],
+        "defaults": 1,
+        "keyword_defaults": [],
+        "vararg": null,
+        "kwarg": null,
+        "is_async": true
+      }
     }
   ],
   "runtime_modules": [
@@ -181,7 +404,9 @@
     "staticduo_litellm.compatibility.compression",
     "staticduo_litellm.compatibility.pricing",
     "staticduo_litellm.compatibility.routes",
-    "staticduo_litellm.compatibility.provider_providers_chatgpt_authenticator"
+    "staticduo_litellm.compatibility.provider_providers_chatgpt_authenticator",
+    "staticduo_litellm.compatibility.lazymcp_gateway",
+    "staticduo_litellm.compatibility.request_origin"
   ],
   "required_files": [
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/hooks.py",
@@ -191,6 +416,8 @@
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/pricing.py",
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/routes.py",
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/provider_providers_chatgpt_authenticator.py",
+    "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/lazymcp_gateway.py",
+    "litellm/extensions/staticduo-litellm/src/staticduo_litellm/compatibility/request_origin.py",
     "litellm/extensions/staticduo-litellm/src/staticduo_litellm/pricing/catalog-v1.json"
   ],
   "native": {
