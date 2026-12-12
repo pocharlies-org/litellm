@@ -145,9 +145,7 @@ async def test_local_cache_separates_forwarded_reasoning_history(
             "content": [{"type": "reasoning_text", "text": REASONING}],
         },
         {"type": "function_call", "call_id": "call_1", "name": "lookup", "arguments": "{}"},
-        {"type": "function_call", "call_id": "call_2", "name": "lookup", "arguments": "{}"},
         {"type": "function_call_output", "call_id": "call_1", "output": "first record"},
-        {"type": "function_call_output", "call_id": "call_2", "output": "second record"},
     ]
     original_input: Final = deepcopy(input_items)
     router: Final = Router(
@@ -264,3 +262,44 @@ async def test_local_cache_separates_forwarded_reasoning_history(
             assert route.call_count == expected_calls
             assert messages == original_messages
             assert input_items == original_input
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+async def test_bridged_responses_history_past_max_messages_is_never_cached(
+    async_mode: bool, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(litellm, "disable_aiohttp_transport", True)
+    monkeypatch.setattr(litellm, "cache", Cache(type="local", namespace="reasoning-cache-limit-test"))
+    input_items: Final = [
+        {"role": "user", "content": "Compare both records"},
+        {
+            "type": "reasoning",
+            "id": "rs_previous",
+            "summary": [],
+            "content": [{"type": "reasoning_text", "text": REASONING}],
+        },
+        *(
+            {"type": "function_call", "call_id": f"call_{index}", "name": "lookup", "arguments": "{}"}
+            for index in (1, 2)
+        ),
+        *({"type": "function_call_output", "call_id": f"call_{index}", "output": "record"} for index in (1, 2)),
+    ]
+    kwargs: Final = {
+        "model": MODEL,
+        "input": input_items,
+        "api_base": URL.removesuffix("/chat/completions"),
+        "api_key": "test-key",
+        "caching": True,
+        "forward_reasoning_content": True,
+        "use_chat_completions_api": True,
+    }
+
+    with respx.mock(assert_all_called=True) as mock:
+        route: Final = _route(mock)
+        for _ in range(2):
+            response = await litellm.aresponses(**kwargs) if async_mode else litellm.responses(**kwargs)
+            await asyncio.gather(*tuple(_PENDING_CACHE_WRITES))
+            assert response.output[0].content[0].text == "Compared"
+        assert len(json.loads(route.calls[-1].request.content)["messages"]) == 4
+        assert route.call_count == 2
