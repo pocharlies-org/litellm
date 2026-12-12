@@ -11038,6 +11038,21 @@ class Router:
             for deployment in self._routable_deployments(model_name, team_id)
         )
 
+    def get_configured_reasoning_efforts(self, model_name: str, team_id: str | None = None) -> tuple[object, ...]:
+        """
+        Return the supported_reasoning_efforts value each deployment a request
+        from team_id to model_name can route to (see _routable_deployments)
+        configures in its model_info, unvalidated and in model_list order, None
+        for a deployment that sets none; the caller validates the shape it
+        expects and decides how the deployments combine.
+
+        Returns an empty tuple for wildcard-expanded or unknown names.
+        """
+        return tuple(
+            _configured_model_info(deployment).get("supported_reasoning_efforts")
+            for deployment in self._routable_deployments(model_name, team_id)
+        )
+
     def get_routable_upstream_model(self, model_name: str, team_id: str | None = None) -> str | None:
         """
         Return the `litellm_params.model` of the first deployment a request
