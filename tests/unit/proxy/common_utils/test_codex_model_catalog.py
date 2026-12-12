@@ -429,8 +429,14 @@ def test_catalog_rows_read_the_router_by_each_entry_lookup_id():
             upstream_model="openai/gpt-5.5",
             display_name="Team 5.5",
             service_tiers=(["ultrafast"], None),
+            supported_reasoning_efforts=(None, None),
         ),
-        CodexCatalogRow(id="plain", upstream_model="openai/some-unmapped-model", service_tiers=(None,)),
+        CodexCatalogRow(
+            id="plain",
+            upstream_model="openai/some-unmapped-model",
+            service_tiers=(None,),
+            supported_reasoning_efforts=(None,),
+        ),
     )
 
 
@@ -452,7 +458,12 @@ def test_catalog_rows_read_an_alias_off_its_target_under_the_alias_name():
     (row,) = codex_catalog_rows(listing, (("gpt-6", "gpt-6"),), router)
 
     assert row == CodexCatalogRow(
-        id="gpt-6", mode="chat", max_input_tokens=9, upstream_model="openai/gpt-6-astra", service_tiers=(["ultrafast"],)
+        id="gpt-6",
+        mode="chat",
+        max_input_tokens=9,
+        upstream_model="openai/gpt-6-astra",
+        service_tiers=(["ultrafast"],),
+        supported_reasoning_efforts=(None,),
     )
     (entry,) = json.loads(codex_model_list_body(listing, (("gpt-6", "gpt-6"),), router))["models"]
     assert (entry["slug"], entry["display_name"], [tier["id"] for tier in entry["service_tiers"]]) == (
@@ -527,6 +538,58 @@ def test_model_list_body_takes_stock_metadata_off_the_deployment_the_key_team_ro
         assert entry["supported_reasoning_levels"] == []
         assert [tier["id"] for tier in entry["service_tiers"]] == ["flex"]
     assert [entry["slug"] for entry in served("team-2")] == ["coding-model", "coding"]
+
+
+def test_fallback_entry_offers_the_reasoning_levels_model_info_declares():
+    """`codex debug models` showed no level for any qwen or alibaba alias: the fallback entry hardcoded
+    Codex's empty set instead of the levels the operator declared in `model_info`."""
+    router = litellm.Router(
+        model_list=[
+            {
+                "model_name": "qwen4-35b",
+                "litellm_params": {"model": "openai/qwen4-35b"},
+                "model_info": {"supported_reasoning_efforts": ["xhigh", "low", "none"]},
+            }
+        ]
+    )
+    listing = ({"id": "qwen4-35b", "object": "model", "created": 0, "owned_by": "openai", "mode": "chat"},)
+
+    (entry,) = json.loads(codex_model_list_body(listing, (("qwen4-35b", "qwen4-35b"),), router))["models"]
+
+    assert entry["supported_reasoning_levels"] == [
+        {"effort": "none", "description": "Sends reasoning_effort=none upstream"},
+        {"effort": "low", "description": "Sends reasoning_effort=low upstream"},
+        {"effort": "xhigh", "description": "Sends reasoning_effort=xhigh upstream"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("declared", "expected"),
+    [
+        ((["low", "medium"], ["medium"]), ("medium",)),
+        ((["low"], None), ("low",)),
+        ((None, None), ()),
+        ((["low", "ultra"],), ("low",)),
+        ((["nonsense"],), ()),
+    ],
+)
+def test_fallback_levels_are_offered_only_where_every_declaring_deployment_has_them(declared, expected):
+    model_list = [
+        {
+            "model_name": "coding",
+            "litellm_params": {"model": "openai/some-unmapped-model", "api_base": f"https://{index}.example"},
+            "model_info": {} if value is None else {"supported_reasoning_efforts": list(value)},
+        }
+        for index, value in enumerate(declared)
+    ]
+    listing = ({"id": "coding", "object": "model", "created": 0, "owned_by": "openai", "mode": "chat"},)
+
+    router = litellm.Router(model_list=model_list)
+    body = codex_model_list_body(listing, (("coding", "coding"),), router)
+
+    (entry,) = json.loads(body)["models"]
+
+    assert [level["effort"] for level in entry["supported_reasoning_levels"]] == list(expected)
 
 
 def test_catalog_rows_without_a_router_carry_only_the_listing():
