@@ -1599,7 +1599,7 @@ jobs:
     timeout-minutes: 20
     env:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
-      PYTHONPATH: ${{ github.workspace }}
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/litellm/extensions/staticduo-litellm/src
       UV_PYTHON: "3.10"
       OPENAI_VERSIONS: "2.25.0 3.0.0 3.25.0"
     steps:
