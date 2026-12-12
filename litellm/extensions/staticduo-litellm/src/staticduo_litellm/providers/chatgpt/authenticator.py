@@ -140,6 +140,11 @@ def get_cached_authenticator(auth_file: str) -> "Authenticator":
     return Authenticator({"chatgpt_auth_file": auth_file})
 
 
+def resolve_chatgpt_authenticator(litellm_params: object | None, default: "Authenticator") -> "Authenticator":
+    auth_file: Final = get_chatgpt_auth_file(litellm_params)
+    return get_cached_authenticator(auth_file) if auth_file else default
+
+
 class Authenticator(ChatGPTOAuthEngine):
     def _can_start_interactive_auth(self) -> bool:
         return can_block_current_thread()
@@ -434,5 +439,6 @@ __all__: Final = (
     "get_chatgpt_auth_file",
     "get_configured_request_timeout",
     "get_httpx_client",
+    "resolve_chatgpt_authenticator",
     "verbose_logger",
 )
