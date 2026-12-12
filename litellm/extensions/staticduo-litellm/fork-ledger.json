@@ -2869,6 +2869,11 @@
    "target": "core"
   },
   {
+   "path": "tests/unit/proxy/mcp_server/test_mcp_env_vars.py",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
    "path": "tests/unit/proxy/mcp_server/test_mcp_oauth_passthrough_tools.py",
    "capability": "lazymcp",
    "target": "core"
