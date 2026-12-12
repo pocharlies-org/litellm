@@ -200,6 +200,7 @@ from litellm.proxy.common_utils.openai_error_payload import (
     sendable_headers,
     under_caller_headers,
 )
+from litellm.proxy.common_utils.provider_error_dispatch import HasResponsesSseFrame, TranslatesToProxyException
 from litellm.proxy.common_utils.proxy_rate_limit_error import (
     ATTEMPTED_FALLBACKS_HEADER,
     rate_limit_fallback_from_request_data,
@@ -2005,12 +2006,8 @@ def _anthropic_late_failure_frames(exc: Exception) -> tuple[str, ...]:
 
 
 def _responses_late_failure_frames(exc: Exception) -> tuple[str, ...]:
-    from litellm.llms.chatgpt.capacity_retry import CodexCapacityError
-
-    if isinstance(exc, CodexCapacityError):
-        return (ResponsesStreamErrorState().format_error(exc.error_fields),)
-    if isinstance(exc, CodexCapacityProxyException):
-        return (exc.sse_frame(),)
+    if isinstance(exc, HasResponsesSseFrame):
+        return (exc.responses_sse_frame(),)
     if isinstance(exc, ModifyResponseException):
         return tuple(chunk.decode() for chunk in OpenAIResponsesHandler().build_block_sse_chunks(exc))
     return _responses_error_frames(sse_error_payload(exc)[1])
@@ -2034,19 +2031,6 @@ ANTHROPIC_LATE_SSE_FRAMING: Final = LateSseFraming(
 RESPONSES_LATE_SSE_FRAMING: Final = LateSseFraming(
     failure=_responses_late_failure_frames, body=_responses_late_body_frames
 )
-
-
-class CodexCapacityProxyException(OverloadedProxyException):
-    def sse_frame(self) -> str:
-        return ResponsesStreamErrorState().format_error(
-            {"type": self.type, "code": "server_is_overloaded", "message": self.message}
-        )
-
-    def as_stream(self) -> StreamingResponse:
-        async def body() -> AsyncGenerator[str, None]:
-            yield self.sse_frame()
-
-        return StreamingResponse(body(), media_type="text/event-stream", headers=_sse_stream_headers(self.headers))
 
 
 @dataclass(frozen=True, slots=True)
@@ -6042,14 +6026,8 @@ class ProxyBaseLLMRequestProcessing:
             strip_bug_report_notice(client_message) if isinstance(client_message, str) else error_msg
         )
         provider_specific_fields: Final = relayed_provider_specific_fields(failure)
-        from litellm.llms.chatgpt.capacity_retry import CodexCapacityError
-
-        if isinstance(failure, CodexCapacityError):
-            raise CodexCapacityProxyException(
-                message=redacted_client_message,
-                headers=cast(dict[str, str], safe_headers),  # cast-ok: ProxyException coerces header values
-                provider_specific_fields=None,
-            )
+        if isinstance(failure, TranslatesToProxyException):
+            raise failure.to_proxy_exception(redacted_client_message, safe_headers)
         if self.route_type in _OPENAI_OVERLOAD_ROUTE_TYPES and is_provider_overload(failure):
             raise OverloadedProxyException(
                 message=redacted_client_message,

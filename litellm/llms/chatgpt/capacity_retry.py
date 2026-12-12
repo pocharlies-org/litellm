@@ -22,6 +22,8 @@ from litellm.litellm_core_utils.total_deadline import current_total_deadline
 if TYPE_CHECKING:
     from prometheus_client import Counter
 
+    from litellm.proxy._types import ProxyException
+
 _ENV: Final = "LITELLM_CODEX_CAPACITY_RETRY_"
 _CODE: Final = "server_is_overloaded"
 _TYPE: Final = "service_unavailable_error"
@@ -61,6 +63,20 @@ class CodexCapacityError(ServiceUnavailableError):
         self.type = _TYPE
         self.retry_after = retry_after
         self.retry_forbidden = retry_forbidden
+
+    def responses_sse_frame(self) -> str:
+        from litellm.proxy.common_utils.responses_stream_errors import ResponsesStreamErrorState
+
+        return ResponsesStreamErrorState().format_error(self.error_fields)
+
+    def to_proxy_exception(self, message: str, headers: Mapping[str, object]) -> ProxyException:
+        from litellm.llms.chatgpt.capacity_proxy import CodexCapacityProxyException
+
+        return CodexCapacityProxyException(
+            message=message,
+            headers={name: str(value) for name, value in headers.items()},
+            provider_specific_fields=None,
+        )
 
 
 def _number(name: str, default: float) -> float:
