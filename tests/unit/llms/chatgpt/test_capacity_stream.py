@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pathlib import Path
 from typing import Final
 from unittest.mock import MagicMock
 
@@ -44,8 +45,13 @@ class _RecordingHandler(CodexCapacityResponsesWebSocketHandler):
     ids=["chatgpt-capacity-retry", "chatgpt-without-retry", "other-provider"],
 )
 async def test_only_chatgpt_with_capacity_retry_cancels_a_turn_when_the_client_disconnects(
-    monkeypatch: pytest.MonkeyPatch, model: str, enabled: str, outcome: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, model: str, enabled: str, outcome: str
 ) -> None:
+    (tmp_path / "auth.json").write_text(
+        json.dumps({"access_token": "codex-test-token", "account_id": "codex-test-account", "expires_at": 4102444800})
+    )
+    monkeypatch.setenv("CHATGPT_TOKEN_DIR", str(tmp_path))
+    monkeypatch.delenv("CHATGPT_AUTH_FILE", raising=False)
     monkeypatch.setenv("LITELLM_CODEX_CAPACITY_RETRY_ENABLED", enabled)
     handler: Final = _RecordingHandler(
         websocket=_DisconnectingSocket(),

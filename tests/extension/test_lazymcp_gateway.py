@@ -28,7 +28,7 @@ class _Toolset:
 class _Core:
     servers: frozenset[str] = frozenset()
     toolsets: Mapping[str, str] = field(default_factory=dict)
-    caller: UserAPIKeyAuth | None = CALLER
+    caller: UserAPIKeyAuth | None = field(default_factory=lambda: CALLER)
     auth_context: dict[str, object] = field(default_factory=dict)  # mutable-ok: records the last call
     scoped_to: list[str] = field(default_factory=list)  # mutable-ok: records each call
 
