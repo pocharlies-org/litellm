@@ -2409,6 +2409,11 @@
    "target": "upstream"
   },
   {
+   "path": "tests/unit/integrations/websearch_interception/test_websearch_agentic_loop_cap.py",
+   "capability": "chatgpt_codex",
+   "target": "upstream"
+  },
+  {
    "path": "tests/unit/interactions/test_openapi_compliance.py",
    "capability": "provider_fixes",
    "target": "upstream"
