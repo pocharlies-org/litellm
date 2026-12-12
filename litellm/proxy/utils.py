@@ -56,6 +56,7 @@ from typing import (
 
 import anyio
 import httpx
+from staticduo_litellm.compatibility.request_origin import pre_call_callbacks
 from typing_extensions import Never, ReadOnly, TypedDict, Unpack
 
 from litellm import _custom_logger_compatible_callbacks_literal
@@ -4031,10 +4032,9 @@ class ProxyLogging:
         data: None,
         call_type: CallTypesLiteral,
         guardrails_only: bool = False,
-        *,
         skip_guardrails: bool = False,
-        internal_realtime_observer: bool = False,
         endpoint_type: EndpointType = EndpointType.GENERIC,
+        internal_realtime_observer: bool = False,
     ) -> None:
         pass
 
@@ -4045,10 +4045,9 @@ class ProxyLogging:
         data: dict,
         call_type: CallTypesLiteral,
         guardrails_only: bool = False,
-        *,
         skip_guardrails: bool = False,
-        internal_realtime_observer: bool = False,
         endpoint_type: EndpointType = EndpointType.GENERIC,
+        internal_realtime_observer: bool = False,
     ) -> dict:
         pass
 
@@ -4058,10 +4057,9 @@ class ProxyLogging:
         data: dict | None,
         call_type: CallTypesLiteral,
         guardrails_only: bool = False,
-        *,
         skip_guardrails: bool = False,
-        internal_realtime_observer: bool = False,
         endpoint_type: EndpointType = EndpointType.GENERIC,
+        internal_realtime_observer: bool = False,
     ) -> dict | None:
         """
         Allows users to modify/reject the incoming request to the proxy, without having to deal with parsing Request body.
@@ -4183,13 +4181,7 @@ class ProxyLogging:
 
             subscribers: Final = hook_subscribers(
                 Hook.pre_call,
-                tuple(
-                    callback
-                    for callback in caps.hook_callbacks
-                    if not isinstance(callback, ParallelRequestLimiterNativeLogger)
-                )
-                if run.internal_realtime_observer
-                else caps.hook_callbacks,
+                pre_call_callbacks(caps.hook_callbacks, internal_realtime_observer=run.internal_realtime_observer),
                 include_v2=not run.guardrails_only,
             )
             request_fields: Final = KwargsFields(run.latest, PROXY_REQUEST_KEYS)
@@ -4229,10 +4221,6 @@ class ProxyLogging:
             raise
 
     def _pre_call_start(self, run: _PreCallRun, callback: object, request: object) -> Awaitable[Patch | None] | None:
-        if run.internal_realtime_observer and isinstance(
-            callback, (_PROXY_MaxParallelRequestsHandler, _PROXY_MaxParallelRequestsHandler_v3)
-        ):
-            return None
         data: Final = _request_dict(request)
         if isinstance(callback, CustomGuardrail) and adapter_for(callback).parallel:
             return self._pre_call_start_parallel(run, callback, data)
