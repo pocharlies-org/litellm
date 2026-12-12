@@ -22,6 +22,11 @@
    "target": "hygiene"
   },
   {
+   "path": ".github/osv-scanner.toml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
    "path": ".github/scripts/ci/classify_changes.sh",
    "capability": "build_ci",
    "target": "hygiene"
