@@ -540,10 +540,8 @@ async def create_audit_logs_for_updates(rows: Sequence[LiteLLM_AuditLogs]) -> No
     if not rows or not is_audit_logging_enabled():
         return
 
-    from litellm.proxy.proxy_server import premium_user, prisma_client
-
-    if premium_user is not True:
-        return
+    # SC-2507 (pocharlies): sin gate premium, como create_audit_log_for_update.
+    from litellm.proxy.proxy_server import prisma_client
 
     encoded: Final = tuple(_json_encoded(row) for row in rows)
     for row in encoded:

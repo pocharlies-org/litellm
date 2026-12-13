@@ -204,7 +204,8 @@ class TestCreateAuditLogForUpdateWithCallbacks:
             mock_logger.async_log_audit_log_event.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_no_dispatch_when_not_premium(self, monkeypatch: pytest.MonkeyPatch):
+    async def test_dispatch_without_premium_when_enabled(self, monkeypatch: pytest.MonkeyPatch):
+        # SC-2507 (pocharlies): the audit trail of /key/block must not depend on a license.
         mock_logger = MagicMock(spec=CustomLogger)
         mock_logger.async_log_audit_log_event = AsyncMock()
         monkeypatch.setattr(litellm, "audit_log_callbacks", [mock_logger])
@@ -218,8 +219,7 @@ class TestCreateAuditLogForUpdateWithCallbacks:
             await create_audit_log_for_update(audit_log)
             await asyncio.sleep(0.1)
 
-            mock_logger.async_log_audit_log_event.assert_not_called()
-            mock_prisma.db.litellm_auditlog.create.assert_not_called()
+            mock_logger.async_log_audit_log_event.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_no_dispatch_when_store_audit_logs_false(self, monkeypatch: pytest.MonkeyPatch):
