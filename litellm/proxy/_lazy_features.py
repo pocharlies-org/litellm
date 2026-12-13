@@ -11,7 +11,6 @@ instead, so the route table is complete before the first request.
 import asyncio
 import importlib
 import os
-import re
 from collections.abc import AsyncGenerator, Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from contextlib import asynccontextmanager
@@ -19,7 +18,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from itertools import chain
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Protocol, cast  # noqa: TID251  # typed lazy-module boundary requires narrowing
+from typing import TYPE_CHECKING, Final, Protocol
 
 from starlette.routing import BaseRoute, Match
 from starlette.types import ASGIApp, Lifespan, Receive, Scope, Send
@@ -36,28 +35,11 @@ if TYPE_CHECKING:
     from fastapi import APIRouter, FastAPI
 
 
-class _RouterModule(Protocol):
-    router: "APIRouter"
-
-
 def _include_router(attr_name: str = "router") -> Callable[["FastAPI", object], None]:
     def _register(app: "FastAPI", module: object) -> None:
         app.include_router(getattr(module, attr_name))
 
     return _register
-
-
-def _include_discoverable_router(app: "FastAPI", module: object) -> None:
-    from fastapi import APIRouter
-
-    router: Final = cast(  # cast-ok: lazy import returns an object before protocol narrowing
-        _RouterModule, module
-    ).router
-    ordered_routes: Final = sorted(  # mutable-ok: FastAPI requires a list; sorting copies the source routes
-        router.routes,
-        key=lambda route: "oauth-protected-resource" not in getattr(route, "path", ""),
-    )
-    app.include_router(APIRouter(routes=ordered_routes))
 
 
 def _mount_app(prefix: str, attr_name: str = "app") -> Callable[["FastAPI", object], None]:
@@ -85,30 +67,24 @@ class LazyFeature:
     # For routes whose path has a leading parameter (e.g. /{server}/authorize)
     # — startswith can't match those, so the matcher also checks endswith.
     path_suffixes: tuple[str, ...] = ()
-    excluded_path_prefixes: tuple[str, ...] = ()
-    path_regexes: tuple[str, ...] = ()
-    matches_fn: Callable[[str], bool] | None = None
     # Keep the stub injected even after load — for mounted ASGI sub-apps
     # whose routes don't appear in the parent app's openapi spec.
     persistent_swagger_stub: bool = False
+    matcher: Callable[[str], bool] | None = None
 
     def matches(self, path: str) -> bool:
-        if any(path.startswith(prefix) for prefix in self.excluded_path_prefixes):
-            return False
-        if self.matches_fn is not None:
-            return self.matches_fn(path)
-        if any(re.fullmatch(pattern, path) for pattern in self.path_regexes):
-            return True
+        if self.matcher is not None:
+            return self.matcher(path)
         return any(path.startswith(p) for p in self.path_prefixes) or any(path.endswith(s) for s in self.path_suffixes)
 
 
-def _matches_lazymcp_transport(path: str) -> bool:
-    if "/.well-known/" in path:
-        return False
-    return re.fullmatch(r"(?:/lazymcp(?:/[^/]+)?|/toolset/[^/]+/lazymcp)/?", path) is not None
+def _with_contributions(*features: LazyFeature) -> tuple[LazyFeature, ...]:
+    from staticduo_litellm.compatibility.routes import contribute_lazy_features
+
+    return contribute_lazy_features(LazyFeature, features)
 
 
-LAZY_FEATURES: Final[tuple[LazyFeature, ...]] = (
+LAZY_FEATURES: Final[tuple[LazyFeature, ...]] = _with_contributions(
     LazyFeature(
         name="guardrails",
         module_path="litellm.proxy.guardrails.guardrail_endpoints",
@@ -180,7 +156,6 @@ LAZY_FEATURES: Final[tuple[LazyFeature, ...]] = (
         name="tools",
         module_path="litellm.proxy.management_endpoints.tool_management_endpoints",
         path_prefixes=("/v1/tool", "/tool"),
-        excluded_path_prefixes=("/toolset/",),
     ),
     LazyFeature(
         name="model_insights",
@@ -223,23 +198,14 @@ LAZY_FEATURES: Final[tuple[LazyFeature, ...]] = (
         ),
         # Catches the /{mcp_server_name}/authorize|token|register variants.
         path_suffixes=("/authorize", "/token", "/register"),
-        path_regexes=(
-            r"/lazymcp(?:/[^/]+)?/\.well-known/oauth-protected-resource",
-            r"/toolset/[^/]+/lazymcp/\.well-known/oauth-protected-resource",
-        ),
-        register_fn=_include_discoverable_router,
     ),
     LazyFeature(
+        # Also serves /.well-known/oauth-* (OAuth metadata discovery).
         # No /mcp/oauth prefix here: the mounted /mcp sub-app would
         # shadow it, and there are no actual routes there anyway.
         name="mcp_byok_oauth",
         module_path="litellm.proxy.mcp_server.byok_oauth_endpoints",
         path_prefixes=("/v1/mcp/oauth", "/.well-known/oauth-"),
-        excluded_path_prefixes=("/.well-known/oauth-protected-resource",),
-        matches_fn=lambda path: (
-            path.startswith(("/v1/mcp/oauth", "/.well-known/oauth-"))
-            and not path.startswith("/.well-known/oauth-protected-resource")
-        ),
     ),
     LazyFeature(
         name="mcp_rest",
@@ -254,12 +220,6 @@ LAZY_FEATURES: Final[tuple[LazyFeature, ...]] = (
         path_prefixes=("/mcp",),
         register_fn=_mount_app("/mcp", attr_name="app"),
         persistent_swagger_stub=True,
-    ),
-    LazyFeature(
-        name="lazymcp_routes",
-        module_path="litellm.proxy.lazymcp_routes",
-        path_prefixes=("/lazymcp",),
-        matches_fn=_matches_lazymcp_transport,
     ),
     LazyFeature(
         name="config_overrides",
@@ -318,19 +278,14 @@ LAZY_FEATURES: Final[tuple[LazyFeature, ...]] = (
         ),
     ),
     LazyFeature(
-        name="live",
-        module_path="litellm.proxy.realtime_endpoints.live",
-        path_prefixes=("/openai/v1/live/sessions", "/v1/live/sessions", "/live/sessions"),
-    ),
-    LazyFeature(
         name="realtime",
         module_path="litellm.proxy.realtime_endpoints.endpoints",
-        path_prefixes=("/openai/v1/realtime", "/v1/realtime", "/realtime", "/openai/v1/live", "/v1/live", "/live"),
+        path_prefixes=("/openai/v1/realtime", "/v1/realtime", "/realtime"),
     ),
     LazyFeature(
         name="live_sessions",
         module_path="litellm.proxy.realtime_endpoints.live_endpoints",
-        path_prefixes=("/openai/v1/live/sessions/webrtc", "/v1/live/sessions/webrtc", "/live/sessions/webrtc"),
+        path_prefixes=("/openai/v1/live", "/v1/live", "/live"),
     ),
     LazyFeature(
         name="anthropic_passthrough",
@@ -389,11 +344,6 @@ LAZY_FEATURES: Final[tuple[LazyFeature, ...]] = (
         name="vantage",
         module_path="litellm.proxy.spend_tracking.vantage_endpoints",
         path_prefixes=("/vantage",),
-    ),
-    LazyFeature(
-        name="usage_ai",
-        module_path="litellm.proxy.management_endpoints.usage_endpoints",
-        path_prefixes=("/usage/ai",),
     ),
     LazyFeature(
         name="prompts",

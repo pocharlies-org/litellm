@@ -252,3 +252,4 @@ def test_azure_embedding_prefers_deployment_entra_over_ambient_azure_api_key(
     request: Final = route.calls.last.request
     assert request.headers.get("authorization") == f"Bearer {expected_token}"
     assert "api-key" not in request.headers
+

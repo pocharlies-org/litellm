@@ -3169,6 +3169,25 @@ def test_add_team_callback_rejects_env_reference():
     assert "os.environ/" in str(exc_info.value)
 
 
+@pytest.mark.parametrize("reference", ["oidc/google/https://callbacks.example.com", "LANGFUSE_SECRET_IN_KEY_VAULT"])
+def test_key_logging_callback_vars_are_never_resolved_as_server_secrets(
+    monkeypatch: pytest.MonkeyPatch, reference: str
+) -> None:
+    """Key and team logging metadata is caller-controlled, so a value naming an OIDC audience or a secret
+    manager entry must reach the callback verbatim rather than as a server-minted credential."""
+    monkeypatch.setattr(litellm.utils, "get_secret", lambda *args, **kwargs: "server-side-secret")
+    from litellm.proxy.litellm_pre_call_utils import convert_key_logging_metadata_to_callback
+
+    settings: Final = convert_key_logging_metadata_to_callback(
+        AddTeamCallback(
+            callback_name="langfuse", callback_type="success", callback_vars={"langfuse_secret_key": reference}
+        ),
+        None,
+    )
+
+    assert settings.callback_vars == {"langfuse_secret_key": reference}
+
+
 def test_get_dynamic_logging_metadata_ignores_env_reference_from_key_metadata(
     monkeypatch,
 ):

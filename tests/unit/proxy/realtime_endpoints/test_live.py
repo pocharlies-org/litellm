@@ -303,8 +303,14 @@ def route_client(monkeypatch):
                 aliases=lambda: {},
                 access_groups=lambda **kwargs: {},
                 index=lambda _: {},
-                deployments=lambda model_name, team_id=None: (
-                    (deployment,) if model_name in ("voice", "voice-group") else ()
+                deployments=lambda model_name=None, team_id=None, source="group": tuple(
+                    {
+                        "model_name": group,
+                        "litellm_params": {"model": "openai/gpt-live", "api_key": "upstream-key"},
+                        "model_info": {"id": "deployment-a"},
+                    }
+                    for group in ("voice", "voice-group")
+                    if model_name in (None, group)
                 ),
                 has_deployment=lambda _model_id: False,
                 deployment=lambda model_id: (
@@ -1124,6 +1130,7 @@ def test_primary_websocket_routes_configured_azure_alias_to_selected_resource(mo
     )
     router: Final = litellm.Router(model_list=list(models))
     pick: Final = AsyncMock(side_effect=models)
+    monkeypatch.delitem(vars(litellm), "_arealtime", raising=False)
     monkeypatch.setattr(router, "select", pick)
     monkeypatch.setattr(proxy_server, "llm_router", router)
     monkeypatch.setattr(proxy_server, "llm_model_list", list(models))

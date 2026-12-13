@@ -5682,7 +5682,8 @@ async def test_ProxyConfig__update_config_from_db_does_not_log_general_settings_
     from litellm._logging import verbose_proxy_logger
 
     monkeypatch.setattr(_logging_module, "_ENABLE_SECRET_REDACTION", False)
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "")
+    monkeypatch.delenv("DATABASE_URL")
 
     def _fake_decrypt_value_helper(value, key, **_kwargs):
         return value

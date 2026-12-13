@@ -11,7 +11,7 @@ from litellm.mcp_client.client import MCPClient
 client = MCPClient(server_url="https://mcp.example.com/mcp")
 ```
 
-`litellm.mcp_client` is a deprecated alias of `litellm.mcp_client` that warns on import. Core `import litellm` works without the MCP extra. Importing the MCP client without its MCP or HTTPX2 dependency raises an error with this installation command
+`litellm.experimental_mcp_client` is a deprecated alias of `litellm.mcp_client` that warns on import. Core `import litellm` works without the MCP extra. Importing the MCP client without its MCP or HTTPX2 dependency raises an error with this installation command
 
 ## MCP Python SDK compatibility
 

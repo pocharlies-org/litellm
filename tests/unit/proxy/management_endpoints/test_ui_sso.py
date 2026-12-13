@@ -4,7 +4,6 @@ import logging
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import ExitStack, asynccontextmanager
-from http.cookies import SimpleCookie
 from types import SimpleNamespace
 from typing import Final
 from urllib.parse import parse_qs, urlparse
@@ -45,7 +44,6 @@ from litellm.proxy.management_endpoints.ui_sso import (
     _setup_team_mappings,
     _sync_user_role_from_jwt_role_map,
     cli_sso_callback,
-    google_login,
     insert_sso_user,
     normalize_email,
     process_sso_jwt_access_token,
@@ -10882,48 +10880,6 @@ def _make_http_request() -> Request:
     return request
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("public_ui_url", "expected_login_url"),
-    (
-        ("https://ui.example.com/", "https://ui.example.com/ui/login?resume=1"),
-        (None, "https://backend.example.com/ui/login"),
-    ),
-    ids=("split_hosts", "monolith"),
-)
-async def test_no_sso_mcp_sign_in_preserves_the_backend_return_path(
-    monkeypatch: pytest.MonkeyPatch, public_ui_url: str | None, expected_login_url: str
-) -> None:
-    from litellm.proxy import proxy_server
-
-    for name in _SSO_PROVIDER_ENV_VARS:
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("PROXY_BASE_URL", "https://backend.example.com")
-    if public_ui_url is None:
-        monkeypatch.delenv("LITELLM_UI_PUBLIC_URL", raising=False)
-    else:
-        monkeypatch.setenv("LITELLM_UI_PUBLIC_URL", public_ui_url)
-    monkeypatch.setattr(proxy_server, "master_key", MASTER_KEY)
-    monkeypatch.setattr(proxy_server, "prisma_client", object())
-    monkeypatch.setattr(proxy_server, "user_custom_ui_sso_sign_in_handler", None)
-    return_to: Final = "/mcp/authorize?client_id=llm_dcrc_abc"
-    request: Final = _make_https_request()
-    request.base_url = "https://backend.example.com/"
-    request.headers = {"origin": "https://untrusted.example", "x-forwarded-host": "untrusted.example"}
-    request.cookies = {}
-
-    response: Final = await google_login(request=request, return_to=return_to)
-
-    assert (response.status_code, response.headers["location"]) == (303, expected_login_url)
-    cookies: Final = SimpleCookie()
-    for cookie in response.headers.getlist("set-cookie"):
-        cookies.load(cookie)
-    return_cookie: Final = cookies["litellm_cp_return_to"]
-    assert return_cookie["httponly"] and not return_cookie["domain"]
-    request.cookies = {"litellm_cp_return_to": return_cookie.value}
-    assert read_return_to_cookie(request) == return_to
-
-
 class TestPersistReturnToCookieSharedHelper:
     """The single shared return_to helper used by EVERY sign-in branch (SSO / Okta / generic AND the
     username/password form). It must be best-effort and NEVER raise — a bad return_to can never block
@@ -11567,43 +11523,6 @@ async def test_cli_login_on_a_password_login_proxy_sends_a_session_that_must_res
     location: Final = urlparse(response.headers["location"])
     assert f"{location.scheme}://{location.netloc}{location.path}" == "http://localhost:4000/ui/change-password/"
     assert parse_qs(location.query)["redirect_to"] == [f"/sso/key/generate?source=litellm-cli&key={_CLI_LOGIN_ID}"]
-    assert _stored_cli_flow(cli_cache)["sso_complete"] is False
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("needs_reset", [False, True])
-async def test_cli_password_login_keeps_the_return_on_the_backend_for_split_hosts(
-    monkeypatch: pytest.MonkeyPatch, needs_reset: bool
-) -> None:
-    monkeypatch.setenv("LITELLM_UI_PUBLIC_URL", "http://dashboard.local:4001/")
-    cli_cache: Final = _cli_flow_cache()
-    session_key: Final = (
-        UserAPIKeyAuth(
-            user_id="u-invited",
-            expires="2099-01-01T00:00:00+00:00",
-            metadata={"password_reset_required": True},
-        )
-        if needs_reset
-        else None
-    )
-    response: Final = await _cli_sign_in_on_a_proxy_without_sso(
-        cli_cache=cli_cache,
-        cookies={"token": _dashboard_session_cookie("u-invited")} if needs_reset else {},
-        session_key=session_key,
-    )
-
-    assert response.status_code == 303
-    expected_page: Final = "/ui/change-password/" if needs_reset else "/ui/login?resume=1"
-    assert response.headers["location"] == f"http://dashboard.local:4001{expected_page}"
-    cookies: Final = SimpleCookie()
-    for cookie in response.headers.getlist("set-cookie"):
-        cookies.load(cookie)
-    return_cookie: Final = cookies["litellm_cp_return_to"]
-    assert return_cookie["httponly"] and not return_cookie["domain"]
-    request: Final = _make_http_request()
-    request.cookies = {"litellm_cp_return_to": return_cookie.value}
-    with patch("litellm.proxy.proxy_server.master_key", MASTER_KEY):
-        assert read_return_to_cookie(request) == f"/sso/key/generate?source=litellm-cli&key={_CLI_LOGIN_ID}"
     assert _stored_cli_flow(cli_cache)["sso_complete"] is False
 
 

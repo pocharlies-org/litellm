@@ -1,6 +1,5 @@
 from collections.abc import Mapping
 from functools import reduce
-from itertools import chain
 from types import MappingProxyType
 from typing import Final
 
@@ -93,7 +92,7 @@ def _rate_values(value: object) -> tuple[object, ...]:
 
 
 def _expand_rate_values(values: tuple[object, ...], _depth: int) -> tuple[object, ...]:
-    return tuple(chain.from_iterable(_rate_values(value) for value in values))
+    return tuple(nested for value in values for nested in _rate_values(value))
 
 
 def _is_positive_number(value: object) -> bool:

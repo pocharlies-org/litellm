@@ -70,6 +70,7 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
 )
+from staticduo_litellm.compatibility.mcp_events import notify_lazymcp_oauth_changed, notify_lazymcp_toolset_changed
 from typing_extensions import ReadOnly, Self, assert_never
 
 import litellm
@@ -3157,7 +3158,7 @@ class MCPServerManager:
                 # oauth specific fields
                 client_id=server_config.get("client_id", None),
                 client_secret=server_config.get("client_secret", None),
-                oauth2_flow=self._explicit_oauth2_flow(server_config.get("oauth2_flow", None)),
+                oauth2_flow=self._explicit_oauth2_flow(config_oauth2_flow),
                 scopes=resolved_scopes,
                 configured_scopes=tuple(configured_scopes) if configured_scopes else None,
                 issuer=effective_issuer,
@@ -3351,7 +3352,8 @@ class MCPServerManager:
             # Add any static headers from server config.
             #
             # Note: `extra_headers` on MCPServer is a List[str] of header names to forward
-            # from the client request (not available in this OpenAPI tool generation step).
+            # from each client MCP request; values are applied at call time via
+            # `_request_extra_headers` in server.py (not baked in here).
             # `static_headers` is a dict of concrete headers to always send.
             headers = (
                 merge_mcp_headers(
@@ -3879,7 +3881,8 @@ class MCPServerManager:
                 server=server,
                 base_url=server.url or "",
             )
-            self.initialize_tool_name_to_mcp_server_name_mapping()
+            if initialize_mapping:
+                self.initialize_tool_name_to_mcp_server_name_mapping()
 
     async def add_server(self, mcp_server: LiteLLM_MCPServerTable):
         # The runtime registry is the allowlist for tool calls and health
@@ -4336,15 +4339,7 @@ class MCPServerManager:
                 ]
             for k in keys_to_remove:
                 in_mem.delete_cache(k)
-            try:
-                from staticduo_litellm.compatibility.mcp import invalidate_lazymcp_cache
-
-                invalidate_lazymcp_cache()
-            except (ImportError, RuntimeError) as lazy_exc:
-                verbose_logger.debug(
-                    "invalidate_toolset_cache: failed to evict LazyMCP entries: %s",
-                    lazy_exc,
-                )
+            notify_lazymcp_toolset_changed()
         except Exception as e:
             verbose_logger.warning("invalidate_toolset_cache: failed to evict in-memory entries: %s", e)
 
@@ -4832,25 +4827,6 @@ class MCPServerManager:
         protocol_version_override: MCPUpstreamProtocol | None = None,
         for_tool_listing: bool = False,
     ) -> MCPClient:
-        """
-        Create an MCPClient instance for the given server.
-
-        Auth resolution (single place for all auth logic):
-        1. ``mcp_auth_header`` — per-request/per-user override
-        2. OAuth2 client_credentials token — auto-fetched and cached
-        3. ``server.authentication_token`` — static token from config/DB
-
-        Args:
-            server: The server configuration.
-            mcp_auth_header: Optional per-request auth override.
-            extra_headers: Additional headers to forward.
-            stdio_env: Environment variables for stdio transport.
-            subject_token: Optional user JWT for token exchange (OBO) flow.
-            user_api_key_auth: Optional auth context for sampling callbacks.
-
-        Returns:
-            Configured MCP client instance.
-        """
         self.catalog.assert_current(server)
         record_auth_resolution(server.server_id, AuthResolution.unresolved)
         resolved_server: Final = await self.ensure_oauth_metadata_discovered(server)
@@ -7676,12 +7652,7 @@ class MCPServerManager:
             verbose_logger.warning(
                 "Failed to drop legacy cached MCP OAuth token for user=%s server=%s: %s", user_id, server_id, exc
             )
-        try:
-            from staticduo_litellm.compatibility.mcp import invalidate_lazymcp_cache
-
-            invalidate_lazymcp_cache()
-        except Exception as exc:  # noqa: BLE001 - catalog cache TTL remains the backstop
-            verbose_logger.warning("Failed to invalidate LazyMCP catalog after MCP OAuth update: %s", exc)
+        notify_lazymcp_oauth_changed()
 
     async def _resolve_oauth2_headers_for_tool_call(
         self,

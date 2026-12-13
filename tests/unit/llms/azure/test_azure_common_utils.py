@@ -3669,3 +3669,4 @@ def test_base_validate_azure_environment_explicit_api_key_wins_over_deployment_e
     )
 
     assert headers == {"api-key": "explicit-deployment-key"}
+

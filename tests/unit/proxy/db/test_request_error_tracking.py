@@ -482,3 +482,4 @@ async def test_request_error_buffer_clears_gauge_on_drain_and_idle_refresh(
     await worker.push({})
     await asyncio.sleep(0)
     assert redis_cache.async_llen.await_count == 1
+

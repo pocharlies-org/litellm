@@ -113,3 +113,9 @@ def test_reports_failure_without_raising(scratch_schema, monkeypatch):
 
     assert ProxyExtrasDBManager.apply_replica_identity_full_if_requested() is False
     assert _replica_identities(scratch_schema)["LiteLLM_ScratchTable"] == "d"
+
+
+
+
+
+

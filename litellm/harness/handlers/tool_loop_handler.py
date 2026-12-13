@@ -92,7 +92,7 @@ def _normalize_tool_call(
 def _parse_arguments(raw: str) -> tuple[dict[str, object], str | None]:  # mutable-ok: event input uses a dict
     text: Final = raw.strip()
     try:
-        raw_decoded: Final[object] = _JSON_DECODER.raw_decode(text)
+        raw_decoded: object = _JSON_DECODER.raw_decode(text)
     except json.JSONDecodeError as error:
         return {}, f"{type(error).__name__}: {error}"
     parsed, end = _RAW_DECODE_ADAPTER.validate_python(raw_decoded)

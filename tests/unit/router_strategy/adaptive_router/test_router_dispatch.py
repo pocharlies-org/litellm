@@ -475,3 +475,5 @@ def test_finalize_prunes_stale_adaptive_router_hooks_from_callbacks():
                 litellm.callbacks.remove(cb)
         for cb in pre_hooks:
             litellm.callbacks.append(cb)
+
+

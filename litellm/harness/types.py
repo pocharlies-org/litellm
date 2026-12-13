@@ -7,18 +7,18 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Final, Literal, TypeAlias
+from typing import Final, Literal
 
 from pydantic import BaseModel, TypeAdapter
 
 from litellm.harness.errors import StateIncompatible
 from litellm.litellm_core_utils.core_helpers import int_of, subscript
 
-StopReason: TypeAlias = Literal["done", "max_turns", "timeout", "cancelled", "runtime_error"]
-PermissionMode: TypeAlias = Literal["read-only", "ask", "edit", "full"]
-FileChangeKind: TypeAlias = Literal["created", "modified", "deleted"]
+StopReason = Literal["done", "max_turns", "timeout", "cancelled", "runtime_error"]
+PermissionMode = Literal["read-only", "ask", "edit", "full"]
+FileChangeKind = Literal["created", "modified", "deleted"]
 
-STATE_VERSION: Final = 1
+STATE_VERSION = 1
 
 _DECODED_JSON: Final = TypeAdapter(object)
 
@@ -40,7 +40,7 @@ def require_harness(harness: object) -> Harness:
         return harness
     hint = ""
     if isinstance(harness, str):
-        normalized: Final = harness.strip().lower().replace("-", "_")
+        normalized = harness.strip().lower().replace("-", "_")
         for member in Harness:
             if normalized in (member.value, member.name.lower()):
                 hint = f" Did you mean Harness.{member.name}?"
@@ -127,7 +127,7 @@ class Approval:
     def _resolve(self, allowed: bool, reason: str) -> None:
         if self._decision.done():
             return
-        loop: Final = self._decision.get_loop()
+        loop = self._decision.get_loop()
         loop.call_soon_threadsafe(self._set_result, allowed, reason)
 
     def _set_result(self, allowed: bool, reason: str) -> None:
@@ -164,7 +164,7 @@ class Done:
         return self.result.stop_reason
 
 
-Event: TypeAlias = Text | Reasoning | ToolCall | ToolResult | FileChange | Compaction | Approval | Done
+Event = Text | Reasoning | ToolCall | ToolResult | FileChange | Compaction | Approval | Done
 
 
 @dataclass(frozen=True)
@@ -203,10 +203,10 @@ class State:
     @classmethod
     def loads(cls, data: bytes) -> State:
         try:
-            raw: Final = json.loads(data.decode("utf-8"))
+            raw = json.loads(data.decode("utf-8"))
             decoded: Final = _DECODED_JSON.validate_python(raw)
-            harness: Final = Harness(subscript(decoded, "harness"))
-            version: Final = int_of(subscript(decoded, "version"))
+            harness = Harness(subscript(decoded, "harness"))
+            version = int_of(subscript(decoded, "version"))
         except (ValueError, KeyError, TypeError, UnicodeDecodeError) as e:
             raise StateIncompatible(f"Unreadable harness state: {e}") from e
         if version != STATE_VERSION:

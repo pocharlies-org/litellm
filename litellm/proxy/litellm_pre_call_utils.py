@@ -1516,13 +1516,7 @@ def convert_key_logging_metadata_to_callback(
             continue
         if team_callback_settings_obj.callback_vars is None:
             team_callback_settings_obj.callback_vars = {}
-        team_callback_settings_obj.callback_vars[  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            var
-        ] = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            str(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                litellm.utils.get_secret(value, default_value=value) or value
-            )
-        )
+        team_callback_settings_obj.callback_vars[var] = str(value)
 
     return team_callback_settings_obj
 

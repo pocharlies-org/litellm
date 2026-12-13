@@ -66,9 +66,26 @@ def test_version_mismatch_rejected(core, extension):
 @pytest.mark.parametrize(
     "core",
     [
-        "1.106.0", "1.106.99", "1.107.0", "1.107.99", "1.108.0", "1.108.99",
-        "1.109.0", "1.109.99", "1.110.0", "1.110.99", "1.111.0", "1.111.99",
-        "1.112.0", "1.112.99", "1.113.0", "1.113.99", "1.114.0", "1.114.99", "1.115.0", "1.115.99",
+        "1.106.0",
+        "1.106.99",
+        "1.107.0",
+        "1.107.99",
+        "1.108.0",
+        "1.108.99",
+        "1.109.0",
+        "1.109.99",
+        "1.110.0",
+        "1.110.99",
+        "1.111.0",
+        "1.111.99",
+        "1.112.0",
+        "1.112.99",
+        "1.113.0",
+        "1.113.99",
+        "1.114.0",
+        "1.114.99",
+        "1.115.0",
+        "1.115.99",
     ],
 )
 def test_reviewed_minor_and_patch_releases_allowed(core):
@@ -210,6 +227,9 @@ def test_required_runtime_module_missing(tmp_path):
         "call_mcp_tool",
         "catalog_operation",
         "MCPServerManager.resolve_toolset_tool_permissions",
+        "initialize_session_managers",
+        "ResponsesAPIStreamingIterator._close_after_cut",
+        "ManagedResponsesWebSocketHandler._process_response_create",
     ],
 )
 def test_critical_interface_missing_rejected(symbol):
@@ -225,6 +245,22 @@ def test_critical_interface_missing_rejected(symbol):
         )
 
     with pytest.raises(CompatibilityError, match="Missing core interface"):
+        check_interfaces(manifest, read)
+
+
+def test_interface_under_a_module_level_guard_is_checked_for_signature_drift():
+    manifest = load_manifest()
+    target = next(item for item in manifest.interfaces if item.symbol == "extract_mcp_auth_context")
+
+    def read(path):
+        source = (ROOT / path).read_bytes()
+        return (
+            source.replace(b"async def extract_mcp_auth_context(", b"async def extract_mcp_auth_context(extra, ")
+            if path == target.path
+            else source
+        )
+
+    with pytest.raises(CompatibilityError, match="Core interface signature changed: extract_mcp_auth_context"):
         check_interfaces(manifest, read)
 
 
@@ -379,7 +415,9 @@ def test_baker_rejects_installed_source_and_catalog_drift(tmp_path, monkeypatch)
     paths = []
     for name in inventory:
         path = metadata.PackagePath(name)
-        path.dist = SimpleNamespace(locate_file=lambda item: ROOT / "litellm/extensions/staticduo-litellm/src" / str(item))
+        path.dist = SimpleNamespace(
+            locate_file=lambda item: ROOT / "litellm/extensions/staticduo-litellm/src" / str(item)
+        )
         paths.append(path)
     monkeypatch.setattr(contracts.metadata, "files", lambda name: paths)
     monkeypatch.setattr(

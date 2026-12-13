@@ -136,7 +136,7 @@ async def adecisions(
     videos: DecisionsVideoClips | None = None,
     prompt_cache_key: str | None = None,
     prompt_cache_options: DecisionsPromptCacheOptions | None = None,
-    **kwargs: object,  # kwargs-ok: public SDK forwards caller metadata and @client-injected logging/call-id parameters
+    **kwargs: object,
 ) -> OpenAIDecisionResponse | DecisionsResponse:
     call: Final = await asyncio.to_thread(
         partial(
@@ -175,7 +175,7 @@ def decisions(
     videos: DecisionsVideoClips | None = None,
     prompt_cache_key: str | None = None,
     prompt_cache_options: DecisionsPromptCacheOptions | None = None,
-    **kwargs: object,  # kwargs-ok: public SDK forwards caller metadata and @client-injected logging/call-id parameters
+    **kwargs: object,
 ) -> OpenAIDecisionResponse | DecisionsResponse:
     call: Final = _prepare_decisions_call(
         model=model,

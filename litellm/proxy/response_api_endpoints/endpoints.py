@@ -81,7 +81,6 @@ from litellm.proxy.auth.user_api_key_auth import (
 )
 from litellm.proxy.common_request_processing import (
     RESPONSES_SSE_FRAMING,
-    CodexCapacityProxyException,
     ProxyBaseLLMRequestProcessing,
     cost_headers,
     create_response,
@@ -103,6 +102,7 @@ from litellm.proxy.common_utils.openai_error_payload import (
     openai_error_type_for_status,
     with_litellm_call_id,
 )
+from litellm.proxy.common_utils.provider_error_dispatch import StreamsResponsesSseError
 from litellm.proxy.common_utils.token_count_log import answered_with_litellm_call_id, rejected_token_count
 from litellm.proxy.common_utils.token_count_settings import count_source_fields
 from litellm.proxy.hooks.proxy_track_cost_callback import ProxyDBLogger
@@ -648,10 +648,10 @@ async def responses_api(
                 proxy_logging_obj=proxy_logging_obj,
                 version=version,
             )
-        except CodexCapacityProxyException as capacity:
+        except ProxyException as proxy_error:
             request_data: Final = cast(Mapping[str, object], data)  # cast-ok: read_request_body returns str-keyed data
-            if request_data.get("stream") is True:
-                return capacity.as_stream()
+            if isinstance(proxy_error, StreamsResponsesSseError) and request_data.get("stream") is True:
+                return proxy_error.responses_sse_response()
             raise
 
 

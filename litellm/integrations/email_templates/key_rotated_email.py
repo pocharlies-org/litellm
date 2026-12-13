@@ -7,7 +7,7 @@ from typing import Final
 KEY_ROTATED_MESSAGE: Final = """                <p><strong>Your LiteLLM API key has been rotated</strong> as part of our ongoing commitment to security best practices.</p>"""
 
 KEY_ROTATED_INSTRUCTIONS: Final = """            <p>Update your applications and systems with the new API key. Here's an example:</p>
-
+            
             <div class="code-block">
 <span class="code-keyword">import</span> openai<br>
 <br>
@@ -26,9 +26,9 @@ response = client.chat.completions.create(<br>
 &nbsp;&nbsp;]<br>
 )
             </div>
-
+            
             <div class="separator"></div>
-
+            
             <h2>Security Best Practices</h2>
             <p style="margin-bottom: 12px;">To keep your API key secure:</p>
             <ul style="margin: 0; padding-left: 20px; color: #333333;">
@@ -37,7 +37,7 @@ response = client.chat.completions.create(<br>
                 <li style="margin-bottom: 8px;">Monitor your API usage regularly for any unusual activity</li>
                 <li style="margin-bottom: 8px;">Rotate your keys periodically as a security best practice</li>
             </ul>
-
+            
             <a href="https://docs.litellm.ai/docs/proxy/user_keys" class="btn" style="color: #ffffff;">View Documentation</a>"""
 
 KEY_ROTATED_EMAIL_TEMPLATE: Final = """
@@ -200,26 +200,26 @@ KEY_ROTATED_EMAIL_TEMPLATE: Final = """
             <div class="greeting">
                 <p>Hi {recipient_email},</p>
             </div>
-
+            
             <div class="message">
 {message}
                 <p style="margin-top: 16px;">Your previous API key has been deactivated and will no longer work. Please update your applications with the new key below.</p>
             </div>
-
+            
             <div class="key-container">
                 <div class="key-label">Your New API Key</div>
                 <div class="key">{key_token}</div>
             </div>
-
+            
             <div class="budget-info">
                 <p style="margin: 0;"><strong>Monthly Budget:</strong> {key_budget}</p>
             </div>
-
+            
             <h2>Action Required</h2>
 {instructions}
-
+            
             <div class="separator"></div>
-
+            
             <h2>Need Help?</h2>
             <p>If you have any questions or need assistance updating your systems, please contact us at {email_support_contact}.</p>
         </div>

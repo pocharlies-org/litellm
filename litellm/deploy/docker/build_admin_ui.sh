@@ -3,7 +3,7 @@
 # # try except this script
 # set -e
 
-# print current dir
+# print current dir 
 echo
 pwd
 

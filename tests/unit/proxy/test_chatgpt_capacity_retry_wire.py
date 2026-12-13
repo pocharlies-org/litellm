@@ -137,6 +137,18 @@ def test_exhausted_capacity_is_a_terminal_sse_error_even_with_fallback_configure
     _assert_same_deployment_replayed(rig.upstream)
 
 
+def test_exhausted_capacity_is_an_overloaded_503_for_a_non_streaming_request(rig: _Rig) -> None:
+    rig.upstream.configure_mock(side_effect=(_overloaded(), _overloaded(), _completed()))
+    response: Final = rig.client.post("/v1/responses", json={"model": "codex", "input": "hello"})
+    assert response.status_code == 503, response.text
+    assert response.headers["content-type"].startswith("application/json"), response.headers
+    error: Final = _OBJECT.validate_python(_OBJECT.validate_json(response.content)["error"])
+    assert error["code"] == _CAPACITY_CODE
+    assert error["type"] == "service_unavailable_error"
+    assert "Selected model is at capacity" in str(error["message"])
+    _assert_same_deployment_replayed(rig.upstream)
+
+
 def test_capacity_recovers_on_the_original_deployment_before_fallback(rig: _Rig) -> None:
     rig.upstream.configure_mock(side_effect=(_overloaded(), _completed()))
     response: Final = rig.client.post("/v1/responses", json={"model": "codex", "input": "hello", "stream": True})

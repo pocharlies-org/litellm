@@ -749,25 +749,6 @@ def log_caller_request(kwargs: Mapping[str, object], caller_request: object) -> 
         logging_obj.update_messages([_logged_request_message(caller_request)])
 
 
-def _checked_caller_ir_request(
-    ir_request: DecisionsIRRequest,
-    drops_params: bool,
-    model: str,
-    provider: str,
-) -> DecisionsIRRequest:
-    result: Final = _without_malformed_images(ir_request, drops_params)
-    if isinstance(result, _MalformedImages):
-        raise litellm.BadRequestError(
-            message=(
-                f"Invalid Decisions request: {result.count} input_image part(s) have an image_url that is "
-                "neither a data:image/...;base64, URL nor an http(s) URL"
-            ),
-            model=model,
-            llm_provider=provider,
-        )
-    return result
-
-
 def _config_for_shape(provider_config: BaseDecisionsConfig, fields: RequestFields) -> BaseDecisionsConfig:
     match fields:
         case SystemOneRequestFields():
@@ -846,14 +827,21 @@ def prepare_call(
             llm_provider=provider,
         )
 
-    caller_ir_request: Final = _checked_caller_ir_request(
+    caller_ir_request: Final = _without_malformed_images(
         _without_unsupported_breakpoints(
             _ir_request(request, request_safety_identifier, _caller_drops_params(kwargs)), provider_config
         ),
         _drops_params(kwargs),
-        model,
-        provider,
     )
+    if isinstance(caller_ir_request, _MalformedImages):
+        raise litellm.BadRequestError(
+            message=(
+                f"Invalid Decisions request: {caller_ir_request.count} input_image part(s) have an image_url that is "
+                "neither a data:image/...;base64, URL nor an http(s) URL"
+            ),
+            model=model,
+            llm_provider=provider,
+        )
     ir_request: Final = _provider_ir_request(
         caller_ir_request, provider_config=provider_config, headers=headers, support=support, kwargs=kwargs
     )

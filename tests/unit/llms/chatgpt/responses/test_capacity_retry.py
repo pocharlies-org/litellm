@@ -399,3 +399,21 @@ async def test_concurrency_limit_rejects_extra_waiter_and_cancellation_releases_
         result: Final = await _request(client, stream=False, session="after-cancel")
     assert isinstance(result, ResponsesAPIResponse)
     assert result.output_text == "Recovered"
+
+
+@pytest.mark.asyncio
+async def test_a_non_capacity_stream_error_still_falls_back_when_retry_is_enabled() -> None:
+    server_error: Final = {
+        "type": "error",
+        "error": {"type": "server_error", "code": "server_error", "message": "boom"},
+    }
+    upstream: Final = Mock(side_effect=[_sse(_created("resp_busy"), server_error)])
+    async with _client(upstream) as client:
+        result: Final = await _request(client, stream=True)
+        assert isinstance(result, BaseResponsesAPIStreamingIterator)
+        first: Final = await anext(result)
+        assert first.type == "response.created"
+        with pytest.raises(MidStreamFallbackError, match="boom") as failure:
+            await anext(result)
+    assert not isinstance(failure.value.original_exception, CodexCapacityError)
+    assert upstream.call_count == 1

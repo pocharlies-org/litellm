@@ -70,7 +70,9 @@ def _config(directory: Path, token_url: str) -> Path:
 
 def _scrubbed() -> tuple[str, ...]:
     return tuple(
-        name for name in os.environ if name.upper() in _PROXY_VARIABLES or name.upper().startswith(_SCRUBBED_PREFIXES)
+        name
+        for name in os.environ
+        if name.upper() in _PROXY_VARIABLES or name.upper().startswith(_SCRUBBED_PREFIXES)
     )
 
 

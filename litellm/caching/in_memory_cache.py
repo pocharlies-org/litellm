@@ -171,7 +171,10 @@ class InMemoryCache(BaseCache):
         Check if ttl is set for a key
         """
         ttl_time: Final = self.ttl_dict.get(key)
-        return ttl_time is None or ttl_time < self._clock()
+        if ttl_time is None or ttl_time < self._clock():  # if ttl is not set, allow override
+            return True
+        else:
+            return False
 
     def set_cache(self, key: str, value: object, **kwargs):
         # Handle the edge case where max_size_in_memory is 0

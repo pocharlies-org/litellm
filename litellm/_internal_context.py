@@ -123,20 +123,14 @@ def with_service_target(
             )
 
             @wraps(fn)
-            async def run_async(
-                *args: _P.args,
-                **kwargs: _P.kwargs,  # kwargs-ok: ParamSpec preserves the decorated function's keyword contract
-            ) -> object:
+            async def run_async(*args: _P.args, **kwargs: _P.kwargs) -> object:
                 with service_target(call_target()):
                     return await awaitable_fn(*args, **kwargs)
 
             return cast("Callable[_P, _R]", run_async)  # cast-ok: same coroutine-returning signature as ``fn``
 
         @wraps(fn)
-        def run(
-            *args: _P.args,
-            **kwargs: _P.kwargs,  # kwargs-ok: ParamSpec preserves the decorated function's keyword contract
-        ) -> _R:
+        def run(*args: _P.args, **kwargs: _P.kwargs) -> _R:
             with service_target(call_target()):
                 return fn(*args, **kwargs)
 

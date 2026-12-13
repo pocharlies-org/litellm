@@ -5,7 +5,6 @@ import smtplib
 import traceback
 from collections.abc import Mapping
 from typing import Final
-from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -22,17 +21,17 @@ from litellm.proxy.utils import (
     PrismaClient,
     ProxyLogging,
     _failure_fields_to_lift,
-    get_custom_url,
     handle_exception_on_proxy,
-    join_paths,
 )
 from litellm.router_utils.fallback_event_handlers import carry_superseded_attempt_usage
 from litellm.types.guardrails import GuardrailEventHooks
 
 
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from tests.unit.proxy.router_entry_point_stubs import route_entry_points_to_stubs
 
+from litellm.proxy.utils import get_custom_url, join_paths
 
 
 def test_get_custom_url(monkeypatch):
@@ -3198,7 +3197,7 @@ def test_a_request_with_nothing_in_it_counts_zero():
 
 
 def test_a_failed_dispatch_is_estimated_as_input_only():
-    from litellm.proxy.utils import _estimate_dispatched_failure_usage, count_request_input_tokens
+    from litellm.proxy.utils import count_request_input_tokens, _estimate_dispatched_failure_usage
 
     usage = _estimate_dispatched_failure_usage(FAILURE_USAGE_MODEL, ONE_USER_MESSAGE, None)
 
@@ -5026,13 +5025,12 @@ async def test_queued_stale_attempt_dispatch_does_not_publish_over_current_attem
 @pytest.mark.asyncio
 @pytest.mark.parametrize("queued_start", [False, True], ids=["running-start", "queued-start"])
 async def test_dropped_stream_failure_does_not_overwrite_newer_terminal_payload(queued_start: bool) -> None:
-    from pydantic import TypeAdapter
-
     from litellm.exceptions import MidStreamFallbackError
     from litellm.litellm_core_utils.get_litellm_params import get_litellm_params
     from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
     from litellm.proxy.spend_tracking.spend_tracking_utils import get_logging_payload
     from litellm.types.utils import Delta, ModelResponseStream, StandardLoggingPayload, StreamingChoices, Usage
+    from pydantic import TypeAdapter
 
     request_start: Final = real_datetime.datetime(2026, 1, 1)
     model: Final = "deployment-model"
@@ -5758,90 +5756,6 @@ async def test_proxy_only_error_5xx_keeps_traceback_and_runs_sync_callbacks(monk
     assert "test_proxy_utils" in captured["async_traceback"]
 
 
-def test_create_model_info_response_resolves_alias_to_deployment_model():
-    """A public model name that is not itself a cost-map key must not be resolved through
-    the fallback-generalization rules: `bedrock-claude-opus-5` matches the generic
-    claude-family baseline (200k/64k) by substring, while the deployment it fronts really
-    accepts 1M/128k. Regression for the /v1/models alias resolution introduced in v1.94.0."""
-    from litellm import Router
-
-    saved_model_cost = dict(litellm.model_cost)
-    try:
-        router = Router(
-            model_list=[
-                {
-                    "model_name": "bedrock-claude-opus-5",
-                    "litellm_params": {
-                        "custom_llm_provider": "bedrock",
-                        "model": "bedrock/eu.anthropic.claude-opus-5",
-                    },
-                    "model_info": {"base_model": "eu.anthropic.claude-opus-5"},
-                }
-            ]
-        )
-
-        response = create_model_info_response(model_id="bedrock-claude-opus-5", provider="openai", llm_router=router)
-    finally:
-        litellm.model_cost.clear()
-        litellm.model_cost.update(saved_model_cost)
-
-    assert response["max_input_tokens"] == 1000000
-    assert response["max_output_tokens"] == 128000
-
-
-def test_create_model_info_response_keeps_exact_alias_over_generalized_deployment_model():
-    """Mirror of the alias bug: when the deployment points at a custom backend name that
-    only matches a generalization rule, the listed name's exact cost-map entry is the
-    better answer and must win."""
-    from litellm import Router
-
-    saved_model_cost = dict(litellm.model_cost)
-    try:
-        router = Router(
-            model_list=[
-                {
-                    "model_name": "claude-opus-5",
-                    "litellm_params": {
-                        "custom_llm_provider": "bedrock",
-                        "model": "bedrock/my-claude-opus-5-provisioned",
-                    },
-                }
-            ]
-        )
-
-        response = create_model_info_response(model_id="claude-opus-5", provider="openai", llm_router=router)
-    finally:
-        litellm.model_cost.clear()
-        litellm.model_cost.update(saved_model_cost)
-
-    assert response["max_input_tokens"] == 1000000
-
-
-def test_create_model_info_response_falls_back_to_alias_for_opaque_deployment_name():
-    """An Azure deployment named after the resource rather than the model has no cost-map
-    entry; the listed name still does, and must keep answering."""
-    from litellm import Router
-
-    saved_model_cost = dict(litellm.model_cost)
-    try:
-        router = Router(
-            model_list=[
-                {
-                    "model_name": "gpt-4o",
-                    "litellm_params": {"model": "azure/my-gpt4o-deployment"},
-                }
-            ]
-        )
-
-        response = create_model_info_response(model_id="gpt-4o", provider="openai", llm_router=router)
-    finally:
-        litellm.model_cost.clear()
-        litellm.model_cost.update(saved_model_cost)
-
-    assert response["max_input_tokens"] == 128000
-    assert response["max_output_tokens"] == 16384
-
-
 def test_create_model_info_response_resolves_mode_through_deployment_model():
     """`mode` is derived from the same lookup, so an aliased embedding deployment
     currently reports no mode at all; it must report `embedding`."""
@@ -5984,144 +5898,6 @@ async def test_post_call_failure_hook_redacts_traceback_before_callbacks(monkeyp
     assert "REDACTED" in recorder.received_traceback
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("limiter_version", [1, 3])
-@pytest.mark.parametrize("limit", ["rpm_limit", "max_parallel_requests"])
-async def test_internal_realtime_observer_preserves_quota_and_custom_hooks(monkeypatch, limiter_version, limit):
-    import asyncio
-    from datetime import datetime
-
-    from litellm.caching.caching import DualCache
-    from litellm.integrations.custom_logger import CustomLogger
-    from litellm.integrations.custom_logger_v2 import CustomLoggerV2, on
-    from litellm.integrations.custom_logger_v2 import Hook as V2Hook
-    from litellm.proxy._types import UserAPIKeyAuth
-    from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
-    from litellm.proxy.hooks.parallel_request_limiter import _PROXY_MaxParallelRequestsHandler
-    from litellm.proxy.hooks.parallel_request_limiter_v3 import (
-        _PROXY_MaxParallelRequestsHandler_v3,
-        _request_stash,
-        get_request_stash,
-    )
-    from litellm.proxy.hooks.parallel_request_limiter_v3_native import native_parallel_request_limiter
-    from litellm.proxy.utils import InternalUsageCache, ProxyLogging
-
-    observed = []
-    observed_v2 = []
-
-    class Hook(CustomLogger):
-        async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
-            observed.append(call_type)
-            return {**data, "extra_headers": {"x-hook": "required"}}
-
-    class V2Observer(CustomLoggerV2):
-        @on(V2Hook.pre_call, awaited=True)
-        async def record(self, view, ctx):
-            observed_v2.append(ctx.call.kind.call_type)
-
-    cache = DualCache()
-    limiter_type = _PROXY_MaxParallelRequestsHandler if limiter_version == 1 else _PROXY_MaxParallelRequestsHandler_v3
-    limiter = limiter_type(InternalUsageCache(dual_cache=cache))
-    proxy = ProxyLogging(UserApiKeyCache())
-    callbacks = [limiter, Hook(), V2Observer()]
-    if isinstance(limiter, _PROXY_MaxParallelRequestsHandler_v3):
-        callbacks = [native_parallel_request_limiter(limiter), *callbacks]
-    monkeypatch.setattr(litellm, "callbacks", callbacks)
-    token = _request_stash.set(None)
-    try:
-        auth = UserAPIKeyAuth(api_key="observer-quota-test", **{limit: 1})
-        await proxy.pre_call_hook(
-            auth, {"model": "voice", "litellm_call_id": "signaling", "metadata": {}}, "arealtime_calls"
-        )
-        await asyncio.sleep(0)
-        initial_stash = get_request_stash()
-        result = await proxy.pre_call_hook(
-            auth,
-            {"model": "voice", "litellm_call_id": "observer", "metadata": {}},
-            "_arealtime",
-            internal_realtime_observer=True,
-        )
-        assert result["extra_headers"] == {"x-hook": "required"}
-        assert observed == ["arealtime_calls", "_arealtime"]
-        assert observed_v2 == observed
-        if limiter_version == 3:
-            assert initial_stash is not None
-            assert get_request_stash() is initial_stash
-            assert initial_stash.owner_litellm_call_id == "signaling"
-        if limit == "max_parallel_requests":
-            await limiter.async_log_success_event(
-                {
-                    "litellm_call_id": "signaling",
-                    "litellm_params": {"metadata": {"user_api_key": auth.api_key, "user_api_key_model_max_budget": {}}},
-                },
-                litellm.ModelResponse(usage=litellm.Usage(total_tokens=0)),
-                datetime.now(),
-                datetime.now(),
-            )
-            if limiter_version == 3:
-                assert initial_stash.parallel_slot is None
-            await proxy.pre_call_hook(
-                auth, {"model": "voice", "litellm_call_id": "next", "metadata": {}}, "arealtime_calls"
-            )
-        if limiter_version == 1 and limit == "max_parallel_requests":
-            from litellm.proxy._types import InternalRequestOrigin
-
-            await asyncio.sleep(0)
-            observer_kwargs = {
-                "internal_request_origin": InternalRequestOrigin.REALTIME_OBSERVER,
-                "litellm_call_id": "observer",
-                "litellm_params": {"metadata": {"user_api_key": auth.api_key, "user_api_key_model_max_budget": {}}},
-            }
-            await limiter.async_log_success_event(
-                observer_kwargs,
-                litellm.ModelResponse(usage=litellm.Usage(total_tokens=17)),
-                datetime.now(),
-                datetime.now(),
-            )
-            current = await limiter.internal_usage_cache.async_get_cache(
-                key=f"{auth.api_key}::{datetime.now():%Y-%m-%d-%H-%M}::request_count", litellm_parent_otel_span=None
-            )
-            assert current["current_requests"] == 1
-            assert current["current_tpm"] == 17
-        with pytest.raises(HTTPException) as error:
-            await proxy.pre_call_hook(
-                auth,
-                {"model": "voice", "litellm_call_id": "forged", "metadata": {}, "internal_realtime_observer": True},
-                "_arealtime",
-            )
-        assert error.value.status_code == 429
-    finally:
-        _request_stash.reset(token)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("scope", ["key", "user", "team", "end_user"])
-async def test_internal_observer_missing_legacy_counter_only_adds_usage(scope):
-    from datetime import datetime
-
-    from litellm.proxy._types import InternalRequestOrigin
-    from litellm.proxy.hooks.parallel_request_limiter import _PROXY_MaxParallelRequestsHandler
-    from litellm.proxy.utils import InternalUsageCache
-
-    limiter = _PROXY_MaxParallelRequestsHandler(InternalUsageCache(dual_cache=DualCache()))
-    metadata = {"user_api_key": "expired-key", "user_api_key_model_max_budget": {}}
-    if scope in ("user", "team"):
-        metadata[f"user_api_key_{scope}_id"] = "expired-scope"
-    kwargs = {
-        "internal_request_origin": InternalRequestOrigin.REALTIME_OBSERVER,
-        "litellm_params": {"metadata": metadata},
-        **({"user": "expired-scope"} if scope == "end_user" else {}),
-    }
-    await limiter.async_log_success_event(
-        kwargs, litellm.ModelResponse(usage=litellm.Usage(total_tokens=23)), datetime.now(), datetime.now()
-    )
-    identity = "expired-key" if scope == "key" else "expired-scope"
-    current = await limiter.internal_usage_cache.async_get_cache(
-        key=f"{identity}::{datetime.now():%Y-%m-%d-%H-%M}::request_count", litellm_parent_otel_span=None
-    )
-    assert current == {"current_requests": 0, "current_tpm": 23, "current_rpm": 0}
-
-
 class TestPrismaClientTokenAuthBehindThePool:
     """Behind the in-container pool the supervisor renews the writer's database
     token and hands the workers a loopback URL with a static password, so the
@@ -6171,7 +5947,6 @@ class TestPrismaClientTokenAuthBehindThePool:
 @pytest.mark.parametrize("bucket", ["metadata", "litellm_metadata"])
 def test_mcp_conversion_preserves_request_policy_and_isolates_guardrail_data(bucket):
     from copy import deepcopy
-
     from litellm.responses.mcp.request_context import MCPRequestContext
 
     parent = {
@@ -6241,8 +6016,8 @@ def test_mcp_conversion_honors_only_authenticated_global_guardrail_opt_outs(opt_
 
 @pytest.mark.parametrize("model, expected", [("parent-model", True), ("unmatched-model", False)])
 def test_mcp_auth_policy_uses_original_request_model(monkeypatch, model, expected):
-    from litellm.proxy.policy_engine import policy_registry
     from litellm.responses.mcp.request_context import MCPRequestContext
+    from litellm.proxy.policy_engine import policy_registry
     from litellm.types.proxy.policy_engine import Policy, PolicyCondition, PolicyGuardrails
 
     registry = policy_registry.PolicyRegistry()

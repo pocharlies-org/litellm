@@ -18,7 +18,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable, M
 from copy import copy
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn, Protocol
+from typing import TYPE_CHECKING, Final, Literal, NoReturn, Protocol
 
 import httpx
 from fastapi import FastAPI, HTTPException
@@ -33,7 +33,6 @@ from litellm.constants import (
     MCP_ADMISSION_BODY_PEEK_TIMEOUT_SECONDS,
     MCP_GATEWAY_SESSION_ID_PREFIX_LENGTH,
     MCP_PEEKED_BODY_SCOPE_KEY,
-    MCP_TOOL_LISTING_TIMEOUT,
 )
 from litellm.litellm_core_utils.core_helpers import as_str_mapping
 from litellm.llms.custom_httpx.http_handler import (
@@ -74,19 +73,11 @@ from litellm.proxy.mcp_server.mcp_context import (  # noqa: F401  # legacy modul
     mcp_gateway_initialize_instructions,
     mcp_gateway_server_name,
 )
-
-_mcp_active_toolset_name: Final[contextvars.ContextVar[str | None]] = contextvars.ContextVar(
-    "_mcp_active_toolset_name", default=None
-)
-_mcp_active_lazymcp_scope_name: Final[contextvars.ContextVar[str | None]] = contextvars.ContextVar(
-    "_mcp_active_lazymcp_scope_name", default=None
-)
 from litellm.proxy.mcp_server.mcp_debug import (
     MCP_AUTH_DIAGNOSTICS_SCOPE_KEY,
     MCPAuthDiagnostics,
     MCPDebug,
 )
-from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
 from litellm.proxy.mcp_server.oauth_utils import (
     get_passthrough_www_authenticate,
     get_route_relative_request_path,
@@ -517,7 +508,6 @@ def _proxy_exception_to_http_exception(exc: ProxyException) -> HTTPException:
 
 if MCP_AVAILABLE:
     __all__ = (
-        "MCP_TOOL_LISTING_TIMEOUT",
         "_MCP_CREDENTIAL_REQUEST_FIELDS",
         "BlobResourceContents",
         "ListMCPToolsRestAPIResponseObject",
@@ -529,17 +519,11 @@ if MCP_AVAILABLE:
         "_check_byok_credential",
         "_client_has_passthrough_authorization",
         "_client_has_per_server_auth_header",
-        "_consume_lazymcp_listing_task",
         "_dispatch_virtual_mcp_tool",
         "_fire_mcp_tool_call_logging",
         "_get_allowed_mcp_servers",
         "_get_allowed_mcp_servers_from_mcp_server_names",
-        "_get_bounded_lazymcp_catalog_server_entry",
-        "_get_bounded_lazymcp_server_tools",
         "_get_byok_credential",
-        "_get_lazymcp_allowed_servers",
-        "_get_lazymcp_catalog",
-        "_get_lazymcp_server_tools",
         "_get_prompts_from_mcp_servers",
         "_get_resource_templates_from_mcp_servers",
         "_get_resources_from_mcp_servers",
@@ -550,9 +534,6 @@ if MCP_AVAILABLE:
         "_handle_managed_mcp_tool",
         "_http_detail_message",
         "_invalidate_byok_cred_cache",
-        "_lazymcp_cache_get",
-        "_lazymcp_cache_scope",
-        "_lazymcp_cache_set",
         "_list_mcp_prompts",
         "_list_mcp_resource_templates",
         "_list_mcp_resources",
@@ -560,13 +541,11 @@ if MCP_AVAILABLE:
         "_list_tools_before_first_call",
         "_mcp_session_id_from_headers",
         "_merge_gateway_initialize_instructions",
-        "_merge_toolset_permissions",
         "_prefetch_oauth_creds_for_user",
         "_prepare_mcp_server_headers",
         "_raise_if_initialize_grants_no_mcp_servers",
         "_redact_mcp_resource_url",
         "_resolve_display_name_to_original",
-        "_resolve_lazymcp_tool",
         "_run_post_mcp_call_guardrails",
         "_server_answers_to",
         "_tool_name_matches",
@@ -582,7 +561,6 @@ if MCP_AVAILABLE:
         "raise_denied_scoped_mcp_access",
         "raise_generic_mcp_access_denial",
         "redact_mcp_resource_url",
-        "strip_known_server_prefix",
     )
     from mcp.server import Server
 
@@ -610,9 +588,7 @@ if MCP_AVAILABLE:
         ListResourceTemplatesRequest,
         ListToolsRequest,
         ReadResourceRequest,
-        TextContent,
     )
-    from mcp.types import Tool as MCPTool
     from mcp_types.methods import CLIENT_REQUESTS, SPEC_CLIENT_METHODS
 
     from litellm.proxy.mcp_server import operations
@@ -624,7 +600,6 @@ if MCP_AVAILABLE:
         _mcp_session_id_from_headers,
     )
     from litellm.proxy.mcp_server.result_conversion import wire_compat_for
-    from litellm.proxy.mcp_server.utils import strip_known_server_prefix
 
     try:
         from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -823,32 +798,13 @@ if MCP_AVAILABLE:
     # Keep this alias so existing references to session_manager still work
     session_manager: Final = session_manager_stateless
 
-    # Create SSE session manager
-    sse_session_manager: Final = StreamableHTTPSessionManager(
-        app=server,
-        event_store=None,
-        json_response=False,  # Use SSE responses for this endpoint
-        stateless=True,
-    )
+    from staticduo_litellm.compatibility.lazymcp_gateway import LazyMCPGateway
 
-    lazymcp_server: Server = Server(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        name=f"{LITELLM_MCP_SERVER_NAME}-lazymcp",
-        version=LITELLM_MCP_SERVER_VERSION,
-    )
-    lazy_session_manager = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        StreamableHTTPSessionManager(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            app=lazymcp_server,
-            event_store=None,
-            json_response=False,
-            stateless=True,
-        )
-    )
+    lazymcp_gateway: Final = LazyMCPGateway(__name__)
 
     # Context managers for proper lifecycle management
     _session_manager_cm = None
     _session_manager_stateful_cm = None
-    _sse_session_manager_cm = None
-    _lazy_session_manager_cm = None  # rebind-ok: framework flow intentionally updates request or lifecycle state
     _stateful_auth_context_cleanup_task: asyncio.Task | None = None
 
     async def _purge_expired_stateful_session_auth_contexts(
@@ -931,12 +887,16 @@ if MCP_AVAILABLE:
             await asyncio.sleep(_STATEFUL_SESSION_IDLE_TIMEOUT_SECONDS)
             try:
                 await _purge_expired_stateful_session_auth_contexts()
-            except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+            except Exception as e:
                 verbose_logger.exception("Error cleaning up expired MCP stateful sessions: %s", e)
 
     async def initialize_session_managers():
         """Initialize the session managers. Can be called from main app lifespan."""
-        global _SESSION_MANAGERS_INITIALIZED, _session_manager_cm, _session_manager_stateful_cm, _sse_session_manager_cm, _lazy_session_manager_cm, _stateful_auth_context_cleanup_task  # noqa: PLW0603  # lifespan owns session managers
+        global \
+            _SESSION_MANAGERS_INITIALIZED, \
+            _session_manager_cm, \
+            _session_manager_stateful_cm, \
+            _stateful_auth_context_cleanup_task
 
         # Use async lock to prevent concurrent initialization
         async with _INITIALIZATION_LOCK:
@@ -948,16 +908,11 @@ if MCP_AVAILABLE:
             # Start the session managers with context managers
             _session_manager_cm = session_manager_stateless.run()
             _session_manager_stateful_cm = session_manager_stateful.run()
-            _sse_session_manager_cm = sse_session_manager.run()
-            _lazy_session_manager_cm = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                lazy_session_manager.run()
-            )  # rebind-ok: framework flow intentionally updates request or lifecycle state
 
             # Enter the context managers
             await _session_manager_cm.__aenter__()
             await _session_manager_stateful_cm.__aenter__()
-            await _sse_session_manager_cm.__aenter__()
-            await _lazy_session_manager_cm.__aenter__()
+            await lazymcp_gateway.start()
             _stateful_auth_context_cleanup_task = asyncio.create_task(_cleanup_expired_stateful_session_auth_contexts())
 
             _SESSION_MANAGERS_INITIALIZED = True
@@ -965,7 +920,11 @@ if MCP_AVAILABLE:
 
     async def shutdown_session_managers():
         """Shutdown the session managers."""
-        global _SESSION_MANAGERS_INITIALIZED, _session_manager_cm, _session_manager_stateful_cm, _sse_session_manager_cm, _lazy_session_manager_cm, _stateful_auth_context_cleanup_task  # noqa: PLW0603  # lifespan owns session managers
+        global \
+            _SESSION_MANAGERS_INITIALIZED, \
+            _session_manager_cm, \
+            _session_manager_stateful_cm, \
+            _stateful_auth_context_cleanup_task
 
         if _SESSION_MANAGERS_INITIALIZED:
             verbose_logger.info("Shutting down MCP session managers...")
@@ -976,10 +935,7 @@ if MCP_AVAILABLE:
                     with contextlib.suppress(asyncio.CancelledError):
                         await _stateful_auth_context_cleanup_task
                 await operations.global_mcp_server_manager.close_all_upstream_sessions()
-                if _lazy_session_manager_cm:
-                    await _lazy_session_manager_cm.__aexit__(None, None, None)
-                if _sse_session_manager_cm:
-                    await _sse_session_manager_cm.__aexit__(None, None, None)
+                await lazymcp_gateway.stop()
                 if _session_manager_stateful_cm:
                     await _session_manager_stateful_cm.__aexit__(None, None, None)
                 if _session_manager_cm:
@@ -989,10 +945,6 @@ if MCP_AVAILABLE:
 
             _session_manager_cm = None
             _session_manager_stateful_cm = None
-            _sse_session_manager_cm = None
-            _lazy_session_manager_cm = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                None  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            )
             _stateful_auth_context_cleanup_task = None
             _SESSION_MANAGERS_INITIALIZED = False
 
@@ -1132,7 +1084,7 @@ if MCP_AVAILABLE:
             try:
                 await host_session.report_progress(progress=progress, total=total, message=message)
                 verbose_logger.debug("Forwarded progress %s/%s to Host", progress, total)
-            except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+            except Exception as e:
                 verbose_logger.error("Failed to forward progress to Host: %s", e)
 
         verbose_logger.debug("Host progressToken captured: %s...", str(host_token)[:8])
@@ -1934,7 +1886,7 @@ if MCP_AVAILABLE:
         try:
             if _session_id in known_sessions:
                 return False
-        except Exception:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception:
             verbose_logger.debug(
                 "Unable to inspect active MCP sessions for '%s'. Deferring to session manager.",
                 _session_id,
@@ -1976,142 +1928,6 @@ if MCP_AVAILABLE:
         )
         scope["headers"] = [(k, v) for k, v in _headers if _normalize_header_name(k) != _mcp_session_header]
         return False
-
-    async def _prepare_mcp_request_context(
-        scope: Scope,
-        path: str,
-        *,
-        require_upstream_oauth: bool = True,
-    ) -> tuple[  # mutable-ok: framework contract requires mutable request or response containers
-        UserAPIKeyAuth | None,
-        str | None,
-        list[str] | None,
-        dict[str, dict[str, str]] | None,
-        dict[str, str] | None,
-        dict[str, str] | None,
-        str | None,
-    ]:
-        (
-            user_api_key_auth,
-            mcp_auth_header,
-            mcp_servers,
-            mcp_server_auth_headers,
-            oauth2_headers,
-            raw_headers,
-        ) = await extract_mcp_auth_context(scope, path)
-
-        client_ip = IPAddressUtils.get_mcp_client_ip(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            StarletteRequest(scope)
-        )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-
-        for server_name in (
-            mcp_servers or []  # mutable-ok: framework contract requires mutable request or response containers
-        ):  # mutable-ok: framework contract requires mutable request or response containers
-            server = global_mcp_server_manager.get_mcp_server_by_name(server_name, client_ip=client_ip)
-            if require_upstream_oauth and server and server.auth_type == MCPAuth.oauth2 and not oauth2_headers:
-                if server.needs_user_oauth_token:
-                    stored_oauth_headers = await _get_user_oauth_extra_headers_from_db(
-                        server=server,
-                        user_api_key_auth=user_api_key_auth,
-                    )
-                    if stored_oauth_headers:
-                        continue
-
-                request = StarletteRequest(scope)
-                base_url = get_request_base_url(request)
-                authorization_uri = (
-                    f"Bearer authorization_uri={base_url}/.well-known/oauth-authorization-server/{server_name}"
-                )
-
-                raise HTTPException(
-                    status_code=401,
-                    detail="Unauthorized",
-                    headers={  # mutable-ok: framework contract requires mutable request or response containers
-                        "www-authenticate": authorization_uri
-                    },  # mutable-ok: framework contract requires mutable request or response containers
-                )
-
-        scope[  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            "headers"
-        ] = [  # mutable-ok: framework contract requires mutable request or response containers; rebind-ok: framework flow intentionally updates request or lifecycle state
-            (k, v)
-            for k, v in scope.get(
-                "headers", []
-            )  # mutable-ok: framework contract requires mutable request or response containers
-            if k.lower()
-            != b"x-mcp-toolset-id"  # mutable-ok: framework contract requires mutable request or response containers
-        ]  # mutable-ok: framework contract requires mutable request or response containers; rebind-ok: framework flow intentionally updates request or lifecycle state
-
-        active_toolset_id = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            _mcp_active_toolset_id.get()
-        )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        active_toolset_name = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            _mcp_active_toolset_name.get()
-        )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-        active_scope_name: Final = _mcp_active_lazymcp_scope_name.get()
-        if active_scope_name and (active_toolset_name or active_toolset_id):
-            raise RuntimeError("LazyMCP request cannot bind both scoped and toolset contexts")
-        if active_toolset_name and active_toolset_id:
-            raise RuntimeError("Explicit toolset request cannot bind both name and ID contexts")
-        if (
-            active_scope_name
-            and global_mcp_server_manager.get_mcp_server_by_name(active_scope_name, client_ip=client_ip) is None
-        ):
-            from litellm.proxy import proxy_server
-
-            scoped_toolset: Final = (
-                await global_mcp_server_manager.get_toolset_by_name_cached(
-                    proxy_server.prisma_client, active_scope_name
-                )
-                if proxy_server.prisma_client is not None
-                else None
-            )
-            if scoped_toolset is not None:
-                active_toolset_id = scoped_toolset.toolset_id  # rebind-ok: route scope resolves to its toolset ID
-                mcp_servers = None  # rebind-ok: toolset scope replaces the path-derived server name
-            elif not await proxy_server._is_mcp_access_group_cached(active_scope_name):
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"MCP server, toolset, or access group '{active_scope_name}' not found",
-                )
-        if active_toolset_name:
-            from litellm.proxy import proxy_server
-
-            if proxy_server.prisma_client is None:
-                raise HTTPException(status_code=503, detail="Database not available")
-            toolset = await global_mcp_server_manager.get_toolset_by_name_cached(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                proxy_server.prisma_client, active_toolset_name
-            )
-            if toolset is None:
-                raise HTTPException(status_code=404, detail=f"Toolset '{active_toolset_name}' not found")
-            active_toolset_id = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                toolset.toolset_id
-            )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            if user_api_key_auth is None:
-                raise HTTPException(status_code=403, detail="Toolset access requires an authenticated principal")
-        if active_toolset_id and user_api_key_auth is not None:
-            user_api_key_auth = await _apply_toolset_scope(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                user_api_key_auth, active_toolset_id
-            )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-
-        set_auth_context(
-            user_api_key_auth=user_api_key_auth,
-            mcp_auth_header=mcp_auth_header,
-            mcp_servers=mcp_servers,
-            mcp_server_auth_headers=mcp_server_auth_headers,
-            oauth2_headers=oauth2_headers,
-            raw_headers=raw_headers,
-            client_ip=client_ip,
-        )
-        return (
-            user_api_key_auth,
-            mcp_auth_header,
-            mcp_servers,
-            mcp_server_auth_headers,
-            oauth2_headers,
-            raw_headers,
-            client_ip,
-        )
 
     async def apply_toolset_scope(
         user_api_key_auth: UserAPIKeyAuth,
@@ -2185,286 +2001,14 @@ if MCP_AVAILABLE:
             updated_op = await toolset_scope_permission(acting, server_ids, tool_permissions)
         return acting.model_copy(update={"object_permission": updated_op, "mcp_toolset_id": toolset_id})
 
-    async def list_lazymcp_tools(ctx: ServerRequestContext, params: PaginatedRequestParams) -> ListToolsResult:
-        return ListToolsResult(tools=_get_lazymcp_gateway_tools())
-
-    from litellm.proxy.mcp_server.catalog import catalog_operation
-
-    @catalog_operation(lambda: operations.global_mcp_server_manager)
-    async def lazymcp_tool_call(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
-        name: Final = params.name
-        arguments: Final = params.arguments or {}
-        async with _legacy_operation_context(ctx, trace=True) as context:
-            with contextlib.ExitStack() as cleanup:
-                cleanup.callback(
-                    operations._mcp_server_admission_memo.reset,
-                    operations._mcp_server_admission_memo.set({}),
-                )
-                fresh_auth: Final = await MCPRequestHandler.refresh_catalog_authority(context.user_api_key_auth)
-                legacy_auth: Final = context.legacy_auth()
-                cleanup.callback(
-                    auth_context_var.reset,
-                    auth_context_var.set(
-                        MCPAuthenticatedUser(
-                            user_api_key_auth=fresh_auth,
-                            mcp_auth_header=legacy_auth[1],
-                            mcp_servers=legacy_auth[2],
-                            mcp_server_auth_headers=legacy_auth[3],
-                            oauth2_headers=legacy_auth[4],
-                            raw_headers=legacy_auth[5],
-                            client_ip=legacy_auth[6],
-                        )
-                    ),
-                )
-                try:
-                    if name == "mcp_describe":
-                        return _make_lazymcp_text_result(await _lazymcp_describe(arguments))
-                    if name == "mcp_status":
-                        return _make_lazymcp_text_result(await _lazymcp_status())
-                    if name == "mcp_call":
-                        return await _lazymcp_call(arguments)
-                    return CallToolResult(
-                        content=[  # mutable-ok: framework contract requires mutable request or response containers
-                            TextContent(
-                                text=json.dumps(
-                                    {  # mutable-ok: framework contract requires mutable request or response containers
-                                        "error": "Unknown LazyMCP tool."
-                                    }  # mutable-ok: framework contract requires mutable request or response containers
-                                ),  # mutable-ok: framework contract requires mutable request or response containers
-                                type="text",
-                            )
-                        ],
-                        is_error=True,
-                    )
-                except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
-                    verbose_logger.exception("LazyMCP tool call failed: %s", e)
-                    return CallToolResult(
-                        content=[  # mutable-ok: framework contract requires mutable request or response containers
-                            TextContent(
-                                text=json.dumps(
-                                    {  # mutable-ok: framework contract requires mutable request or response containers
-                                        "error": "Upstream MCP tool call failed.",
-                                        "details": str(e),
-                                    }
-                                ),
-                                type="text",
-                            )
-                        ],
-                        is_error=True,
-                    )
-
-    lazymcp_server.add_request_handler("tools/list", PaginatedRequestParams, list_lazymcp_tools)
-    lazymcp_server.add_request_handler("tools/call", CallToolRequestParams, lazymcp_tool_call)
-
-    apply_tool_overrides: Final = apply_display_name_overrides
-
-    import sys
-
-    from staticduo_litellm.compatibility.mcp import CoreMCPAdapter, LegacyMCPPorts
-    from staticduo_litellm.lazy import schema as _lazy_schema
-    from staticduo_litellm.lazy import transport as _lazy_transport
-    from staticduo_litellm.lazy.engine import LazyMCPService
-    from staticduo_litellm.lazy.types import CatalogEntry, LazyCatalog
-
-    _hash_lazymcp_value: Final = _lazy_schema.hash_value
-    _safe_lazymcp_text: Final = _lazy_schema.safe_text
-    _get_lazymcp_server_label: Final = _lazy_schema.server_label
-    _get_lazymcp_server_description: Final = _lazy_schema.server_description
-    _summarize_lazymcp_schema: Final = _lazy_schema.summarize_schema
-    _lazymcp_tool_to_summary: Final = _lazy_schema.tool_summary
-    _make_lazymcp_text_result: Final = _lazy_schema.text_result
-    _get_lazymcp_gateway_tools: Final = _lazy_schema.gateway_tools
-    LAZYMCP_TOOL_NAMES: Final = _lazy_schema.LAZYMCP_TOOL_NAMES
-    LAZYMCP_CACHE_TTL_SECONDS: Final = _lazy_schema.LAZYMCP_CACHE_TTL_SECONDS
-    LAZYMCP_UNAVAILABLE_SERVER_ERROR: Final = _lazy_schema.LAZYMCP_UNAVAILABLE_SERVER_ERROR
-    LAZYMCP_AUTH_REQUIRED_ERROR: Final = _lazy_schema.LAZYMCP_AUTH_REQUIRED_ERROR
-    LAZYMCP_UNAVAILABLE_TOOL_ERROR: Final = _lazy_schema.LAZYMCP_UNAVAILABLE_TOOL_ERROR
-    LAZYMCP_AMBIGUOUS_TOOL_ERROR: Final = _lazy_schema.LAZYMCP_AMBIGUOUS_TOOL_ERROR
-    LAZYMCP_PERMISSION_MAP_ADAPTER: Final = _lazy_schema.LAZYMCP_PERMISSION_MAP_ADAPTER
-    LAZYMCP_SERVER_LIST_ADAPTER: Final = _lazy_schema.LAZYMCP_SERVER_LIST_ADAPTER
-    _is_lazymcp_compatibility_request: Final = _lazy_transport.is_compatibility_request
-    _combine_lazymcp_accept_headers: Final = _lazy_transport.combine_accept_headers
-
-    _lazy_core_adapter: Final = CoreMCPAdapter(sys.modules[__name__])
-    _lazy_service: Final = LazyMCPService(LegacyMCPPorts(sys.modules[__name__]))
-
-    def _lazymcp_cache_scope(
-        user_api_key_auth: UserAPIKeyAuth | None,
-        mcp_auth_header: str | None,
-        mcp_servers: list[str] | None,  # mutable-ok: framework contract requires mutable request or response containers
-        mcp_server_auth_headers: dict[  # mutable-ok: framework contract requires mutable request or response containers
-            str, dict[str, str]
-        ]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        oauth2_headers: dict[str, str]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        raw_headers: dict[str, str]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        client_ip: str | None,
-    ) -> str:
-        return _lazy_service.cache_scope(
-            user_api_key_auth,
-            mcp_auth_header,
-            mcp_servers,
-            mcp_server_auth_headers,
-            oauth2_headers,
-            raw_headers,
-            client_ip,
-        )
-
-    async def _lazymcp_cache_get(key: str) -> object | None:
-        return await _lazy_core_adapter.cache_get(key)
-
-    async def _lazymcp_cache_set(key: str, value: object) -> None:
-        return await _lazy_core_adapter.cache_set(key, value)
-
-    def invalidate_lazymcp_cache() -> None:
-        return _lazy_core_adapter.invalidate_lazymcp_cache()
-
-    async def _merge_toolset_permissions(
-        user_api_key_auth: UserAPIKeyAuth | None,
-    ) -> UserAPIKeyAuth | None:
-        return await _lazy_core_adapter.merge_toolset_permissions(user_api_key_auth)
-
-    async def _get_lazymcp_allowed_servers(
-        user_api_key_auth: UserAPIKeyAuth | None,
-        mcp_servers: list[str] | None,  # mutable-ok: framework contract requires mutable request or response containers
-        client_ip: str | None,
-    ) -> list[MCPServer]:  # mutable-ok: framework contract requires mutable request or response containers
-        return await _lazy_core_adapter.allowed_servers(user_api_key_auth, mcp_servers, client_ip)
-
-    async def _get_lazymcp_server_tools(
-        server: MCPServer,
-        user_api_key_auth: UserAPIKeyAuth | None,
-        mcp_auth_header: str | None,
-        mcp_server_auth_headers: dict[  # mutable-ok: framework contract requires mutable request or response containers
-            str, dict[str, str]
-        ]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        oauth2_headers: dict[str, str]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        raw_headers: dict[str, str]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        scope_servers: list[MCPServer]  # mutable-ok: framework contract requires mutable request or response containers
-        | None = None,  # mutable-ok: framework contract requires mutable request or response containers
-    ) -> list[MCPTool]:  # mutable-ok: framework contract requires mutable request or response containers
-        return await _lazy_core_adapter.server_tools(
-            server,
-            user_api_key_auth,
-            mcp_auth_header,
-            mcp_server_auth_headers,
-            oauth2_headers,
-            raw_headers,
-            scope_servers,
-        )
-
-    def _consume_lazymcp_listing_task(task: asyncio.Task[Any]) -> None:
-        return _lazy_service.consume_listing_task(task)
-
-    async def _get_bounded_lazymcp_server_tools(
-        server: MCPServer,
-        user_api_key_auth: UserAPIKeyAuth | None,
-        mcp_auth_header: str | None,
-        mcp_server_auth_headers: dict[  # mutable-ok: framework contract requires mutable request or response containers
-            str, dict[str, str]
-        ]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        oauth2_headers: dict[str, str]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        raw_headers: dict[str, str]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        scope_servers: list[  # mutable-ok: framework contract requires mutable request or response containers
-            MCPServer
-        ],  # mutable-ok: framework contract requires mutable request or response containers
-    ) -> tuple[list[MCPTool], str]:  # mutable-ok: framework contract requires mutable request or response containers
-        return await _lazy_service.bounded_server_tools(
-            server,
-            user_api_key_auth,
-            mcp_auth_header,
-            mcp_server_auth_headers,
-            oauth2_headers,
-            raw_headers,
-            scope_servers,
-        )
-
-    async def _get_bounded_lazymcp_catalog_server_entry(
-        server: MCPServer,
-        user_api_key_auth: UserAPIKeyAuth | None,
-        mcp_auth_header: str | None,
-        mcp_server_auth_headers: dict[  # mutable-ok: framework contract requires mutable request or response containers
-            str, dict[str, str]
-        ]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        oauth2_headers: dict[str, str]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        raw_headers: dict[str, str]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        scope_servers: list[  # mutable-ok: framework contract requires mutable request or response containers
-            MCPServer
-        ],  # mutable-ok: framework contract requires mutable request or response containers
-    ) -> CatalogEntry:
-        return await _lazy_service.catalog_entry(
-            server,
-            user_api_key_auth,
-            mcp_auth_header,
-            mcp_server_auth_headers,
-            oauth2_headers,
-            raw_headers,
-            scope_servers,
-        )
-
-    async def _get_lazymcp_catalog(
-        user_api_key_auth: UserAPIKeyAuth | None,
-        mcp_auth_header: str | None,
-        mcp_servers: list[str] | None,  # mutable-ok: framework contract requires mutable request or response containers
-        mcp_server_auth_headers: dict[  # mutable-ok: framework contract requires mutable request or response containers
-            str, dict[str, str]
-        ]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        oauth2_headers: dict[str, str]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        raw_headers: dict[str, str]  # mutable-ok: framework contract requires mutable request or response containers
-        | None,  # mutable-ok: framework contract requires mutable request or response containers
-        client_ip: str | None,
-    ) -> LazyCatalog:
-        return await _lazy_service.catalog(
-            user_api_key_auth,
-            mcp_auth_header,
-            mcp_servers,
-            mcp_server_auth_headers,
-            oauth2_headers,
-            raw_headers,
-            client_ip,
-        )
-
-    def _resolve_lazymcp_tool(
-        tools: Sequence[MCPTool], server: MCPServer, requested_name: str
-    ) -> tuple[MCPTool | None, Mapping[str, str] | None]:
-        return _lazy_service.resolve_tool(tools, server, requested_name)
-
-    async def _lazymcp_describe(
-        arguments: dict[str, Any],  # mutable-ok: framework contract requires mutable request or response containers
-    ) -> Mapping[str, Any]:  # mutable-ok: framework contract requires mutable request or response containers
-        return await _lazy_service.describe(arguments)
-
-    async def _lazymcp_status() -> (
-        dict[  # mutable-ok: framework contract requires mutable request or response containers
-            str, Any
-        ]
-    ):  # mutable-ok: framework contract requires mutable request or response containers
-        return await _lazy_service.status()
-
-    async def _lazymcp_call(
-        arguments: dict[str, Any],  # mutable-ok: framework contract requires mutable request or response containers
-    ) -> CallToolResult:  # mutable-ok: framework contract requires mutable request or response containers
-        return await _lazy_service.call(arguments)
-
     _apply_toolset_scope: Final = apply_toolset_scope
 
     async def _toolset_server_ids(toolset_id: str) -> set[str]:
         return set(
             await operations.global_mcp_server_manager.resolve_toolset_tool_permissions(toolset_ids=[toolset_id])
         )
+
+    from litellm.proxy.mcp_server.catalog import catalog_operation
 
     async def _usable_connect_targets(
         mcp_servers: Sequence[str] | None,
@@ -2773,7 +2317,7 @@ if MCP_AVAILABLE:
 
         Uses the public ``AsyncHTTPHandler.post()`` interface and catches
         ``httpx.HTTPStatusError`` separately so the 401/403 we want to surface
-        is not swallowed by the broad fail-open ``except Exception`` below.  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        is not swallowed by the broad fail-open ``except Exception`` below.
         """
         client: Final = get_async_httpx_client(
             llm_provider=httpxSpecialProvider.MCP,
@@ -2809,7 +2353,7 @@ if MCP_AVAILABLE:
             # upstream lands here. Return its status so the caller can map it
             # to the appropriate response.
             return exc.response.status_code, exc.response.headers.get("www-authenticate")
-        except Exception as exc:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as exc:
             verbose_logger.debug("_probe_upstream_auth: probe to %s failed (%s), allowing request through", url, exc)
             return 200, None
 
@@ -3495,7 +3039,7 @@ if MCP_AVAILABLE:
             # so OAuth clients can re-authenticate instead of receiving a generic
             # 500 that surfaces as a cancelled tool call.
             raise _proxy_exception_to_http_exception(e)
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_logger.exception("Error handling MCP request: %s", e)
             # Try to send a graceful error response for non-HTTP exceptions
             try:
@@ -3506,63 +3050,9 @@ if MCP_AVAILABLE:
                     content={"error": "MCP request failed", "details": str(e)},
                 )
                 await error_response(scope, receive, send)
-            except Exception as response_error:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+            except Exception as response_error:
                 verbose_logger.exception("Failed to send error response: %s", response_error)
                 # If we can't send a proper response, re-raise the original error
-                raise e
-
-    async def handle_streamable_http_lazymcp(scope: Scope, receive: Receive, send: Send) -> None:
-        """Handle LazyMCP requests through StreamableHTTP."""
-        try:
-            original_path: Final[str] = scope.get("path", "")
-            rewritten_path: Final[str] = (
-                "/mcp/" + original_path.removeprefix("/lazymcp/")
-                if original_path.startswith("/lazymcp/")
-                else "/mcp" + original_path.removeprefix("/lazymcp")
-                if original_path.startswith("/lazymcp")
-                else original_path
-            )
-            scope["path"] = rewritten_path  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            await _prepare_mcp_request_context(scope, rewritten_path, require_upstream_oauth=False)
-
-            if _is_lazymcp_compatibility_request(scope):
-                await Response(status_code=204)(scope, receive, send)
-                return
-
-            _combine_lazymcp_accept_headers(scope)
-
-            if not _SESSION_MANAGERS_INITIALIZED:
-                await initialize_session_managers()
-                await asyncio.sleep(0.1)
-
-            handled = await _handle_stale_mcp_session(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                scope, receive, send, lazy_session_manager
-            )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            if handled:
-                return
-            await lazy_session_manager.handle_request(scope, receive, send)
-        except HTTPException:
-            raise
-        except ProxyException as e:
-            raise _proxy_exception_to_http_exception(e)
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
-            verbose_logger.exception("Error handling LazyMCP request: %s", e)
-            try:
-                from starlette.responses import JSONResponse
-                from starlette.status import HTTP_500_INTERNAL_SERVER_ERROR
-
-                error_response = (  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                    JSONResponse(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                        status_code=HTTP_500_INTERNAL_SERVER_ERROR,
-                        content={  # mutable-ok: framework contract requires mutable request or response containers
-                            "error": "LazyMCP request failed",
-                            "details": "Internal server error",
-                        },  # mutable-ok: framework contract requires mutable request or response containers
-                    )
-                )
-                await error_response(scope, receive, send)
-            except Exception as response_error:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
-                verbose_logger.exception("Failed to send LazyMCP error response: %s", response_error)
                 raise e
 
     async def handle_sse_mcp(scope: Scope, receive: Receive, send: Send) -> None:
@@ -3718,7 +3208,7 @@ if MCP_AVAILABLE:
             # so OAuth clients can re-authenticate instead of receiving a generic
             # 500 that surfaces as a cancelled tool call.
             raise _proxy_exception_to_http_exception(e)
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_logger.exception("Error handling MCP request: %s", e)
             # Try to send a graceful error response for non-HTTP exceptions
             try:
@@ -3730,7 +3220,7 @@ if MCP_AVAILABLE:
                     content={"error": "MCP request failed", "details": str(e)},
                 )
                 await error_response(scope, receive, send)
-            except Exception as response_error:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+            except Exception as response_error:
                 verbose_logger.exception("Failed to send error response: %s", response_error)
                 # If we can't send a proper response, re-raise the original error
                 raise e
@@ -3768,8 +3258,8 @@ if MCP_AVAILABLE:
     # Mount the MCP handlers
     app.mount("/", handle_streamable_http_mcp)
     app.mount("/mcp", handle_streamable_http_mcp)
-    app.mount("/lazymcp", handle_streamable_http_lazymcp)
-    app.mount("/lazymcp/{mcp_server_name}", handle_streamable_http_lazymcp)
+    app.mount("/lazymcp", lazymcp_gateway.handle_streamable_http)
+    app.mount("/lazymcp/{mcp_server_name}", lazymcp_gateway.handle_streamable_http)
     app.mount("/{mcp_server_name}/mcp", handle_streamable_http_mcp)
     app.add_middleware(AuthContextMiddleware)
 

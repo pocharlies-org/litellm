@@ -8,7 +8,7 @@ import json
 import time
 import traceback
 import uuid
-from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterable, Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
@@ -83,8 +83,6 @@ from litellm.litellm_core_utils.socket_logging import (
 from litellm.litellm_core_utils.thread_pool_executor import executor
 from litellm.llms.azure_ai.common_utils import AZURE_MODEL_ROUTER_SELECTED_MODEL_KEY
 from litellm.llms.base_llm.responses.transformation import BaseResponsesAPIConfig
-from litellm.llms.chatgpt.capacity_retry import CodexCapacityError, CodexCapacityRetry, codex_capacity_event
-from litellm.llms.custom_httpx.stream_close import cut_at_first_output_deadline
 from litellm.responses.litellm_completion_transformation.missing_role import missing_message_role
 from litellm.responses.litellm_completion_transformation.transformation import (
     LiteLLMCompletionResponsesConfig,
@@ -980,7 +978,7 @@ class BaseResponsesAPIStreamingIterator:
         )
 
         mapped_exception: Final = self._map_error_event_exception(error_obj)
-        if isinstance(mapped_exception, CodexCapacityError) or not _mid_stream_fallback_eligible(mapped_exception):
+        if not _mid_stream_fallback_eligible(mapped_exception):
             raise mapped_exception
         mapped_status: Final[object] = getattr(mapped_exception, "status_code", None)
         raise MidStreamFallbackError(
@@ -1496,8 +1494,6 @@ class ResponsesAPIStreamingIterator(BaseResponsesAPIStreamingIterator):
         request_data: dict[str, object] | None = None,
         call_type: str | None = None,
         replays_stored_stream: bool = False,
-        codex_capacity_enabled: bool = False,
-        decoded_events: AsyncIterator[ServerSentEvent] | None = None,
     ):
         super().__init__(
             response,
@@ -1510,25 +1506,11 @@ class ResponsesAPIStreamingIterator(BaseResponsesAPIStreamingIterator):
             call_type,
         )
         self._replays_stored_stream = replays_stored_stream
-        self._codex_capacity_enabled = codex_capacity_enabled
-        self.stream_iterator = (
-            decoded_events if decoded_events is not None else SSEDecoder().aiter_bytes(response.aiter_bytes())
-        )
+        self.stream_iterator = SSEDecoder().aiter_bytes(response.aiter_bytes())
         self._outlives_its_consumer = False
         self._settled_after_consumer_left = False
         self._pending_upstream_read: asyncio.Future[ServerSentEvent | None] | None = None
         self._unclaimed_close: asyncio.Task[None] | None = None
-
-    def _map_error_event_exception(self, error_obj: object) -> Exception:
-        if self._codex_capacity_enabled:
-            error: Final = codex_capacity_event(
-                {"type": "error", "error": _provider_error_fields(error_obj)},
-                self.model or "",
-                self.response.headers,
-            )
-            if error is not None:
-                return error
-        return super()._map_error_event_exception(error_obj)
 
     def __aiter__(self):
         return self
@@ -1536,17 +1518,22 @@ class ResponsesAPIStreamingIterator(BaseResponsesAPIStreamingIterator):
     async def __anext__(self) -> ResponsesAPIStreamingResponse:
         try:
             return await self._next_event()
-        except (CodexCapacityError, asyncio.CancelledError):
-            with anyio.move_on_after(1, shield=True), contextlib.suppress(Exception):
-                if cut_at_first_output_deadline():
-                    _ = await self.settle_after_consumer_left(drain=False)
-                else:
-                    await self.aclose()
-            await self._await_pending_logging()
+        except asyncio.CancelledError:
+            await self._close_after_cut()
             raise
         except Exception:
             await self._await_pending_logging()
             raise
+
+    async def _close_after_cut(self) -> None:
+        from litellm.llms.custom_httpx.stream_close import cut_at_first_output_deadline
+
+        with anyio.move_on_after(1, shield=True), contextlib.suppress(Exception):
+            if cut_at_first_output_deadline():
+                _ = await self.settle_after_consumer_left(drain=False)
+            else:
+                await self.aclose()
+        await self._await_pending_logging()
 
     async def aclose(self) -> None:
         if not self._outlives_its_consumer or self._settled_after_consumer_left or self._reached_its_end():
@@ -4409,6 +4396,8 @@ class ManagedResponsesWebSocketHandler:
                 give_back_turn_reservations(verdict.reservation.values()),
                 task_name="Responses WebSocket failed turn reservation give-back",
             )
+            from litellm.llms.chatgpt.capacity_retry import CodexCapacityError
+
             if isinstance(exc, CodexCapacityError):
                 await self._send_frame(json.dumps({"type": "error", "error": dict(exc.error_fields)}))
                 return
@@ -4418,35 +4407,6 @@ class ManagedResponsesWebSocketHandler:
 
         self._served_histories = _with_served_history(self._served_histories, terminal_event)
         self._save_turn_history(terminal_event, prior_history, current_messages)
-
-    async def _run_with_disconnect_monitor(self) -> None:
-        async def receive() -> str | None:
-            try:
-                return await self.websocket.receive_text()
-            except Exception as exc:  # noqa: BLE001  # the WebSocket adapter exposes transport-specific disconnect errors
-                verbose_logger.debug("ManagedResponsesWS: client disconnected: %s", exc)
-                return None
-
-        async def process_turn(message: str, admission: ResponsesWsTurnAdmission | None) -> str | None:
-            next_frame: Final = asyncio.create_task(receive())
-            turn: Final = asyncio.create_task(self._process_response_create(message, admission))
-            try:
-                done, _ = await asyncio.wait((turn, next_frame), return_when=asyncio.FIRST_COMPLETED)
-                if next_frame in done and next_frame.result() is None:
-                    return None
-                await turn
-                return await next_frame
-            finally:
-                for task in (turn, next_frame):
-                    if not task.done():
-                        task.cancel()
-                _ = await asyncio.gather(turn, next_frame, return_exceptions=True)
-
-        first: Final = self.first_message
-        initial: Final = await receive() if first is None else await process_turn(first, None)
-        message = initial  # rebind-ok: next WebSocket frame
-        while message is not None:
-            message = await process_turn(message, self.turn_admission)
 
     # ------------------------------------------------------------------
     # Main entry point
@@ -4458,9 +4418,6 @@ class ManagedResponsesWebSocketHandler:
         each one before waiting for the next message.
         """
         try:
-            if self._connection_provider == "chatgpt" and CodexCapacityRetry.configured() is not None:
-                await self._run_with_disconnect_monitor()
-                return self._failure
             if self.first_message is not None:
                 await self._process_response_create(self.first_message)
 

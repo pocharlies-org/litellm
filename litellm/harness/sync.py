@@ -37,7 +37,7 @@ from litellm.harness.types import (
 
 T = TypeVar("T")
 
-IN_LOOP_MESSAGE: Final = (
+IN_LOOP_MESSAGE = (
     "litellm.{name}() cannot be called from a running event loop; use `await litellm.a{name}(...)` instead"
 )
 
@@ -66,7 +66,7 @@ class _LoopThread:
         return asyncio.run_coroutine_threadsafe(coro, self.loop())
 
 
-_LOOP: Final = _LoopThread()
+_LOOP = _LoopThread()
 
 
 def _ensure_sync_context(name: str) -> None:
@@ -84,7 +84,7 @@ def run_sync(coro: Coroutine[object, None, T], name: str) -> T:
     except RuntimeError:
         coro.close()
         raise
-    future: Final = _LOOP.submit(coro)
+    future = _LOOP.submit(coro)
     try:
         return future.result()
     except KeyboardInterrupt:
@@ -118,7 +118,7 @@ class EventStream:
     def __next__(self) -> Event:
         if self._finished:
             raise StopIteration
-        event: Final = run_sync(_anext(self._stream), self._name)
+        event = run_sync(_anext(self._stream), self._name)
         if event is None:
             self._finished = True
             raise StopIteration
@@ -276,7 +276,7 @@ def _stream(
 ) -> EventStream:
     """Stream events for one prompt (sync iterator). Validation errors raise here."""
     _ensure_sync_context("agent")
-    inner: Final = astream_agent(
+    inner = astream_agent(
         harness,
         prompt,
         sandbox=sandbox,

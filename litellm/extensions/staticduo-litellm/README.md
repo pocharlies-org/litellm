@@ -23,3 +23,5 @@ its request, success and streaming hooks. Redis replay proofs and thread mode
 remain isolated by authenticated owner and stable Codex thread identity.
 
 Build the standalone wheel with `uv build --package staticduo-litellm --wheel`.
+
+Upstream files patched by the fork are tracked in `fork-ledger.json`; see `FORK_LEDGER.md`

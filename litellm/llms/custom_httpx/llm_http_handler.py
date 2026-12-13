@@ -3999,6 +3999,7 @@ class BaseLLMHTTPHandler:
             has_codex_continuation,
             recover_codex_capacity,
         )
+        from litellm.llms.chatgpt.capacity_stream import CodexCapacityResponsesStream
 
         capacity_policy: Final = CodexCapacityRetry.configured() if custom_llm_provider == "chatgpt" else None
         try:
@@ -4043,7 +4044,11 @@ class BaseLLMHTTPHandler:
                         and _is_sized_json_body(response)
                         and _is_json_document(await response.aread())
                     ):
-                        return ResponsesAPIStreamingIterator(
+                        return (
+                            partial(CodexCapacityResponsesStream, decoded_events=capacity_response.events)
+                            if capacity_policy is not None
+                            else ResponsesAPIStreamingIterator
+                        )(
                             response=response,
                             model=model,
                             logging_obj=logging_obj,
@@ -4052,8 +4057,6 @@ class BaseLLMHTTPHandler:
                             custom_llm_provider=custom_llm_provider,
                             request_data=request_context,
                             call_type=CallTypes.responses.value,
-                            codex_capacity_enabled=capacity_policy is not None,
-                            decoded_events=capacity_response.events,
                         )
                 await response.aread()
         except CodexCapacityError:
@@ -7925,11 +7928,9 @@ class BaseLLMHTTPHandler:
             )
 
         if responses_api_provider_config is None or not responses_api_provider_config.supports_native_websocket():
-            from litellm.responses.streaming_iterator import (
-                ManagedResponsesWebSocketHandler,
-            )
+            from litellm.llms.chatgpt.capacity_stream import CodexCapacityResponsesWebSocketHandler
 
-            handler: Final = ManagedResponsesWebSocketHandler(
+            handler: Final = CodexCapacityResponsesWebSocketHandler(
                 websocket=websocket,
                 model=model,
                 logging_obj=logging_obj,

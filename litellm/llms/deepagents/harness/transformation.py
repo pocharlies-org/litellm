@@ -100,7 +100,7 @@ def normalized_tool_name(native: str) -> str:
 
 def blocked_tools(permissions: str, disable_tools: Sequence[str]) -> frozenset[str]:
     """Native tool names the model must not see or call."""
-    disabled: Final = frozenset(native_tool_name(name) for name in disable_tools)
+    disabled = frozenset(native_tool_name(name) for name in disable_tools)
     if permissions == "read-only":
         return disabled | WRITE_TOOLS | EXECUTE_TOOLS
     if permissions == "edit":
@@ -121,7 +121,7 @@ def interrupt_config(
 
 
 def recursion_limit(ctx: SessionContext) -> int:
-    options: Final = ctx.options if isinstance(ctx.options, DeepAgentsOptions) else None
+    options = ctx.options if isinstance(ctx.options, DeepAgentsOptions) else None
     if options is not None and options.recursion_limit is not None:
         return options.recursion_limit
     if ctx.max_turns is not None:
@@ -161,8 +161,8 @@ def _is_text_block(block: object) -> bool:
 
 def reasoning_text(message: object) -> str:
     """Reasoning deltas from additional_kwargs or reasoning/thinking content blocks."""
-    extra: Final = getattr(message, "additional_kwargs", None) or MappingProxyType[str, object]({})
-    reasoning: Final = extra.get("reasoning_content")
+    extra = getattr(message, "additional_kwargs", None) or MappingProxyType[str, object]({})
+    reasoning = extra.get("reasoning_content")
     if isinstance(reasoning, str) and reasoning:
         return reasoning
     blocks: Final = _list_or_none(getattr(message, "content", None))
@@ -181,10 +181,10 @@ def stream_events(
     """Text / Reasoning deltas for one streamed message chunk."""
     if getattr(message, "type", None) not in ("AIMessageChunk", "ai"):
         return []  # mutable-ok: returns a list; existing callers/tests compare it to list literals
-    reasoning: Final = reasoning_text(message)
-    text: Final = content_text(getattr(message, "content", ""))
-    reasoning_events: Final[tuple[Event, ...]] = (Reasoning(delta=reasoning),) if reasoning else ()
-    text_events: Final[tuple[Event, ...]] = (Text(delta=text),) if text else ()
+    reasoning = reasoning_text(message)
+    text = content_text(getattr(message, "content", ""))
+    reasoning_events: tuple[Event, ...] = (Reasoning(delta=reasoning),) if reasoning else ()
+    text_events: tuple[Event, ...] = (Text(delta=text),) if text else ()
     return [  # mutable-ok: returns a list; existing callers/tests compare it to list literals
         *reasoning_events,
         *text_events,
@@ -192,8 +192,8 @@ def stream_events(
 
 
 def tool_call_event(call: Mapping[str, object]) -> ToolCall:
-    native: Final = str(call.get("name") or "")
-    args: Final = call.get("args")
+    native = str(call.get("name") or "")
+    args = call.get("args")
     return ToolCall(
         id=str(call.get("id") or ""),
         name=normalized_tool_name(native),
@@ -228,7 +228,7 @@ def update_events(
 
 
 def _message_events(message: object, skip_tools: frozenset[str]) -> tuple[Event, ...]:
-    kind: Final = getattr(message, "type", None)
+    kind = getattr(message, "type", None)
     if kind == "ai":
         calls: Final = _TOOL_CALLS.validate_python(getattr(message, "tool_calls", None) or ())
         return tuple(tool_call_event(call) for call in calls if call.get("name") not in skip_tools)
@@ -255,8 +255,8 @@ def interrupts_in(
     nodes: Final = _mapping_or_none(update)
     if nodes is None:
         return []  # mutable-ok: returns a list; existing callers/tests compare it to list literals
-    found: Final = nodes.get("__interrupt__")
-    items: Final = tuple(found) if isinstance(found, (list, tuple)) else ()
+    found = nodes.get("__interrupt__")
+    items = tuple(found) if isinstance(found, (list, tuple)) else ()
     return list(items)  # mutable-ok: list return; callers/tests compare to lists
 
 
@@ -272,7 +272,7 @@ def final_ai_text(messages: Sequence[object]) -> str:
 def structured_json(value: object) -> str | None:
     if value is None:
         return None
-    dump: Final = getattr(value, "model_dump_json", None)
+    dump = getattr(value, "model_dump_json", None)
     if callable(dump):
         return str(dump())
     return json.dumps(value, default=str)
@@ -286,7 +286,7 @@ def approval_requests(
     if payload is None:
         return []  # mutable-ok: returns a list; existing callers/tests compare it to list literals
     requests: Final = _list_or_none(payload.get("action_requests"))
-    kept: Final = tuple(r for r in requests if isinstance(r, Mapping)) if requests is not None else ()
+    kept = tuple(r for r in requests if isinstance(r, Mapping)) if requests is not None else ()
     return list(kept)  # mutable-ok: list return; callers/tests compare to lists
 
 

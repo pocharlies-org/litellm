@@ -1473,6 +1473,7 @@ async def test_create_mcp_server_decrypts_env_vars_when_prisma_returns_json_stri
                 "transport": "http",
                 "mcp_access_groups": [],
                 "allowed_tools": [],
+                "disallowed_tools": [],
                 "extra_headers": [],
                 "args": [],
                 "allow_all_keys": False,

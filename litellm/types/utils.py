@@ -3244,7 +3244,7 @@ class AdapterCompletionStreamWrapper:
         except StopIteration:
             raise StopIteration
         except Exception as e:
-            print(f"AdapterCompletionStreamWrapper - {e}")  # noqa: T201  # Legacy adapter reports stream failures to stdout
+            verbose_logger.debug("AdapterCompletionStreamWrapper - %s", e)
 
     async def __anext__(self):
         try:

@@ -13008,6 +13008,7 @@ async def _boot_db_backed_proxy(
     monkeypatch.setattr(proxy_utils, "litellm_config_cache", DualCache())
     monkeypatch.delenv("LITELLM_CONFIG_BUCKET_NAME", raising=False)
     monkeypatch.delitem(proxy_server.app.dependency_overrides, user_api_key_auth, raising=False)
+    monkeypatch.setattr(proxy_server.app.router, "routes", list(proxy_server.app.router.routes))
     _registered_pass_through_routes.clear()
 
     await proxy_config.load_config(router=None, config_file_path=str(config_path))

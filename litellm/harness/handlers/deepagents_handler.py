@@ -53,7 +53,7 @@ if TYPE_CHECKING:
     from litellm.llms.base_llm.harness.transformation import BaseHarnessConfig
     from litellm.llms.deepagents.harness.sandbox_backend import SandboxBackend, ToolFilterMiddleware, UsageCallback
 
-_MODEL_NODE: Final = "model"
+_MODEL_NODE = "model"
 
 
 class _SandboxBackendModule(Protocol):
@@ -101,12 +101,12 @@ class DeepAgentsDeps:
 def load_deps() -> DeepAgentsDeps:
     """Import deepagents + langchain-litellm, or raise HarnessInstallFailed."""
     try:
-        deepagents: Final = importlib.import_module("deepagents")
-        subagents: Final = importlib.import_module("deepagents.middleware.subagents")
-        chat: Final = importlib.import_module("langchain_litellm")
-        memory: Final = importlib.import_module("langgraph.checkpoint.memory")
-        lg_types: Final = importlib.import_module("langgraph.types")
-        messages: Final = importlib.import_module("langchain_core.messages")
+        deepagents = importlib.import_module("deepagents")
+        subagents = importlib.import_module("deepagents.middleware.subagents")
+        chat = importlib.import_module("langchain_litellm")
+        memory = importlib.import_module("langgraph.checkpoint.memory")
+        lg_types = importlib.import_module("langgraph.types")
+        messages = importlib.import_module("langchain_core.messages")
         from litellm.llms.deepagents.harness import sandbox_backend as backend
     except ImportError as e:
         raise HarnessInstallFailed(f"{INSTALL_HINT} ({e})") from e
@@ -141,7 +141,7 @@ def _convert_to_openai_messages(messages: ModuleType) -> object:
     return require_attributes(messages, _MessagesModule, "convert_to_openai_messages").convert_to_openai_messages
 
 
-_SHARED_CHECKPOINTER: Final[dict[str, object]] = {}  # mutable-ok: process-wide lazy singleton slot for the checkpointer
+_SHARED_CHECKPOINTER: dict[str, object] = {}  # mutable-ok: process-wide lazy singleton slot for the checkpointer
 
 
 def shared_checkpointer(deps: DeepAgentsDeps) -> object:
@@ -169,10 +169,10 @@ class DeepAgentsHandler(BaseHarnessHandler):
 
     async def start(self, ctx: SessionContext) -> None:
         self.config.validate_environment(ctx)
-        deps: Final = load_deps()
+        deps = load_deps()
         self._deps = deps
-        blocked: Final = blocked_tools(ctx.permissions, ctx.disable_tools)
-        backend: Final = deps.backend.SandboxBackend(
+        blocked = blocked_tools(ctx.permissions, ctx.disable_tools)
+        backend = deps.backend.SandboxBackend(
             ctx.sandbox,
             loop=asyncio.get_running_loop(),
             writable=WRITE_TOOLS.isdisjoint(blocked),
@@ -207,15 +207,15 @@ class DeepAgentsHandler(BaseHarnessHandler):
         self, ctx: SessionContext
     ) -> list[dict[str, object]]:  # mutable-ok: BaseHarnessHandler.history API returns OpenAI message dicts
         agent, deps = self._require_agent()
-        snapshot: Final = await agent.aget_state(self._run_config(ctx, None))
-        messages: Final = (snapshot.values or MappingProxyType({})).get("messages") or ()
+        snapshot = await agent.aget_state(self._run_config(ctx, None))
+        messages = (snapshot.values or MappingProxyType({})).get("messages") or ()
         converted: Final = callable_of(deps.convert_to_openai_messages)(messages)
         return _OPENAI_MESSAGES.validate_python(converted)
 
     async def turn(self, ctx: SessionContext, prompt: str) -> AsyncIterator[Event]:
         agent, deps = self._require_agent()
-        run_config: Final = self._run_config(ctx, deps.backend.UsageCallback(ctx, ctx.model))
-        user_message: Final = {"role": "user", "content": prompt}  # mutable-ok: LangGraph input message dict
+        run_config = self._run_config(ctx, deps.backend.UsageCallback(ctx, ctx.model))
+        user_message = {"role": "user", "content": prompt}  # mutable-ok: LangGraph input message dict
         payload: object = {"messages": [user_message]}
         while True:
             state = TurnState()
@@ -264,8 +264,8 @@ class DeepAgentsHandler(BaseHarnessHandler):
                     yield event
 
     async def _finish_turn(self, ctx: SessionContext, agent: CompiledStateGraph, run_config: RunnableConfig) -> None:
-        snapshot: Final = await agent.aget_state(run_config)
-        values: Final = snapshot.values or MappingProxyType({})
+        snapshot = await agent.aget_state(run_config)
+        values = snapshot.values or MappingProxyType({})
         ctx.final_text = final_ai_text(values.get("messages") or ())
         if ctx.output is not None:
             ctx.output_json = structured_json(values.get("structured_response"))
@@ -276,7 +276,7 @@ class DeepAgentsHandler(BaseHarnessHandler):
         return self._agent, self._deps
 
     def _run_config(self, ctx: SessionContext, usage_callback: BaseCallbackHandler | None) -> RunnableConfig:
-        run_config: Final[RunnableConfig] = {
+        run_config: RunnableConfig = {
             "configurable": {"thread_id": self._thread_id or ctx.session_id},
             "recursion_limit": recursion_limit(ctx),
         }
@@ -286,24 +286,24 @@ class DeepAgentsHandler(BaseHarnessHandler):
 
     @staticmethod
     def _middleware(deps: DeepAgentsDeps, blocked: frozenset[str]) -> list[object]:  # mutable-ok: deepagents API
-        filters: Final = (deps.backend.ToolFilterMiddleware(blocked),) if blocked else ()
+        filters = (deps.backend.ToolFilterMiddleware(blocked),) if blocked else ()
         return list(filters)  # mutable-ok: deepagents create_deep_agent(middleware=) takes a list
 
     def _subagents(
         self, ctx: SessionContext, deps: DeepAgentsDeps, blocked: frozenset[str]
     ) -> list[object]:  # mutable-ok: deepagents create_deep_agent(subagents=) takes a list
         """User subagents, plus a general-purpose one that honours disable_tools when set."""
-        options: Final = ctx.options if isinstance(ctx.options, DeepAgentsOptions) else None
-        user_subagents: Final = tuple(options.subagents) if options is not None else ()
+        options = ctx.options if isinstance(ctx.options, DeepAgentsOptions) else None
+        user_subagents = tuple(options.subagents) if options is not None else ()
         defaults: Final = deps.subagent_defaults
-        has_general: Final = any(
+        has_general = any(
             isinstance(s, Mapping) and s.get("name") == subscript(defaults, "name") for s in user_subagents
         )
-        spec: Final = {
+        spec = {
             **unpackable_mapping(defaults),
             "middleware": self._middleware(deps, blocked),
         }  # mutable-ok: SubAgent dict
-        general: Final = (spec,) if blocked and not has_general else ()
+        general = (spec,) if blocked and not has_general else ()
         return [*general, *user_subagents]  # mutable-ok: deepagents create_deep_agent(subagents=) takes a list
 
     @staticmethod

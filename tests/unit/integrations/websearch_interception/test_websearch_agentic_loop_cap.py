@@ -2658,6 +2658,23 @@ AZURE_AND_CHATGPT_RESPONSES_DEPLOYMENTS: Final = pytest.mark.parametrize(
 )
 
 
+def _event_stream_when_requested(
+    reply: Callable[[httpx.Request], httpx.Response],
+) -> Callable[[httpx.Request], httpx.Response]:
+    def respond(request: httpx.Request) -> httpx.Response:
+        response: Final = reply(request)
+        if json.loads(request.content).get("stream") is not True:
+            return response
+        completed: Final = json.dumps({"type": "response.completed", "response": response.json()})
+        return httpx.Response(
+            response.status_code,
+            headers={"content-type": "text/event-stream"},
+            content=f"event: response.completed\ndata: {completed}\n\n".encode(),
+        )
+
+    return respond
+
+
 def _responses_route_for_a_signed_in_deployment(
     model: str, responses_url: str, monkeypatch: pytest.MonkeyPatch, respx_mock: respx.MockRouter, tmp_path: Path
 ) -> respx.Route:
@@ -2672,7 +2689,7 @@ def _responses_route_for_a_signed_in_deployment(
     )
     litellm.in_memory_llm_clients_cache.flush_cache()
     return respx_mock.post(url__startswith=responses_url).mock(
-        side_effect=_responses_reply_asking_for_another_search_until_enough_results
+        side_effect=_event_stream_when_requested(_responses_reply_asking_for_another_search_until_enough_results)
     )
 
 

@@ -62,6 +62,8 @@ _LITELLM_STATE: Final = snapshot_mutable_state(litellm)
 _PROXY_SERVER_STATE: Final = snapshot_mutable_state(litellm.proxy.proxy_server)
 _FLUSHABLE_CACHES: Final = collect_flushable_caches((litellm, litellm.proxy.proxy_server))
 _PROXY_APP_LIFESPAN: Final = litellm.proxy.proxy_server.app.router.lifespan_context
+_PROXY_LOGGING: Final = litellm.proxy.proxy_server.proxy_logging_obj
+_PROXY_HOOKS: Final = tuple(_PROXY_LOGGING.proxy_hook_mapping.items())
 
 
 @pytest.fixture(scope="function", autouse=True)
@@ -80,6 +82,8 @@ def setup_and_teardown():
       - Any module-level object instance that exposes flush_cache() (the
         DualCache and LLMClientCache family), which handles cache state
         that can't round-trip through deepcopy because of internal locks.
+      - The proxy hooks on the import-time ProxyLogging. Proxy startup
+        registers them there, built around whatever prisma_client it had.
 
     What is NOT reset:
       - Class instances without flush_cache() (e.g. ProxyLogging,
@@ -92,6 +96,7 @@ def setup_and_teardown():
     restore_mutable_state(litellm, _LITELLM_STATE)
     restore_mutable_state(litellm.proxy.proxy_server, _PROXY_SERVER_STATE)
     flush_caches(_FLUSHABLE_CACHES)
+    _PROXY_LOGGING.proxy_hook_mapping = dict(_PROXY_HOOKS)
 
     loop = asyncio.get_event_loop_policy().new_event_loop()
     asyncio.set_event_loop(loop)

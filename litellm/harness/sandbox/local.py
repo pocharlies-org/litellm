@@ -40,7 +40,7 @@ _TEMPDIR_PREFIX: Final = "litellm-harness-"
 
 def is_secret_env_name(name: str) -> bool:
     """True if an env var name looks like a provider credential."""
-    upper: Final = name.upper()
+    upper = name.upper()
     if upper in _SECRET_NAMES or upper.startswith(_SECRET_PREFIXES):
         return True
     return any(part in upper for part in _SECRET_SUBSTRINGS)
@@ -51,9 +51,9 @@ def filtered_environ(
     extra: Mapping[str, str] | None = None,
 ) -> Mapping[str, str]:
     """base (default os.environ) without provider secrets, then extra on top."""
-    source: Final = os.environ if base is None else base
-    kept: Final = ((k, v) for k, v in source.items() if not is_secret_env_name(k))
-    overlay: Final = extra.items() if extra else ()
+    source = os.environ if base is None else base
+    kept = ((k, v) for k, v in source.items() if not is_secret_env_name(k))
+    overlay = extra.items() if extra else ()
     return MappingProxyType(dict(itertools.chain(kept, overlay)))
 
 
@@ -107,7 +107,7 @@ async def _read_all(handle: Process) -> tuple[bytes, bytes, int]:
     if handle.stdin is not None:
         handle.stdin.close()
     stdout, stderr = await asyncio.gather(handle.stdout.read(), handle.stderr.read())
-    exit_code: Final = await handle.wait()
+    exit_code = await handle.wait()
     return stdout, stderr, exit_code
 
 
@@ -158,8 +158,8 @@ class LocalSandbox:
 
     def resolve_path(self, path: str) -> str:
         """Absolute real path for path; SandboxError if it escapes the sandbox."""
-        joined: Final = path if os.path.isabs(path) else os.path.join(self.workdir, path)
-        real: Final = os.path.realpath(joined)
+        joined = path if os.path.isabs(path) else os.path.join(self.workdir, path)
+        real = os.path.realpath(joined)
         if not any(_is_within(real, root) for root in self._allowed_roots()):
             raise SandboxError(f"path escapes the sandbox: {path}")
         return real
@@ -167,7 +167,7 @@ class LocalSandbox:
     def _resolve_cwd(self, cwd: str | None) -> str:
         if cwd is None:
             return self.workdir
-        resolved: Final = self.resolve_path(cwd)
+        resolved = self.resolve_path(cwd)
         if not os.path.isdir(resolved):
             raise SandboxError(f"cwd is not a directory: {cwd}")
         return resolved
@@ -187,7 +187,7 @@ class LocalSandbox:
             raise SandboxError("exec() needs a non-empty command")
         work_dir: Final = self._resolve_cwd(cwd)
         try:
-            proc: Final = await asyncio.create_subprocess_exec(
+            proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
@@ -198,7 +198,7 @@ class LocalSandbox:
             )
         except (FileNotFoundError, PermissionError) as exc:
             raise SandboxError(f"could not start {cmd[0]}: {exc}") from exc
-        handle: Final = SubprocessHandle(proc)
+        handle = SubprocessHandle(proc)
         self._processes.add(handle)
         return handle
 
@@ -210,7 +210,7 @@ class LocalSandbox:
         cwd: str | None = None,
         timeout: float | None = None,
     ) -> CompletedRun:
-        handle: Final = await self.exec(cmd, env=env, cwd=cwd)
+        handle = await self.exec(cmd, env=env, cwd=cwd)
         try:
             return await collect_output(handle, cmd, timeout)
         finally:
@@ -218,7 +218,7 @@ class LocalSandbox:
 
     async def read(self, path: str) -> bytes:
         self._check_open()
-        resolved: Final = self.resolve_path(path)
+        resolved = self.resolve_path(path)
         try:
             return await asyncio.to_thread(_read_bytes, resolved)
         except OSError as exc:
@@ -226,7 +226,7 @@ class LocalSandbox:
 
     async def write(self, path: str, data: bytes) -> None:
         self._check_open()
-        resolved: Final = self.resolve_path(path)
+        resolved = self.resolve_path(path)
         try:
             await asyncio.to_thread(_write_bytes, resolved, data)
         except OSError as exc:
@@ -241,7 +241,7 @@ class LocalSandbox:
     async def tempdir(self) -> str:
         """A private temp dir (e.g. for CODEX_HOME), removed on close()."""
         self._check_open()
-        path: Final = os.path.realpath(tempfile.mkdtemp(prefix=_TEMPDIR_PREFIX))
+        path = os.path.realpath(tempfile.mkdtemp(prefix=_TEMPDIR_PREFIX))
         self._tempdirs.append(path)
         return path
 
@@ -253,7 +253,7 @@ class LocalSandbox:
         if self._closed:
             return
         self._closed = True
-        live: Final = tuple(h for h in self._processes if h.returncode is None)
+        live = tuple(h for h in self._processes if h.returncode is None)
         await asyncio.gather(*(h.kill() for h in live), return_exceptions=True)
         self._processes.clear()
         for path in self._tempdirs:

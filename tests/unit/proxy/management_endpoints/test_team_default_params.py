@@ -231,12 +231,16 @@ class TestNewTeamDefaultParamsApplied:
 
         create: Final = AsyncMock(side_effect=_create)
         tx: Final = MagicMock()
+        tx.query_raw = AsyncMock(return_value=[])
         tx.litellm_teamtable.create = create
         prisma_client.db.tx.return_value.__aenter__.return_value = tx
         reconcile: Final = AsyncMock(return_value=())
         monkeypatch.setattr(team_endpoints, "reconcile_team_access_group_membership", reconcile)
         monkeypatch.setattr(team_endpoints, "invalidate_access_group_caches", AsyncMock())
         monkeypatch.setattr(team_endpoints, "_add_team_members_to_team", AsyncMock())
+        monkeypatch.setattr(
+            team_endpoints, "_add_initial_team_members", AsyncMock(side_effect=lambda **kwargs: kwargs["created_team"])
+        )
 
         response: Final = await new_team(data=data, user_api_key_dict=self._make_admin_auth(), http_request=MagicMock())
         return response, create, reconcile

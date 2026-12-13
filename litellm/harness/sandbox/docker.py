@@ -23,7 +23,7 @@ _WHICH_SCRIPT: Final = 'command -v "$1"'
 
 
 def _snapshot_script() -> str:
-    prune: Final = " -o ".join(f"-name '{name}'" for name in sorted(HARNESS_SNAPSHOT_SKIP_DIRS))
+    prune = " -o ".join(f"-name '{name}'" for name in sorted(HARNESS_SNAPSHOT_SKIP_DIRS))
     return (
         'cd "$1" && find . -type d \\( '
         + prune
@@ -78,7 +78,7 @@ class DockerSandbox:
         return f"DockerSandbox({self.image!r}, workdir={self.workdir!r})"
 
     def _docker_binary(self) -> str:
-        binary: Final = shutil.which("docker")
+        binary = shutil.which("docker")
         if binary is None:
             raise SandboxError(
                 "docker sandbox requires the `docker` CLI on PATH; install Docker or use sandbox.local(path)"
@@ -88,7 +88,7 @@ class DockerSandbox:
     async def _spawn(self, args: Sequence[str]) -> SubprocessHandle:
         """Start `docker <args>` with stdin/stdout/stderr pipes."""
         try:
-            proc: Final = await asyncio.create_subprocess_exec(
+            proc = await asyncio.create_subprocess_exec(
                 self._docker_binary(),
                 *args,
                 stdin=asyncio.subprocess.PIPE,
@@ -107,7 +107,7 @@ class DockerSandbox:
         timeout: float | None = None,
     ) -> tuple[int, bytes, bytes]:
         """Run `docker <args>` to completion; returns (exit_code, stdout, stderr)."""
-        handle: Final = await self._spawn(args)
+        handle = await self._spawn(args)
         try:
             return await asyncio.wait_for(_communicate(handle, input), timeout)
         except asyncio.TimeoutError:
@@ -117,11 +117,11 @@ class DockerSandbox:
     def run_args(
         self,
     ) -> list[str]:  # mutable-ok: argv is returned as a list, the shape callers and tests compare against
-        name_args: Final = ("--name", self.name) if self.name else ()
-        mount_args: Final = tuple(
+        name_args = ("--name", self.name) if self.name else ()
+        mount_args = tuple(
             arg for host, container in self.mounts.items() for arg in ("-v", f"{host}:{container}")
         )  # comprehension-ok: flattens (flag, value) pairs into argv
-        env_args: Final = tuple(
+        env_args = tuple(
             arg for key, value in self.env.items() for arg in ("-e", f"{key}={value}")
         )  # comprehension-ok: flattens (flag, value) pairs into argv
         return [  # mutable-ok: argv is returned as a list, the shape callers and tests compare against
@@ -147,7 +147,7 @@ class DockerSandbox:
         env: Mapping[str, str] | None = None,
         cwd: str | None = None,
     ) -> list[str]:  # mutable-ok: argv is returned as a list, the shape callers and tests compare against
-        env_args: Final = tuple(
+        env_args = tuple(
             arg for key, value in (env.items() if env else ()) for arg in ("-e", f"{key}={value}")
         )  # comprehension-ok: flattens (flag, value) pairs into argv
         return [  # mutable-ok: argv is returned as a list, the shape callers and tests compare against
@@ -162,7 +162,7 @@ class DockerSandbox:
 
     def container_path(self, path: str) -> str:
         """Absolute container path; relative paths resolve against workdir."""
-        joined: Final = path if posixpath.isabs(path) else posixpath.join(self.workdir, path)
+        joined = path if posixpath.isabs(path) else posixpath.join(self.workdir, path)
         return posixpath.normpath(joined)
 
     async def start(self) -> str:
@@ -175,14 +175,14 @@ class DockerSandbox:
             code, out, err = await self._docker(self.run_args())
             if code != 0:
                 raise SandboxError(f"docker run {self.image} failed ({code}): {err.decode(errors='replace').strip()}")
-            container_id: Final = out.decode().strip()
+            container_id = out.decode().strip()
             if not container_id:
                 raise SandboxError("docker run returned no container id")
             self.container_id = container_id
             return container_id
 
     async def _exec_capture(self, cmd: Sequence[str], *, input: bytes | None = None) -> tuple[int, bytes, bytes]:
-        container_id: Final = await self.start()
+        container_id = await self.start()
         return await self._docker(self.exec_args(container_id, cmd), input=input)
 
     async def exec(
@@ -194,8 +194,8 @@ class DockerSandbox:
     ) -> SubprocessHandle:
         if not cmd:
             raise SandboxError("exec() needs a non-empty command")
-        container_id: Final = await self.start()
-        handle: Final = await self._spawn(self.exec_args(container_id, cmd, env=env, cwd=cwd))
+        container_id = await self.start()
+        handle = await self._spawn(self.exec_args(container_id, cmd, env=env, cwd=cwd))
         self._processes.add(handle)
         return handle
 
@@ -207,21 +207,21 @@ class DockerSandbox:
         cwd: str | None = None,
         timeout: float | None = None,
     ) -> CompletedRun:
-        handle: Final = await self.exec(cmd, env=env, cwd=cwd)
+        handle = await self.exec(cmd, env=env, cwd=cwd)
         try:
             return await collect_output(handle, cmd, timeout)
         finally:
             self._processes.discard(handle)
 
     async def read(self, path: str) -> bytes:
-        target: Final = self.container_path(path)
+        target = self.container_path(path)
         code, out, err = await self._exec_capture(("cat", target))
         if code != 0:
             raise SandboxError(f"could not read {target}: {err.decode(errors='replace').strip()}")
         return out
 
     async def write(self, path: str, data: bytes) -> None:
-        target: Final = self.container_path(path)
+        target = self.container_path(path)
         code, _, err = await self._exec_capture(("sh", "-c", _WRITE_SCRIPT, "sh", target), input=data)
         if code != 0:
             raise SandboxError(f"could not write {target}: {err.decode(errors='replace').strip()}")
@@ -231,13 +231,13 @@ class DockerSandbox:
 
     async def which(self, binary: str) -> str | None:
         code, out, _ = await self._exec_capture(("sh", "-lc", _WHICH_SCRIPT, "sh", binary))
-        found: Final = out.decode(errors="replace").strip()
+        found = out.decode(errors="replace").strip()
         return found if code == 0 and found else None
 
     async def tempdir(self) -> str:
         """A fresh `mktemp -d` directory inside the container."""
         code, out, err = await self._exec_capture(("mktemp", "-d"))
-        path: Final = out.decode(errors="replace").strip()
+        path = out.decode(errors="replace").strip()
         if code != 0 or not path:
             raise SandboxError(f"mktemp -d failed: {err.decode(errors='replace').strip()}")
         return path
@@ -252,7 +252,7 @@ class DockerSandbox:
         if self._closed:
             return
         self._closed = True
-        live: Final = tuple(h for h in self._processes if h.returncode is None)
+        live = tuple(h for h in self._processes if h.returncode is None)
         await asyncio.gather(*(h.kill() for h in live), return_exceptions=True)
         self._processes.clear()
         if self.container_id is not None:

@@ -158,7 +158,7 @@ class CoherePassthroughLoggingHandler(BasePassthroughLoggingHandler):
                     "result": litellm_model_response,
                     "kwargs": kwargs,
                 }
-            except Exception as e:  # noqa: BLE001  # pricing callbacks must not replace a successful passthrough response
+            except Exception as e:
                 verbose_proxy_logger.warning(
                     "Could not price the Cohere passthrough embed response, logging it without a cost: %s", e
                 )

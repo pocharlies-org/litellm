@@ -13,7 +13,7 @@ from litellm.cost.shared.utils import (
 from litellm.types.utils import ModelInfo, ModelResponse, Usage
 
 """
-Gemini pricing covers:
+Gemini pricing covers: 
 - token
 - image
 - audio
@@ -21,7 +21,7 @@ Gemini pricing covers:
 """
 
 """
-Vertex AI -> character based pricing
+Vertex AI -> character based pricing 
 
 Google AI Studio -> token based pricing
 """

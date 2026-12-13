@@ -70,6 +70,11 @@ UV_RUN := $(UV) run --no-sync
 BASE_REF ?=
 export BASE_REF
 RESOLVE_BASE = python3 litellm/scripts/default_branch.py --base "$(BASE_REF)"
+# Fork gates attribute upstream-owned diagnostics per diagnostic (litellm/scripts/staticduo_attributed_gate.py)
+# whenever a fetched upstream ref exists; without one they keep the strict merge-base ceiling.
+UPSTREAM_REF ?= $(shell git rev-parse --verify --quiet upstream/main >/dev/null 2>&1 && echo upstream/main)
+export UPSTREAM_REF
+LINT_GATE = $(if $(UPSTREAM_REF),litellm/scripts/staticduo_attributed_gate.py --upstream-ref "$(UPSTREAM_REF)" --gate $(1),litellm/scripts/$(2))
 
 # Machine-wide slot queue for the heavy targets below; python3 + stdlib only, so
 # it runs before any venv exists. See litellm/scripts/gate_slot_lock.py.
@@ -210,7 +215,7 @@ lint-ruff-FULL-dev: install-dev
 	else echo "No changed .py files to check."; fi
 
 lint-basedpyright: $(LINT_DEP_INSTALL) $(LINT_DEP_BASE)
-	$(UV_RUN) python litellm/scripts/type_check_gate.py --base "$(BASE_REF)"
+	$(UV_RUN) python $(call LINT_GATE,basedpyright,type_check_gate.py) --base "$(BASE_REF)"
 
 lint-e2e-basedpyright: $(LINT_E2E_DEP_INSTALL)
 	$(UV_RUN) basedpyright --pythonpath "$$($(UV_RUN) python -c 'import sys; print(sys.executable)')" tests/e2e tests/e2e_harness
@@ -218,13 +223,13 @@ lint-e2e-basedpyright: $(LINT_E2E_DEP_INSTALL)
 # Type-discipline gate (mutable collections / casts / type guards / kwargs /
 # unexplained suppressions), the test-linting.yml step `make lint` used to omit.
 lint-type-discipline: $(LINT_DEP_INSTALL) $(LINT_DEP_BASE)
-	$(UV_RUN) python litellm/scripts/type_discipline_gate.py --base "$(BASE_REF)"
+	$(UV_RUN) python $(call LINT_GATE,type-discipline,type_discipline_gate.py) --base "$(BASE_REF)"
 
 # Test-quality gate (zero-assert / mock-echo tests, sys.path.insert, raw env writes,
 # litellm module-global mutation, credential-gated skips, conftest snapshot
 # inventory), counted across tests/ the same delta-vs-base way.
 lint-test-quality: $(LINT_DEP_INSTALL) $(LINT_DEP_BASE)
-	$(UV_RUN) python litellm/scripts/test_quality_gate.py --base "$(BASE_REF)"
+	$(UV_RUN) python $(call LINT_GATE,test-quality,test_quality_gate.py) --base "$(BASE_REF)"
 
 # OpenAPI docs gate (POST routes without a request body schema, a description or a
 # 200 schema in app.openapi()), counted the same delta-vs-base way so a new endpoint
@@ -235,12 +240,12 @@ lint-openapi-docs: $(LINT_DEP_INSTALL) $(LINT_DEP_BASE)
 lint-format: format-check
 
 lint-ruff-strict: install-dev
-	$(UV_RUN) python litellm/scripts/ruff_strict_gate.py --base "$(BASE_REF)"
+	$(UV_RUN) python $(call LINT_GATE,ruff-strict,ruff_strict_gate.py) --base "$(BASE_REF)"
 
 # Strict gate, invoked the same way CI does in test-linting.yml so a local pass
 # means the CI check will pass too.
 lint-gate: $(LINT_DEP_INSTALL) $(LINT_DEP_BASE)
-	$(UV_RUN) python litellm/scripts/ruff_strict_gate.py --base "$(BASE_REF)"
+	$(UV_RUN) python $(call LINT_GATE,ruff-strict,ruff_strict_gate.py) --base "$(BASE_REF)"
 
 check-circular-imports: $(LINT_DEP_INSTALL)
 	cd litellm && $(UV_RUN) python ../tests/documentation_tests/test_circular_imports.py && cd ..

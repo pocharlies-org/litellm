@@ -902,10 +902,10 @@ jobs:
               tests/unit/responses/test_responses_supported_endpoints_passthrough.py
               tests/unit/responses/test_responses_utils.py
               tests/unit/responses/test_responses_websocket_all_providers.py
+              tests/unit/responses/test_responses_websocket_all_providers_staticduo.py
               tests/unit/responses/test_rust_bridge_websocket.py
               tests/unit/responses/test_sse_output_recovery.py
               tests/unit/responses/test_streaming_iterator.py
-              tests/llm_responses_api_testing/test_base_responses_api_streaming_iterator.py
               tests/unit/responses/test_streaming_iterator_error_events.py
               tests/unit/responses/test_text_format_conversion.py
               tests/unit/types
@@ -1599,7 +1599,7 @@ jobs:
     timeout-minutes: 20
     env:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
-      PYTHONPATH: ${{ github.workspace }}
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/litellm/extensions/staticduo-litellm/src
       UV_PYTHON: "3.10"
       OPENAI_VERSIONS: "2.25.0 3.0.0 3.25.0"
     steps:

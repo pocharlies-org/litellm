@@ -1,0 +1,3387 @@
+{
+ "schema_version": 1,
+ "entries": [
+  {
+   "path": ".github/actions/build-rust-bridge/action.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/actions/detect-changes/action.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/ci-coverage-allowlist.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/codeql/codeql-config.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/osv-scanner.toml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/scripts/ci/classify_changes.sh",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/codeql.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/codspeed.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/cost-map-guard.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/e2e_record_replay.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/image-scan.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/interactions-spec-canary.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/mutation-test.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/publish-lint-base-counts.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/test-e2e-redis-chaos.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/test-integration.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/test-linting.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/test-mcp-dependency-resolution.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/test-merge-smoke.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/test-rust-db.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/test-rust.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/test-terraform-provider.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".github/workflows/test-unit.yml",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": ".gitignore",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": "AGENTS.md",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": "Makefile",
+   "capability": "build_ci",
+   "target": "core"
+  },
+  {
+   "path": "README.md",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/__init__.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/_lazy_imports.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/_lazy_imports_registry.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/_logging.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/accounting/application.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/accounting/worker.py",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
+   "path": "litellm/caching/caching.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/caching/caching_handler.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/caching/redis_cache.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/completion_extras/litellm_responses_transformation/handler.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/constants.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/cost/batch/calculator.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/cost/dispatch.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/cost/image/dispatch.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/cost/realtime/calculator.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "litellm/cost/rerank/calculator.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/cost/shared/model_resolution.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/cost/shared/utils.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/cost_calculator.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/deploy/docker/Dockerfile",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/deploy/docker/Dockerfile.dockerignore",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/deploy/helm/litellm/templates/backend/deployment.yaml",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/deploy/helm/litellm/templates/ingress.yaml",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/deploy/helm/litellm/tests/component_hosts_tests.yaml",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/deploy/helm/litellm/tests/ingress_controller_tests.yaml",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/enterprise/litellm_enterprise/enterprise_callbacks/send_emails/endpoints.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/evals/main.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/google_genai/adapters/handler.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/google_genai/main.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/images/main.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/integrations/anthropic_cache_control_hook.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/integrations/custom_guardrail.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "litellm/integrations/lens/proxy/adapter.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/integrations/otel/mappers/openinference.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/integrations/otel/mappers/utils.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/integrations/otel/model/spans.py",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
+   "path": "litellm/integrations/otel/plumbing/providers.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/integrations/prometheus.py",
+   "capability": "cosmetic",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/integrations/shadow_eval_logger.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/litellm_core_utils/core_helpers.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/litellm_core_utils/deployment_pricing.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/litellm_core_utils/get_litellm_params.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/litellm_core_utils/get_llm_provider_logic.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/litellm_core_utils/get_model_cost_map.py",
+   "capability": "cost_accounting",
+   "target": "seam",
+   "seam": "cost_catalog"
+  },
+  {
+   "path": "litellm/litellm_core_utils/get_supported_openai_params.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/litellm_core_utils/health_check_helpers.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/litellm_core_utils/health_check_utils.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/litellm_core_utils/litellm_logging.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/litellm_core_utils/llm_request_utils.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/litellm_core_utils/llm_response_utils/get_api_base.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/litellm_core_utils/llm_response_utils/response_metadata.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/litellm_core_utils/prompt_templates/common_utils.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "litellm/litellm_core_utils/prompt_templates/factory.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/litellm_core_utils/prompt_templates/file_id_utils.py",
+   "capability": "cosmetic",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/litellm_core_utils/prompt_templates/reasoning_utils.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/litellm_core_utils/prompt_templates/tool_call_json_repair.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/litellm_core_utils/realtime_streaming.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "litellm/litellm_core_utils/secret_redaction.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/litellm_core_utils/streaming_chunk_builder_utils.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/anthropic/chat/guardrail_translation/handler.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/anthropic/chat/handler.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/anthropic/chat/transformation.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/anthropic/common_utils.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/anthropic/count_tokens/handler.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/anthropic/count_tokens/token_counter.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/anthropic/messages/native/handler.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/anthropic/messages/native/transformation.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/anthropic/messages/native/utils.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/anthropic/messages/stream_assembly.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/azure/common_utils.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/azure_ai/chat/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/base_llm/chat/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/base_llm/realtime/http_transformation.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/base_llm/rerank/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/base_llm/responses/transformation.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/base_llm/sandbox/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/bedrock/chat/converse_handler.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/bedrock/common_utils.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/bedrock/count_tokens/bedrock_token_counter.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/bedrock/count_tokens/mantle_handler.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/bedrock/files/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/bedrock/model_listing.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/bedrock/passthrough/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/chatgpt/authenticator.py",
+   "capability": "chatgpt_codex",
+   "target": "seam",
+   "seam": "credentials"
+  },
+  {
+   "path": "litellm/llms/chatgpt/chat/transformation.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/chatgpt/common_utils.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/chatgpt/responses/transformation.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/custom_httpx/llm_http_handler.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/deepagents/harness/sandbox_backend.py",
+   "capability": "cosmetic",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/llms/deepinfra/rerank/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/gemini/count_tokens/handler.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/gradient_ai/chat/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/groq/chat/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/hosted_vllm/chat/transformation.py",
+   "capability": "hosted_vllm",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/hosted_vllm/rerank/transformation.py",
+   "capability": "hosted_vllm",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/hosted_vllm/responses/transformation.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/huggingface/chat/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/minimax/messages/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/ollama/chat/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/openai/chat/gpt_reasoning_transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/openai/chat/gpt_transformation.py",
+   "capability": "hosted_vllm",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/openai/chat/guardrail_translation/handler.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "litellm/llms/openai/realtime/handler.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/openai/responses/guardrail_translation/handler.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/openai/responses/transformation.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/llms/opencode/messages/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/ragflow/chat/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/tencent/messages/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/topaz/common_utils.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/vertex_ai/gemini/transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/vertex_ai/gemini/vertex_and_google_ai_studio_gemini.py",
+   "capability": "cosmetic",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/llms/vertex_ai/gemini_embeddings/batch_embed_content_transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/llms/vertex_ai/vertex_ai_partner_models/main.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/main.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/mcp_client/client.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/messages/dispatch.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/model_prices_and_context_window_backup.json",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/models/mcp_server.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/packaging/litellm-core/pyproject.toml",
+   "capability": "build_ci",
+   "target": "core"
+  },
+  {
+   "path": "litellm/provider_endpoints_support_backup.json",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy-extras/litellm_proxy_extras/destructive_migrations/20261210013000_restore_daily_team_spend_key.sql",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy-extras/litellm_proxy_extras/migrations/20260804162853_add_budget_window_spend_table/migration.sql",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy-extras/litellm_proxy_extras/migrations/20260824000000_add_gateway_injected_caching_savings_spend/migration.sql",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy-extras/litellm_proxy_extras/migrations/20261203000000_drop_ai_tool_spend/migration.sql",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy-extras/litellm_proxy_extras/schema.prisma",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/_lazy_features.py",
+   "capability": "core_hubs",
+   "target": "seam",
+   "seam": "routes"
+  },
+  {
+   "path": "litellm/proxy/_lazy_openapi_snapshot.json",
+   "capability": "generated",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/proxy/_lazy_openapi_snapshot.py",
+   "capability": "generated",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/proxy/_types.py",
+   "capability": "core_hubs",
+   "target": "seam",
+   "seam": "route_acl"
+  },
+  {
+   "path": "litellm/proxy/agent_endpoints/a2a_endpoints.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/anthropic_endpoints/endpoints.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/auth/auth_checks.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/auth/auth_utils.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/auth/model_checks.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/auth/resolvers/grants.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/auth/route_checks.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/auth/user_api_key_auth.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/common_request_processing.py",
+   "capability": "responses_sse",
+   "target": "seam",
+   "seam": "exception_mapper"
+  },
+  {
+   "path": "litellm/proxy/common_utils/admin_ui_utils.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/common_utils/encrypt_decrypt_utils.py",
+   "capability": "cosmetic",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/proxy/common_utils/http_parsing_utils.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/db/baseline_accounting.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/db/daily_spend_bulk_upsert.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/db/db_span.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/db/db_spend_update_writer.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/db/destructive_migrations.py",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/db/prisma_client.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/guardrails/guardrail_endpoints.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "litellm/proxy/guardrails/guardrail_hooks/headroom/headroom.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "litellm/proxy/guardrails/guardrail_hooks/litellm_content_filter/content_filter.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "litellm/proxy/guardrails/guardrail_hooks/llm_as_a_judge/__init__.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "litellm/proxy/guardrails/guardrail_hooks/unified_guardrail/unified_guardrail.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "litellm/proxy/guardrails/guardrail_registry.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "litellm/proxy/guardrails/init_guardrails.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "litellm/proxy/guardrails/usage_endpoints.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "litellm/proxy/health_check.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/health_endpoints/_health_endpoints.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/hooks/model_max_budget_limiter.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/hooks/parallel_request_limiter.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/hooks/parallel_request_limiter_v3.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/hooks/parallel_request_limiter_v3_native.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/litellm_pre_call_utils.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/management_endpoints/internal_user_endpoints.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/management_endpoints/key_management_endpoints.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/management_endpoints/mcp_management_endpoints.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/management_endpoints/model_access_group_management_endpoints.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/management_endpoints/roi_calculator_endpoints.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/management_endpoints/team_endpoints.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/management_endpoints/ui_sso.py",
+   "capability": "auth_management",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/management_helpers/object_permission_utils.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/auth/user_api_key_auth_mcp.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/catalog.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/db.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/discoverable_endpoints.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/gateway_dcr_flow.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/mcp_server_manager.py",
+   "capability": "lazymcp",
+   "target": "seam",
+   "seam": "mcp_events"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/oauth_utils.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/operations.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/outbound_credentials/authz_code_refresher.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/outbound_credentials/oauth_token_store.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/outbound_credentials/per_user_oauth_store.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/outbound_credentials/session_token.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/outbound_credentials/v2_token_store.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/server.py",
+   "capability": "lazymcp",
+   "target": "seam",
+   "seam": "mcp_events"
+  },
+  {
+   "path": "litellm/proxy/mcp_server/ui_session_utils.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/native_compaction.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/openai_files_endpoints/common_utils.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/openai_files_endpoints/files_endpoints.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/pass_through_endpoints/pass_through_endpoints.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/policy_engine/pipeline_executor.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/policy_engine/policy_registry.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/proxy_server.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/public_endpoints/provider_create_fields.json",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/realtime_endpoints/endpoints.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/realtime_endpoints/live_endpoints.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/response_api_endpoints/endpoints.py",
+   "capability": "responses_sse",
+   "target": "seam",
+   "seam": "exception_mapper"
+  },
+  {
+   "path": "litellm/proxy/response_polling/background_streaming.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/response_polling/polling_handler.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/roi_calculator/github.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/roi_calculator/github_observed.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/roi_calculator/gitlab.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/roi_calculator/settings.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/roi_calculator/sync.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/roi_calculator/sync_store.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/route_llm_request.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/schema.prisma",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/spend_tracking/budget_reservation.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/spend_tracking/legacy_spend_log_rows.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/spend_tracking/ptu_flat_cost_rollup.py",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
+   "path": "litellm/proxy/spend_tracking/rust_spend_log_rows.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/spend_tracking/spend_management_endpoints.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/spend_tracking/spend_tracking_utils.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/ui_crud_endpoints/proxy_setting_endpoints.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/proxy/utils.py",
+   "capability": "realtime_live",
+   "target": "seam",
+   "seam": "request_origin"
+  },
+  {
+   "path": "litellm/realtime_api/main.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/litellm_completion_transformation/custom_tools.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/litellm_completion_transformation/handler.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/litellm_completion_transformation/streaming_iterator.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/litellm_completion_transformation/tool_search.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/litellm_completion_transformation/transformation.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/main.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/mcp/chat_completions_handler.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/mcp/chat_stream_round_billing.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/mcp/litellm_proxy_mcp_handler.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/mcp/mcp_streaming_iterator.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/mcp/round_billing.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/mcp/stream_round_billing.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/mcp/tool_precheck.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/streaming_iterator.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/responses/utils.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/router.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/router_api.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/router_rust/core.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "litellm/router_rust/invoke/endpoints.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "litellm/router_rust/invoke/shaping.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "litellm/router_rust/invoke/streaming.py",
+   "capability": "router_rust",
+   "target": "seam",
+   "seam": "retry_classifier"
+  },
+  {
+   "path": "litellm/router_rust/steps/precall.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/router_rust/surface/members.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/router_rust/surface/registry.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/router_rust/surface/settings.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/router_strategy/lowest_tpm_rpm.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/router_utils/fallback_event_handlers.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "litellm/router_utils/pre_call_checks/encrypted_content_affinity_check.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "litellm/runtime/backend/routes/allowlist.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/runtime/gateway/routes/allowlist.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/Cargo.toml",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/callbacks-parallel-request-limiter/src/limiter.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/gateway/AGENTS.md",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/rust/crates/gateway/src/admit/checks/config.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/gateway/src/admit/mod.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/gateway/src/lib.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/gateway/src/mcp_servers.rs",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/rust/crates/gateway/src/state.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/gateway/tests/forward.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/gateway/tests/parallel_request_limiter.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/gateway/tests/server.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/gateway/tests/support/mod.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/inference-messages/tests/support/mod.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/python-bridge/src/logger/process.rs",
+   "capability": "router_rust",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/rust/crates/python-bridge/src/model_cost/mod.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/python-bridge/src/model_cost/table.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/python-bridge/src/redis/store/auth_cache.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/redis-store/src/auth_cache/keys.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/redis-store/tests/auth_cache.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/repositories/.sqlx/query-a617d1f75090acf4c874bd1237dd167d4d792bb76070922a1d159677c43a49bd.json",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/repositories/src/lib.rs",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/repositories/src/mcp_server/mod.rs",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/rust/crates/repositories/src/mcp_server/queries.rs",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/rust/crates/repositories/src/mcp_server/queries/any_server_forwards_headers.sql",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/rust/crates/repositories/src/mcp_server/repository.rs",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/rust/crates/router-core/src/call.rs",
+   "capability": "router_rust",
+   "target": "seam",
+   "seam": "retry_classifier"
+  },
+  {
+   "path": "litellm/rust/crates/router-core/src/call/stream.rs",
+   "capability": "router_rust",
+   "target": "seam",
+   "seam": "retry_classifier"
+  },
+  {
+   "path": "litellm/rust/crates/router-core/src/error.rs",
+   "capability": "router_rust",
+   "target": "seam",
+   "seam": "retry_classifier"
+  },
+  {
+   "path": "litellm/rust/crates/router-core/src/health.rs",
+   "capability": "router_rust",
+   "target": "seam",
+   "seam": "retry_classifier"
+  },
+  {
+   "path": "litellm/rust/crates/router-core/src/lib.rs",
+   "capability": "router_rust",
+   "target": "seam",
+   "seam": "retry_classifier"
+  },
+  {
+   "path": "litellm/rust/crates/router-core/src/retry.rs",
+   "capability": "router_rust",
+   "target": "seam",
+   "seam": "retry_classifier"
+  },
+  {
+   "path": "litellm/rust/crates/router-core/tests/call_loop.rs",
+   "capability": "router_rust",
+   "target": "seam",
+   "seam": "retry_classifier"
+  },
+  {
+   "path": "litellm/rust/crates/spend-log-row/src/consts.rs",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/spend-log-row/src/input.rs",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/spend-log-row/src/row.rs",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/spend-log-row/src/stamps.rs",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/spend-log-row/tests/goldens/constants.json",
+   "capability": "generated",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/src/metadata.rs",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/src/render.rs",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/src/wire.rs",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/fixtures/failure.json",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/fixtures/json_dumps/cache_hit.json",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/fixtures/json_dumps/client_disconnect.json",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/fixtures/json_dumps/key_limit_429.json",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/fixtures/json_dumps/provider_4xx.json",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/fixtures/json_dumps/stream_success.json",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/fixtures/json_dumps/unary_success.json",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/fixtures/success.json",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/goldens/cache_hit.json",
+   "capability": "generated",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/goldens/client_disconnect.json",
+   "capability": "generated",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/goldens/key_limit_429.json",
+   "capability": "generated",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/goldens/provider_4xx.json",
+   "capability": "generated",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/goldens/stream_success.json",
+   "capability": "generated",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/goldens/team_key_success.json",
+   "capability": "generated",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/rust/crates/standard-logging/tests/goldens/unary_success.json",
+   "capability": "generated",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/rust_bridge/_rust.pyi",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/rust_bridge/catalog.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/schema.prisma",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
+   "path": "litellm/scripts/build_core_distribution.py",
+   "capability": "build_ci",
+   "target": "core"
+  },
+  {
+   "path": "litellm/scripts/check_type_discipline.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/scripts/openapi_docs_gate.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/scripts/pre_commit_lint.sh",
+   "capability": "build_ci",
+   "target": "core"
+  },
+  {
+   "path": "litellm/scripts/ruff_strict_gate.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/scripts/type_discipline_gate.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/types/guardrails.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "litellm/types/images/main.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/types/litellm_params.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/types/llms/openai.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/types/proxy/auth/user_api_key_auth.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/types/proxy/litellm_pre_call_utils.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/types/proxy/management_endpoints/key_requests.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/types/proxy/management_endpoints/request_base.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/types/realtime.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "litellm/types/responses/main.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "litellm/types/router.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/types/utils.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/.prettierignore",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/eslint-suppressions.json",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/package.json",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/apps/_components/AppsManager.integration.test.tsx",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/customers/page.integration.test.tsx",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/customers/usage/page.integration.test.tsx",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/guardrails/_components/custom_code/custom_code_catalog.ts",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/mcp-servers/_components/mcp_connect.test.tsx",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/mcp-servers/_components/mcp_connect.tsx",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/mcp-servers/_components/mcp_server_view.tsx",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/mcp-servers/_components/mcp_servers.test.tsx",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/mcp-servers/_components/mcp_servers.tsx",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/mcp-servers/_components/mcp_tools.tsx",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/mcp-servers/_components/useMcpServersUrlState.test.tsx",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/mcp-servers/_components/useMcpServersUrlState.ts",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/models-and-endpoints/components/AutoRouters/AutoRoutersPanel.test.tsx",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/(dashboard)/playground/hooks/useChatHistory.test.ts",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/login/LoginPage.test.tsx",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/app/login/LoginPage.tsx",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/components/TeamSSOSettings.test.tsx",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/components/UsagePage/components/KeyActivityPanel.integration.test.tsx",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/components/VirtualKeysPage/VirtualKeysTable.integration.test.tsx",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/components/add_model/add_auto_router_tab.integration.test.tsx",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/components/chat/MCPAppsPanel.tsx",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/components/edit_auto_router/edit_auto_router_modal.integration.test.tsx",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/components/mcp_tools/types.tsx",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/components/networking.tsx",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/components/permissions/VectorStorePermissions.test.tsx",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/components/provider_info_helpers.tsx",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/hooks/useUserMcpOAuthFlow.test.tsx",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/hooks/useUserMcpOAuthFlow.tsx",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/i18n/locales/en.json",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/lib/http/schema.d.ts",
+   "capability": "generated",
+   "target": "hygiene"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/src/utils/uiNavigation.ts",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/tests/fetch-location-rule.test.ts",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/ui/litellm-dashboard/vitest.config.ts",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/utils.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "litellm/videos/main.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "model_prices_and_context_window.json",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "provider_endpoints_support.json",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "pyproject.toml",
+   "capability": "build_ci",
+   "target": "core"
+  },
+  {
+   "path": "tests/base_sdk_tests/test_core_distribution.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/code_coverage_tests/check_e2e_no_raw_requests.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/code_coverage_tests/check_licenses.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/code_coverage_tests/dependency_license_cache.json",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": "tests/code_coverage_tests/recursive_detector.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/documentation_tests/test_env_keys.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/e2e/coverage_registry/mgmt.yaml",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/e2e/e2e_config.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/e2e/e2e_http.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/e2e/management/management_client.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/e2e/management/test_management_e2e.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/e2e/models.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/e2e/transport.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/_support/otlp_sink.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/_support/rust_forward.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/compatibility/test_a2a_wire_versions.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/compatibility/test_audio_transcriptions_wire.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/compatibility/test_status_code_followups_chaos.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/database/migrations/test_restore_daily_team_spend_key.py",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
+   "path": "tests/integration/database/test_migration_entrypoint.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/database/test_scheduled_job_runs.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/database/test_spendlogs_delivery.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/management/test_budget_updates.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/management/test_health_routing.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/management/test_key_budget_limits.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/management/test_model_health_check.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/management/test_policy_attachment_runtime.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/management/test_team_create_atomicity_real_io.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/mcp/test_pagination.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/integration/observability/test_batch_line_items_cold_storage.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/observability/test_langfuse_otel_trace_fields.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/providers/test_bedrock_runtime_chat_completions_sad_wire.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/providers/test_fal_ai_passthrough_wire.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/providers/test_internal_params_wire.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/providers/test_search_wire.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/providers/test_vertex_anthropic_structured_output_wire.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "tests/integration/providers/test_xai_batch_output_file_wire.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/routing/test_responses_websocket_turn_admission.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/integration/run.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/sdk/_model_cost_sdk_child.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/sdk/test_device_code_login_guard_sdk.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/sdk/test_model_cost_fetch_sdk.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/sdk/test_model_cost_sdk.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/spend/test_baggage_tag_mappings.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/spend/test_daily_activity_repository.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/spend/test_generate_content_endpoint_attribution.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/spend/test_legacy_spend_logs_row_cap.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/spend/test_passthrough_request_tags.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/spend/test_session_grouped_logs_pages.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/streaming/test_stream_clean_eof_without_finish_reason.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/translation/response_contracts.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/integration/translation/responses/bases/anthropic.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "tests/integration/translation/responses/bases/azure_ai.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/integration/translation/responses/bases/bedrock_converse.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/integration/translation/responses/bases/bedrock_invoke.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/integration/translation/responses/bases/bedrock_mantle.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/integration/translation/responses/bases/gemini.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/integration/translation/responses/bases/vertex_ai.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/integration/translation/responses/prompt_caching/test_responses_prompt_caching_anthropic.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "tests/integration/translation/responses/prompt_caching/test_responses_prompt_caching_azure_ai.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/integration/translation/responses/templates.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/test_litellm_rust/messages/test_dispatch.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/test_litellm_rust/ocr/test_lifecycle.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/test_litellm_rust/responses/test_dispatch.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/accounting/test_worker.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/caching/test_caching.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/caching/test_caching_handler.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/caching/test_redis_cache.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/completion_extras/litellm_responses_transformation/test_completion_extras_litellm_responses_transformation_handler.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/conftest.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/cost/shared/test_llm_cost_calc_utils.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/cost/test_dispatch.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/enterprise/enterprise_callbacks/send_emails/test_endpoints.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/google_genai/test_google_genai_adapter.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/google_genai/test_google_genai_handler.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/google_genai/test_google_genai_main.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/google_genai/test_google_genai_streaming_iterator.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/images/test_main.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/integrations/custom_logger_v2/test_derivations.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/integrations/gcs_pubsub/spend_logs_payload.json",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/integrations/langfuse/test_langfuse.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/integrations/lens/proxy/test_adapter.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/integrations/otel/test_langfuse_logger.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/integrations/otel/test_otel_v2_vendor_mappers.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/integrations/s3_v2_golden/python_s3_v2.json",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/integrations/s3_v2_rust_support.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/integrations/test_prometheus_series_cardinality.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/integrations/test_s3_v2_native.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/integrations/test_s3_v2_rust.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/integrations/test_shadow_eval_logger.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/integrations/websearch_interception/test_websearch_agentic_loop_cap.py",
+   "capability": "chatgpt_codex",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/interactions/test_openapi_compliance.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/litellm_core_utils/llm_response_utils/test_get_api_base.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/litellm_core_utils/llm_response_utils/test_response_metadata.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/litellm_core_utils/test_get_litellm_params.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/litellm_core_utils/test_get_model_cost_map.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/litellm_core_utils/test_get_supported_openai_params.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/litellm_core_utils/test_health_check_helpers.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/litellm_core_utils/test_max_streaming_duration.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/litellm_core_utils/test_realtime_streaming.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/llms/anthropic/messages/native/test_anthropic_messages_transformation.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/llms/anthropic/messages/test_stream_assembly.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/llms/anthropic/test_anthropic_count_tokens_transformation.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/llms/anthropic/test_count_tokens_oauth.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/llms/azure/chat/test_azure_gpt_reasoning_transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/azure_ai/agents/test_handler.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/azure_ai/chat/test_azure_ai_transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/bedrock/chat/agentcore/test_agentcore_transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/bedrock/test_base_aws_llm.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/bedrock/test_bedrock_model_listing.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/bedrock_mantle/test_bedrock_mantle_transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/chatgpt/chat/test_chatgpt_chat_transformation.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/llms/chatgpt/responses/test_chatgpt_responses_transformation.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/llms/chatgpt/test_chatgpt_authenticator.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/llms/custom_httpx/test_llm_http_handler.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/gemini/test_gemini_tts.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/hosted_vllm/chat/test_hosted_vllm_chat_transformation.py",
+   "capability": "hosted_vllm",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/hosted_vllm/test_hosted_vllm_rerank_transformation.py",
+   "capability": "hosted_vllm",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/microsoft_365_copilot/chat/test_handler.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/openai/chat/test_openai_gpt_transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/openai/realtime/test_openai_realtime_handler.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/llms/openai/realtime/test_translation.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/llms/openai/responses/test_openai_responses_guardrail_handler.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/llms/openai/responses/test_openai_responses_transformation.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/llms/openai/test_gpt_reasoning_transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/vertex_ai/files/test_vertex_ai_files_streaming.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/vertex_ai/gemini_embeddings/test_batch_embed_content_transformation.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/vertex_ai/test_vertex_llm_base.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/_experimental/mcp_server/test_init.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/agent_endpoints/auth/test_managed_authorization.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/agent_endpoints/test_a2a_endpoints.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/anthropic_endpoints/test_endpoints.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/auth/test_auth_checks.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/auth/test_auth_checks_object_access_and_lookup.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/auth/test_auth_utils.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/auth/test_dpop.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/auth/test_onboarding.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/auth/test_resolvers_grants.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/auth/test_user_api_key_auth.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/auth/test_user_api_key_auth_request_flow.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/batches_endpoints/test_endpoints.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/client/cli/test_statusline_script.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/common_utils/test_check_responses_cost.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/common_utils/test_http_parsing_utils.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/conftest.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/control_plane/common/test_tracing.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/db/test_baseline_accounting.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/db/test_daily_spend_bulk_upsert.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/db/test_db_span.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/db/test_db_url_settings.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/db/test_destructive_migrations.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/discovery_endpoints/test_skill_hub_endpoints.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/guardrails/guardrail_hooks/test_generic_guardrail_api.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "tests/unit/proxy/guardrails/guardrail_hooks/test_headroom.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "tests/unit/proxy/guardrails/test_content_utils.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "tests/unit/proxy/guardrails/test_deferred_guardrail_logging.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "tests/unit/proxy/guardrails/test_guardrail_endpoints.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "tests/unit/proxy/guardrails/test_guardrail_registry.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "tests/unit/proxy/guardrails/test_llm_as_a_judge.py",
+   "capability": "guardrails",
+   "target": "extension"
+  },
+  {
+   "path": "tests/unit/proxy/guardrails/test_mcp_jwt_signer.py",
+   "capability": "guardrails",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/health_endpoints/test_health_endpoints.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/hooks/test_model_max_budget_limiter.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/hooks/test_parallel_request_limiter.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/hooks/test_parallel_request_limiter_v3_native.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/management_endpoints/test_access_group_management.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/management_endpoints/test_cache_settings_endpoints.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/management_endpoints/test_key_generate_prisma.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/management_endpoints/test_key_management_endpoints.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/management_endpoints/test_mcp_management_endpoints.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/management_endpoints/test_model_management_endpoints.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/management_endpoints/test_team_default_params.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/management_endpoints/test_team_endpoints.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/management_helpers/test_management_helpers_utils.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/management_helpers/test_object_permission_utils.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/auth/test_user_api_key_auth_mcp.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/faults/test_classify.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/outbound_credentials/test_authz_code_refresher.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/outbound_credentials/test_per_user_oauth_store.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/outbound_credentials/test_session_token.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/test_catalog.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/test_db_credentials.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/test_discoverable_endpoints.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/test_gateway_dcr_flow.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/test_mcp_env_vars.py",
+   "capability": "schema",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/test_mcp_oauth_passthrough_tools.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/test_mcp_partial_update.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/test_mcp_server.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/test_mcp_server_manager.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/test_mcp_server_tool_calls_and_headers.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/test_mcp_sigv4_auth.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/test_operations.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/mcp_server/test_ui_session_utils.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/openai_files_endpoint/test_files_endpoint.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/pass_through_endpoints/llm_provider_handlers/test_anthropic_passthrough_logging_handler.py",
+   "capability": "anthropic",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/pass_through_endpoints/test_deepgram_ws_passthrough_routes.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/pass_through_endpoints/test_llm_pass_through_endpoints.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/pass_through_endpoints/test_pass_through_endpoints.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/pass_through_endpoints/test_streaming_handler_interrupt.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/policy_engine/test_policy_registry.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/proxy_server/test_proxy_config.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/proxy_server/test_routes_onboarding.py",
+   "capability": "auth_management",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/proxy_server/test_spend_counters.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/proxy_server/test_streaming_helpers.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/public_endpoints/public_v1/test_model_hub.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/public_endpoints/test_public_endpoints.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/realtime_endpoints/test_live_delegation.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/realtime_endpoints/test_live_endpoints.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/response_api_endpoints/test_endpoints.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/response_polling/test_response_polling_handler.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/spend_tracking/test_budget_reservation.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/spend_tracking/test_ptu_flat_cost_rollup.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/spend_tracking/test_spend_management_endpoints.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/spend_tracking/test_spend_tracking_utils.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/test__lazy_features.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/test_audio_speech_prometheus_hooks.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/test_common_request_processing.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/test_component_allowlists.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/test_credential_slot_registry.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/test_health_check_max_tokens.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/test_lazy_openapi_snapshot.py",
+   "capability": "generated",
+   "target": "hygiene"
+  },
+  {
+   "path": "tests/unit/proxy/test_litellm_pre_call_utils.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/test_moyai_endpoints.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/test_native_compaction.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/test_proxy_cli.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/test_proxy_server.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/proxy/test_proxy_server_endpoints_and_startup.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/test_proxy_token_counter.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/test_tools_allowlist_enforcement.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/test_update_spend.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/realtime_api/test_main.py",
+   "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/responses/litellm_completion_transformation/test_litellm_completion_responses.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/responses/litellm_completion_transformation/test_session_handler.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/responses/litellm_completion_transformation/test_streaming_iterator_transformation.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/responses/mcp/test_aresponses_api_with_mcp.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/responses/mcp/test_chat_completions_handler.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/responses/mcp/test_litellm_proxy_mcp_handler.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/responses/mcp/test_mcp_streaming_iterator.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/responses/mcp/test_round_billing.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/responses/mcp/test_tool_precheck.py",
+   "capability": "lazymcp",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/responses/test_custom_tool_call.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/responses/test_metadata_codex_callback.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/responses/test_responses_api_bridge_flag.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/responses/test_responses_utils.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/responses/test_streaming_iterator.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/router_strategy/test_complexity_router.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/router_strategy/test_lowest_tpm_rpm.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/router_utils/pre_call_checks/test_encrypted_content_affinity_check.py",
+   "capability": "chatgpt_codex",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/router_utils/test_fallback_event_handlers.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/router_utils/test_kubernetes_pod_discovery.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/rust_bridge/host/routes/test_messages.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_check_licenses.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_ci_path_filter.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_count_tokens_public_api.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_default_branch.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_docker_entrypoint.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_dockerfile_apk_repository.py",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": "tests/unit/test_dockerfile_non_root.py",
+   "capability": "build_ci",
+   "target": "hygiene"
+  },
+  {
+   "path": "tests/unit/test_env_key_doc_gate.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_filter_out_litellm_params.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_gpt_image_cost_calculator.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_internal_context.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/test_logging.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/test_main.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/test_openapi_docs_gate.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_pre_commit_lint.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_redis.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_router/core/test_construction_precall_characterization.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_router/core/test_endpoints_characterization_generic.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_router/core/test_gaps_router_core_crate.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_router/core/test_parity_failure_logging.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/test_router/core/test_registry_characterization_writes.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_router/core/test_streaming_characterization_responses.py",
+   "capability": "responses_sse",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/test_router/core/test_usage_and_failure_counting_parity.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_router/test_router.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/test_router/test_router_get_deployments.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_router_get_settings.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_router_model_cost_isolation.py",
+   "capability": "cost_accounting",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_router_order_fallback.py",
+   "capability": "router_rust",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_type_discipline_gate.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_utils.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/test_with_dashboard_node.py",
+   "capability": "provider_fixes",
+   "target": "upstream"
+  },
+  {
+   "path": "tests/unit/types/test_litellm_params.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "tests/unit/types/test_utils.py",
+   "capability": "core_hubs",
+   "target": "core"
+  },
+  {
+   "path": "uv.lock",
+   "capability": "build_ci",
+   "target": "core"
+  }
+ ]
+}

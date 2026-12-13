@@ -154,8 +154,6 @@ RUN --mount=type=secret,id=cgr-token \
     make \
     perl
 
-ENV UV_PYTHON_DOWNLOADS=0
-
 FROM builder-os-${FLAVOR} AS builder-deps
 
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
@@ -163,6 +161,7 @@ ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
     CARGO_HTTP_MULTIPLEXING=false \
     SQLX_OFFLINE=true \
     UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=0 \
     PATH="/app/.venv/bin:${PATH}"
 
 # Copy dependency metadata first for layer caching

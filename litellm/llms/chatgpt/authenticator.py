@@ -25,14 +25,9 @@ from staticduo_litellm.providers.chatgpt.authenticator import (
     json,
     msvcrt,
     os,
+    resolve_chatgpt_authenticator,
     time,
 )
-
-
-def resolve_chatgpt_authenticator(litellm_params: object | None, default: Authenticator) -> Authenticator:
-    auth_file: Final = get_chatgpt_auth_file(litellm_params)
-    return get_cached_authenticator(auth_file) if auth_file else default
-
 
 __all__: Final = (
     "DEVICE_CODE_COOLDOWN_SECONDS",

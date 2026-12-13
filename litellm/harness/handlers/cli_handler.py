@@ -84,7 +84,7 @@ def sandbox_path(private_dir: str, path: str) -> str:
 async def persist_dir(sandbox: Sandbox, link_path: str, cache_subpath: str) -> None:
     script_args: Final = ("-c", PERSIST_DIR_SCRIPT, "sh", link_path, cache_subpath)
     cmd: Final = ["sh", *script_args]  # mutable-ok: Sandbox.run takes list[str]
-    run: Final = await sandbox.run(cmd)
+    run = await sandbox.run(cmd)
     if run.exit_code != 0:
         verbose_logger.debug(
             "harness: could not persist %s, resume across sessions disabled: %s", cache_subpath, run.stderr.strip()
@@ -157,13 +157,13 @@ class CLIHarnessHandler(BaseHarnessHandler):
 
     async def start(self, ctx: SessionContext) -> None:
         self.config.validate_environment(ctx)
-        binary: Final = self.config.get_binary()
+        binary = self.config.get_binary()
         if not await ctx.sandbox.which(binary):
             raise HarnessInstallFailed(
                 f"`{binary}` was not found on PATH in the sandbox. Install it with: {self.config.get_install_hint()}"
             )
-        private_dir: Final = await private_dir_for(ctx.sandbox)
-        setup: Final = self.config.transform_session_setup(ctx, private_dir)
+        private_dir = await private_dir_for(ctx.sandbox)
+        setup = self.config.transform_session_setup(ctx, private_dir)
         for link, cache_subpath in setup.persisted_dirs:
             await persist_dir(ctx.sandbox, sandbox_path(private_dir, link), cache_subpath)
         for rel_path, data in setup.files.items():
@@ -179,14 +179,12 @@ class CLIHarnessHandler(BaseHarnessHandler):
         if self._pending_resume is not None:
             self._native_id = await self._prepared_session_id(ctx, self._setup, self._private_dir, self._pending_resume)
             self._pending_resume = None
-        request: Final = self.config.transform_turn_request(
-            ctx, self._setup, self._private_dir, prompt, self._native_id
-        )
+        request = self.config.transform_turn_request(ctx, self._setup, self._private_dir, prompt, self._native_id)
         argv: Final = list(request.argv)  # mutable-ok: Sandbox.exec takes list[str]
-        proc: Final = await ctx.sandbox.exec(argv, env=request.env, cwd=request.cwd)
+        proc = await ctx.sandbox.exec(argv, env=request.env, cwd=request.cwd)
         self._proc = proc
         tail: Final[deque[str]] = deque(maxlen=HARNESS_STDERR_TAIL_LINES)  # mutable-ok: bounded stderr ring buffer
-        stderr_task: Final = asyncio.ensure_future(drain_stderr(proc.stderr, tail))
+        stderr_task = asyncio.ensure_future(drain_stderr(proc.stderr, tail))
         state: Final[object] = self.config.create_stream_state()
         exit_code: int | None = None
         try:
@@ -207,7 +205,7 @@ class CLIHarnessHandler(BaseHarnessHandler):
                 await proc.kill()
             if not stderr_task.done():
                 stderr_task.cancel()
-        response: Final = self.config.transform_turn_response(ctx, state, exit_code, tuple(tail))
+        response = self.config.transform_turn_response(ctx, state, exit_code, tuple(tail))
         ctx.final_text = response.final_text
         ctx.output_json = response.output_json
 
