@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   check-sync:
+    if: github.repository_owner != 'pocharlies-org'
     name: Verify litellm/schema.prisma copies match the canonical schema
     runs-on: ubuntu-latest
     timeout-minutes: 5

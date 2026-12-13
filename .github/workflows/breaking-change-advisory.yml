@@ -12,6 +12,7 @@ concurrency:
 
 jobs:
   breaking-change-advisory:
+    if: github.repository_owner != 'pocharlies-org'
     name: breaking-change-advisory
     runs-on: ubuntu-latest
     timeout-minutes: 3

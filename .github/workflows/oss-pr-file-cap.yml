@@ -12,6 +12,7 @@ concurrency:
 
 jobs:
   file-cap:
+    if: github.repository_owner != 'pocharlies-org'
     name: oss-pr-file-cap
     runs-on: ubuntu-latest
     timeout-minutes: 3

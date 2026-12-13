@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   osv-scan:
+    if: github.repository_owner != 'pocharlies-org'
     name: osv-scan
     runs-on: ubuntu-latest
     timeout-minutes: 10

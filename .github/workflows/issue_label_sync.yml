@@ -24,7 +24,7 @@ permissions: {}
 
 jobs:
   sync-issue-labels-tests:
-    if: github.event_name == 'pull_request'
+    if: github.repository_owner != 'pocharlies-org' && (github.event_name == 'pull_request')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -44,7 +44,7 @@ jobs:
         run: bun test litellm/scripts/sync-issue-labels.test.ts
 
   sync-issue-labels:
-    if: github.event_name != 'pull_request' && github.repository == 'BerriAI/litellm'
+    if: github.repository_owner != 'pocharlies-org' && (github.event_name != 'pull_request' && github.repository == 'BerriAI/litellm')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

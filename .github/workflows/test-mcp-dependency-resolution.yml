@@ -31,7 +31,7 @@ env:
 jobs:
   plan:
     name: MCP dependency plan
-    if: github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'run-ci'
+    if: github.repository_owner != 'pocharlies-org' && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'run-ci')
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -51,7 +51,7 @@ jobs:
           category: mcp-dependencies
   resolve:
     needs: plan
-    if: needs.plan.outputs.decision != 'skip'
+    if: github.repository_owner != 'pocharlies-org' && (needs.plan.outputs.decision != 'skip')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -121,7 +121,7 @@ jobs:
 
   core-distribution:
     needs: plan
-    if: needs.plan.outputs.decision != 'skip'
+    if: github.repository_owner != 'pocharlies-org' && (needs.plan.outputs.decision != 'skip')
     permissions:
       contents: read
       id-token: write

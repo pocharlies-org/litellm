@@ -23,7 +23,7 @@ permissions: {}
 
 jobs:
   sweep-tests:
-    if: github.event_name == 'pull_request'
+    if: github.repository_owner != 'pocharlies-org' && (github.event_name == 'pull_request')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -43,7 +43,7 @@ jobs:
         run: bun test litellm/scripts/auto-close-duplicates.test.ts
 
   sweep:
-    if: github.event_name != 'pull_request' && github.repository == 'BerriAI/litellm'
+    if: github.repository_owner != 'pocharlies-org' && (github.event_name != 'pull_request' && github.repository == 'BerriAI/litellm')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

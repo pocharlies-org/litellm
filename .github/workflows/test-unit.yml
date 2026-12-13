@@ -22,6 +22,7 @@ concurrency:
 
 jobs:
   rust-bridge:
+    if: github.repository_owner != 'pocharlies-org'
     name: rust-bridge
     needs: plan
     permissions:
@@ -50,6 +51,7 @@ jobs:
           gateway: "true"
           save-cache: ${{ github.ref == 'refs/heads/main' }}
   plan:
+    if: github.repository_owner != 'pocharlies-org'
     name: plan
     permissions:
       contents: read
@@ -125,7 +127,7 @@ jobs:
   unit:
     name: ${{ matrix.shard }}
     needs: [rust-bridge, plan]
-    if: ${{ !cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'unit') }}
+    if: github.repository_owner != 'pocharlies-org' && (!cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'unit'))
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.job-timeout-minutes }}
     permissions:
@@ -1307,7 +1309,7 @@ jobs:
   unit-python-310:
     name: ${{ matrix.shard }}
     needs: [rust-bridge, plan]
-    if: ${{ !cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'unit-python-310') }}
+    if: github.repository_owner != 'pocharlies-org' && (!cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'unit-python-310'))
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.job-timeout-minutes }}
     permissions:
@@ -1337,7 +1339,7 @@ jobs:
   lint-runtime:
     name: lint-runtime
     needs: [rust-bridge, plan]
-    if: ${{ !cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'lint-runtime') }}
+    if: github.repository_owner != 'pocharlies-org' && (!cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'lint-runtime'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -1435,7 +1437,7 @@ jobs:
   ui-unit:
     name: ui-unit (${{ matrix.part }})
     needs: plan
-    if: ${{ !cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'ui-unit') }}
+    if: github.repository_owner != 'pocharlies-org' && (!cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'ui-unit'))
     permissions:
       contents: read
       pull-requests: read
@@ -1532,7 +1534,7 @@ jobs:
   dashboard-build:
     name: dashboard-build
     needs: plan
-    if: ${{ !cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'dashboard-build') }}
+    if: github.repository_owner != 'pocharlies-org' && (!cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'dashboard-build'))
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -1548,7 +1550,7 @@ jobs:
   helm:
     name: helm
     needs: plan
-    if: ${{ !cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'helm') }}
+    if: github.repository_owner != 'pocharlies-org' && (!cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'helm'))
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -1591,7 +1593,7 @@ jobs:
   openai-sdk-compat:
     name: OpenAI SDK compatibility
     needs: [rust-bridge, plan]
-    if: ${{ !cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'openai-sdk-compat') }}
+    if: github.repository_owner != 'pocharlies-org' && (!cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'openai-sdk-compat'))
     permissions:
       contents: read
       pull-requests: read
@@ -1665,7 +1667,7 @@ jobs:
   redis-compat:
     name: redis-py ${{ matrix.redis-py }} compatibility
     needs: [rust-bridge, plan]
-    if: ${{ !cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'redis-compat') }}
+    if: github.repository_owner != 'pocharlies-org' && (!cancelled() && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'redis-compat'))
     permissions:
       contents: read
       pull-requests: read
@@ -1736,7 +1738,7 @@ jobs:
     name: unit passed
     permissions: {}
     needs: [rust-bridge, plan, unit, unit-python-310, lint-runtime, ui-unit, dashboard-build, helm, openai-sdk-compat, redis-compat]
-    if: always()
+    if: github.repository_owner != 'pocharlies-org' && (always())
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

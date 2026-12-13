@@ -17,7 +17,7 @@ concurrency: interactions-spec-canary
 jobs:
   interactions-spec-canary:
     name: interactions-spec-canary
-    if: github.repository == 'BerriAI/litellm'
+    if: github.repository_owner != 'pocharlies-org' && (github.repository == 'BerriAI/litellm')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -56,7 +56,7 @@ jobs:
   tracking-issue:
     name: tracking-issue
     needs: interactions-spec-canary
-    if: always() && github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && github.repository == 'BerriAI/litellm'
+    if: github.repository_owner != 'pocharlies-org' && (always() && github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && github.repository == 'BerriAI/litellm')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
