@@ -1351,3 +1351,87 @@ def test_non_stream_chat_cut_off_by_max_tokens_returns_the_partial_answer() -> N
 
     assert response.choices[0].finish_reason == "length"
     assert response.choices[0].message.content == '{"capitals": ["Paris", "Ber'
+
+
+class TestChatGPTCodexInputContract:
+    """pocharlies: DGX-1879 — Codex input items the ChatGPT backend rejects as sent."""
+
+    @staticmethod
+    def _transform(input: list[dict[str, object]], params: dict[str, object] | None = None) -> dict[str, object]:
+        return ChatGPTResponsesAPIConfig().transform_responses_api_request(
+            model="gpt-6.2-sol",
+            input=input,
+            response_api_optional_request_params=params or {},
+            litellm_params=GenericLiteLLMParams(),
+            headers={},
+        )
+
+    def test_codex_additional_tools_item_is_hoisted_into_tools(self) -> None:
+        # Codex 0.172's input[0]; left in `input`, the ChatGPT backend 400s every request.
+        codex_tools: Final = [
+            {
+                "type": "custom",
+                "name": "exec",
+                "format": {"type": "grammar", "syntax": "lark", "definition": "start: X"},
+            },
+            {"type": "namespace", "name": "functions", "description": "", "tools": [{"type": "function", "name": "wait"}]},
+        ]
+        caller_tool: Final = {"type": "function", "name": "preexisting", "parameters": {"type": "object"}}
+        user_item: Final = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}
+        request: Final = self._transform(
+            [{"type": "additional_tools", "id": "at_1", "role": "developer", "tools": codex_tools}, user_item],
+            {"tools": [caller_tool]},
+        )
+        assert request["input"] == [user_item]
+        assert request["tools"] == [caller_tool, *codex_tools]
+
+    def test_codex_tool_history_through_proxy_hook_drops_null_content(self) -> None:
+        # Codex 0.174 rollout that hit "Unknown parameter: 'input[5].content'": the proxy's pre-call
+        # scrub sets content=None on every input item, so the tool call and its output carried it.
+        history: Final = [
+            {"type": "message", "id": "m1", "role": "user", "content": [{"type": "input_text", "text": "run pwd"}]},
+            {
+                "type": "function_call",
+                "id": "fc_1",
+                "status": "completed",
+                "name": "exec_command",
+                "arguments": '{"cmd":"pwd"}',
+                "call_id": "c1",
+                "content": None,
+            },
+            {"type": "function_call_output", "id": "fco_1", "call_id": "c1", "output": "/workspace", "content": None},
+        ]
+        request: Final = self._transform(deepcopy(history))
+        assert request["input"] == [
+            history[0],
+            {key: value for key, value in history[1].items() if key != "content"},
+            {key: value for key, value in history[2].items() if key != "content"},
+        ]
+
+    @pytest.mark.parametrize("stray_content", [None, "rejected", [{"type": "input_text", "text": "x"}]])
+    @pytest.mark.parametrize(
+        "item",
+        [
+            {"type": "function_call", "call_id": "c1", "name": "exec_command", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c1", "output": "/workspace"},
+            {"type": "custom_tool_call", "call_id": "c2", "name": "apply_patch", "input": "*** Begin Patch"},
+            {"type": "custom_tool_call_output", "call_id": "c2", "output": "patched"},
+            {"type": "local_shell_call_output", "id": "ls_1", "output": "ok"},
+            {"type": "web_search_call", "id": "ws_1", "status": "completed", "action": {"type": "search"}},
+            {"type": "mcp_list_tools", "id": "mcpl_1", "server_label": "s", "tools": []},
+            {"type": "item_reference", "id": "msg_prev"},
+        ],
+    )
+    def test_codex_content_forbidden_types_drop_only_content(
+        self, item: dict[str, object], stray_content: object
+    ) -> None:
+        assert self._transform([{**item, "content": stray_content}])["input"] == [item]
+
+    def test_codex_message_content_is_preserved(self) -> None:
+        message: Final = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}
+        assert self._transform([message])["input"][0] == message
+
+    def test_codex_unknown_item_type_content_is_untouched(self) -> None:
+        # A type outside the known contract set is left exactly as sent, so a future item type is never mangled.
+        item: Final = {"type": "some_future_item", "content": "keep me"}
+        assert self._transform([item])["input"][0] == item
