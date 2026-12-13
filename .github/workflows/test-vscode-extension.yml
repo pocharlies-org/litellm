@@ -23,6 +23,7 @@ concurrency:
 
 jobs:
   vscode-extension:
+    if: github.repository_owner != 'pocharlies-org'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:

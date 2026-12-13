@@ -29,6 +29,7 @@ concurrency:
 
 jobs:
   provider-checks:
+    if: github.repository_owner != 'pocharlies-org'
     name: gofmt, vet, build, test
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -68,6 +69,7 @@ jobs:
         run: go test -timeout 120s ./...
 
   endpoint-drift:
+    if: github.repository_owner != 'pocharlies-org'
     name: Provider endpoints vs proxy OpenAPI schema
     runs-on: ubuntu-latest
     timeout-minutes: 20

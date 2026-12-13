@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   benchmarks:
-    if: github.repository == 'BerriAI/litellm'
+    if: github.repository_owner != 'pocharlies-org' && (github.repository == 'BerriAI/litellm')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 

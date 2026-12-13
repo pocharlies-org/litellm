@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   plan:
+    if: github.repository_owner != 'pocharlies-org'
     name: fips scan plan
     runs-on: ubuntu-latest
     permissions:
@@ -49,7 +50,7 @@ jobs:
   scan:
     name: fips scan
     needs: plan
-    if: needs.plan.outputs.relevant == 'true'
+    if: github.repository_owner != 'pocharlies-org' && (needs.plan.outputs.relevant == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -98,7 +99,7 @@ jobs:
   passed:
     name: fips scan passed
     needs: [plan, scan]
-    if: always()
+    if: github.repository_owner != 'pocharlies-org' && (always())
     runs-on: ubuntu-latest
     permissions: {}
     steps:

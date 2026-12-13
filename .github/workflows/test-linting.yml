@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   plan:
+    if: github.repository_owner != 'pocharlies-org'
     name: lint plan
     permissions:
       contents: read
@@ -62,7 +63,7 @@ jobs:
   python:
     name: python
     needs: plan
-    if: ${{ needs.plan.outputs.mode != 'push' }}
+    if: github.repository_owner != 'pocharlies-org' && (needs.plan.outputs.mode != 'push')
     permissions:
       contents: read
       pull-requests: read
@@ -230,7 +231,7 @@ jobs:
   typecheck:
     name: typecheck
     needs: plan
-    if: ${{ needs.plan.outputs.mode != 'push' }}
+    if: github.repository_owner != 'pocharlies-org' && (needs.plan.outputs.mode != 'push')
     permissions:
       contents: read
       pull-requests: read
@@ -274,7 +275,7 @@ jobs:
   e2e-harness:
     name: e2e-harness
     needs: plan
-    if: ${{ needs.plan.outputs.mode != 'core' }}
+    if: github.repository_owner != 'pocharlies-org' && (needs.plan.outputs.mode != 'core')
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -333,7 +334,7 @@ jobs:
   ui:
     name: ui
     needs: plan
-    if: ${{ needs.plan.outputs.mode != 'push' && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'ui') }}
+    if: github.repository_owner != 'pocharlies-org' && (needs.plan.outputs.mode != 'push' && !contains(fromJSON(needs.plan.outputs.skipped || '[]'), 'ui'))
     permissions:
       contents: read
       pull-requests: read
@@ -425,7 +426,7 @@ jobs:
   ui-api-types:
     name: ui-api-types
     needs: plan
-    if: ${{ needs.plan.outputs.mode != 'core' }}
+    if: github.repository_owner != 'pocharlies-org' && (needs.plan.outputs.mode != 'core')
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -545,6 +546,7 @@ jobs:
           fi
           echo "schema.d.ts is in sync with the proxy OpenAPI spec."
   code-quality:
+    if: github.repository_owner != 'pocharlies-org'
     name: code-quality
     permissions:
       contents: read
@@ -654,7 +656,7 @@ jobs:
   lint-passed:
     name: lint passed
     needs: [plan, python, typecheck, e2e-harness, ui, ui-api-types, code-quality]
-    if: always()
+    if: github.repository_owner != 'pocharlies-org' && (always())
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}

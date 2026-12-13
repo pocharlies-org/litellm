@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   analyze:
-    if: github.event_name != 'schedule' || github.repository == 'BerriAI/litellm' || github.repository == 'jibanez-staticduo/litellm'
+    if: github.repository_owner != 'pocharlies-org' && (github.event_name != 'schedule' || github.repository == 'BerriAI/litellm' || github.repository == 'jibanez-staticduo/litellm')
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
     timeout-minutes: 30

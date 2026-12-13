@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   comment-fixed-issue-tests:
-    if: github.event_name == 'pull_request'
+    if: github.repository_owner != 'pocharlies-org' && (github.event_name == 'pull_request')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -47,7 +47,7 @@ jobs:
         run: bun test litellm/scripts/comment-fixed-issue.test.ts
 
   comment-fixed-issue:
-    if: github.event_name != 'pull_request' && github.repository == 'BerriAI/litellm'
+    if: github.repository_owner != 'pocharlies-org' && (github.event_name != 'pull_request' && github.repository == 'BerriAI/litellm')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

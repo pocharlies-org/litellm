@@ -53,6 +53,7 @@ env:
 
 jobs:
   db-queries:
+    if: github.repository_owner != 'pocharlies-org'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:

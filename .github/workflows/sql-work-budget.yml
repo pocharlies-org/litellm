@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   sql-work-budget:
+    if: github.repository_owner != 'pocharlies-org'
     name: sql work budget
     runs-on: ubuntu-latest
     timeout-minutes: 5
