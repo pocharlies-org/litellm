@@ -144,8 +144,9 @@ def _database_over(ledger: _FakeLedger, leader: str | None = None) -> PrismaClie
 
 @pytest.mark.asyncio
 async def test_roll_back_to_direct_spend_writes_drains_committed_deliveries(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(proxy_server.general_settings, "use_spend_logs_ledger", False)
-    monkeypatch.setitem(proxy_server.general_settings, "use_redis_transaction_buffer", False)
+    monkeypatch.setattr(
+        proxy_server, "general_settings", {"use_spend_logs_ledger": False, "use_redis_transaction_buffer": False}
+    )
     monkeypatch.delenv("LITELLM_ACCOUNTING_DELIVERY_ENABLED", raising=False)
     ledger: Final = _Ledger(pending=True, unavailable=False)
     database: Final = _database_over(ledger)

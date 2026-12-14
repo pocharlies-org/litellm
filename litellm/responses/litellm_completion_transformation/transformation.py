@@ -2574,8 +2574,12 @@ class LiteLLMCompletionResponsesConfig:
         ] = []
 
         for msg in messages:
-            bare_assistant: Final = _role(msg) == "assistant" and _content(msg) is None and not _tool_calls(msg)
-            if bare_assistant and (_reasoning_text(msg) is not None or _thinking_blocks(msg) is not None):
+            if (
+                _role(msg) == "assistant"
+                and _content(msg) is None
+                and not _tool_calls(msg)
+                and (_reasoning_text(msg) is not None or _thinking_blocks(msg) is not None)
+            ):
                 pending.append((_reasoning_text(msg), _thinking_blocks(msg)))
                 continue
 

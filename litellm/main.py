@@ -1789,21 +1789,24 @@ def _replayed_answer(
             return done
 
 
+def _replayed_if_answer(done: object, replay: Callable[[ModelResponse], CustomStreamWrapper]) -> object:
+    if isinstance(done, (ModelResponse, TextCompletionResponse, CustomStreamWrapper)):
+        return _replayed_answer(done, replay)
+    return done
+
+
 async def _replayed_when_done(
-    pending: Awaitable[_DispatchedAnswer], replay: Callable[[ModelResponse], CustomStreamWrapper]
-) -> ModelResponse | CustomStreamWrapper:
-    return _replayed_answer(await pending, replay)
+    pending: Awaitable[object], replay: Callable[[ModelResponse], CustomStreamWrapper]
+) -> object:
+    return _replayed_if_answer(await pending, replay)
 
 
-def _replayed_as_stream(
-    dispatched: Awaitable[_DispatchedAnswer] | _DispatchedAnswer,
-    replay: Callable[[ModelResponse], CustomStreamWrapper] | None,
-) -> Awaitable[_DispatchedAnswer] | _DispatchedAnswer:
+def _replayed_as_stream(dispatched: object, replay: Callable[[ModelResponse], CustomStreamWrapper] | None) -> object:
     if replay is None:
         return dispatched
-    if isinstance(dispatched, (ModelResponse, TextCompletionResponse, CustomStreamWrapper)):
-        return _replayed_answer(dispatched, replay)
-    return _replayed_when_done(dispatched, replay)
+    if inspect.isawaitable(dispatched):
+        return _replayed_when_done(dispatched, replay)
+    return _replayed_if_answer(dispatched, replay)
 
 
 class _MergesMapping(Protocol):
