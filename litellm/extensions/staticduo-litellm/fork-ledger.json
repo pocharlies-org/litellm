@@ -842,6 +842,11 @@
    "target": "core"
   },
   {
+   "path": "litellm/proxy/control_plane/proxy/dataplane_routes.json",
+   "capability": "generated",
+   "target": "core"
+  },
+  {
    "path": "litellm/proxy/db/baseline_accounting.py",
    "capability": "cost_accounting",
    "target": "upstream"
@@ -2697,6 +2702,11 @@
    "path": "tests/unit/proxy/control_plane/common/test_tracing.py",
    "capability": "provider_fixes",
    "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/control_plane/proxy/test_allowlist.py",
+   "capability": "core_hubs",
+   "target": "core"
   },
   {
    "path": "tests/unit/proxy/db/test_baseline_accounting.py",
