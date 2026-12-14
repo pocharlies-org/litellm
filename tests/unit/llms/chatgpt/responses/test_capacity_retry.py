@@ -272,12 +272,25 @@ async def test_capacity_failure_after_output_does_not_replay(
             output: Final = await anext(result)
             assert output.type == first_output["type"]
             assert getattr(output, "delta") == first_output["delta"]
-            with pytest.raises(CodexCapacityError, match=_PUBLIC_CAPACITY_MESSAGE):
+            with pytest.raises(CodexCapacityError, match=_PUBLIC_CAPACITY_MESSAGE) as cut:
                 await anext(result)
+            # The client already holds partial output, so Codex is told to resubmit the whole turn.
+            assert cut.value.error_fields["headers"] == {"retry-after": "1"}
+            frame: Final = json.loads(cut.value.responses_sse_frame().split("data: ", 1)[1])
+            assert frame["error"]["code"] == "server_is_overloaded"
+            assert frame["error"]["headers"] == {"retry-after": "1"}
         else:
-            with pytest.raises(CodexCapacityError, match=_PUBLIC_CAPACITY_MESSAGE):
+            with pytest.raises(CodexCapacityError, match=_PUBLIC_CAPACITY_MESSAGE) as failure:
                 await _request(client, stream=False)
+            assert "headers" not in failure.value.error_fields
     assert upstream.call_count == 1
+
+
+def test_client_retry_keeps_longer_upstream_advice_and_honors_no_more_retry() -> None:
+    assert CodexCapacityError(_MODEL, "90").for_client_retry(5).error_fields["headers"] == {"retry-after": "90"}
+    assert CodexCapacityError(_MODEL, "2").for_client_retry(5).error_fields["headers"] == {"retry-after": "5"}
+    forbidden: Final = CodexCapacityError(_MODEL, retry_forbidden=True)
+    assert "headers" not in forbidden.for_client_retry(5).error_fields
 
 
 @pytest.mark.asyncio
@@ -346,6 +359,7 @@ async def test_attempt_limit_does_not_synthesize_retry_after(monkeypatch: pytest
     assert upstream.call_count == 2
     assert failure.value.status_code == 503
     assert "retry-after" not in failure.value.response.headers
+    assert "headers" not in failure.value.error_fields
 
 
 @pytest.mark.asyncio

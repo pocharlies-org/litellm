@@ -53,7 +53,10 @@ class CodexCapacityResponsesStream(ResponsesAPIStreamingIterator):
         error: Final = codex_capacity_event(
             {"type": "error", "error": _provider_error_fields(error_obj)}, self.model or "", self.response.headers
         )
-        return error if error is not None else super()._map_error_event_exception(error_obj)
+        if error is None:
+            return super()._map_error_event_exception(error_obj)
+        policy: Final = CodexCapacityRetry.configured()
+        return error if policy is None else error.for_client_retry(policy.initial_seconds)
 
     def _maybe_raise_for_error_event(self, result: object) -> None:
         try:

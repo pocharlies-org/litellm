@@ -48,7 +48,13 @@ CODEX_NO_CAPACITY_REPLAY: Final = "_litellm_codex_no_capacity_replay"
 
 
 class CodexCapacityError(ServiceUnavailableError):
-    def __init__(self, model: str, retry_after: str | None = None, retry_forbidden: bool = False) -> None:
+    def __init__(
+        self,
+        model: str,
+        retry_after: str | None = None,
+        retry_forbidden: bool = False,
+        client_retry_after: str | None = None,
+    ) -> None:
         headers: Final = {"Retry-After": retry_after} if retry_after is not None else {}
         super().__init__(
             message=_MESSAGE,
@@ -56,13 +62,26 @@ class CodexCapacityError(ServiceUnavailableError):
             model=model,
             response=httpx.Response(503, headers=headers),
         )
-        self.error_fields: Final[Mapping[str, str]] = {"code": _CODE, "type": _TYPE, "message": _MESSAGE}
+        # Codex resubmits a `server_is_overloaded` event only when its error carries `headers.retry-after`.
+        self.error_fields: Final[Mapping[str, object]] = {
+            "code": _CODE,
+            "type": _TYPE,
+            "message": _MESSAGE,
+            **({"headers": {"retry-after": client_retry_after}} if client_retry_after is not None else {}),
+        }
         self.body = dict(self.error_fields)
         self.headers = headers
         self.code = _CODE
         self.type = _TYPE
         self.retry_after = retry_after
         self.retry_forbidden = retry_forbidden
+
+    def for_client_retry(self, min_seconds: float) -> CodexCapacityError:
+        """A cut after the proxy forwarded output cannot be replayed here, so Codex is told to resubmit the turn."""
+        if self.retry_forbidden:
+            return self
+        seconds: Final = max(_retry_after_seconds(self.retry_after or "") or 0.0, min_seconds)
+        return CodexCapacityError(self.model or "", self.retry_after, False, str(math.ceil(seconds)))
 
     def responses_sse_frame(self) -> str:
         from litellm.proxy.common_utils.responses_stream_errors import ResponsesStreamErrorState
