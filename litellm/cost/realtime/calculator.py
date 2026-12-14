@@ -21,7 +21,7 @@ from litellm.cost.shared.model_info import model_info_for_cost as _cost_map_mode
 from litellm.cost.shared.model_resolution import cost_map_entry_prices_anything
 from litellm.cost.shared.receipt import store_cost_breakdown_in_logging_obj as _store_cost_breakdown_in_logging_obj
 from litellm.cost.shared.response_usage import attribute_value as _attribute_value
-from litellm.cost.shared.utils import generic_cost_per_token
+from litellm.cost.shared.token_cost import generic_cost_per_token
 from litellm.cost.transcription.calculator import ADDON_PRICING_MODELS as _ADDON_PRICING_MODELS
 from litellm.cost.transcription.pricing import first_declared_transcription_rate as _first_declared_transcription_rate
 from litellm.cost.transcription.pricing import transcription_usage_cost as _transcription_usage_cost

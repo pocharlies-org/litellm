@@ -12,6 +12,7 @@ import re
 import sys
 import threading
 import traceback
+import weakref
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import datetime
 from logging import Formatter
@@ -100,8 +101,7 @@ def redact_string(value: str) -> str:
 _redact_string = redact_string
 
 
-_REDACTED_RECORD_ATTR: Final = "litellm_redacted"
-_REDACTED_STAMP: Final = object()
+_REDACTED_RECORDS: Final[weakref.WeakValueDictionary[int, logging.LogRecord]] = weakref.WeakValueDictionary()
 _CALLER_ERROR_RECORD_ATTR: Final = "litellm_caller_error"
 CALLER_ERROR_LOG_EXTRA: Final = MappingProxyType({_CALLER_ERROR_RECORD_ATTR: True})
 _DECODED_LOG_PAYLOAD: Final = TypeAdapter(object)
@@ -109,7 +109,7 @@ _UNREDACTED_SCALAR_TYPES: Final = (bool, int, float, type(None))
 
 
 def _is_redacted(record: logging.LogRecord) -> bool:
-    return getattr(record, _REDACTED_RECORD_ATTR, None) is _REDACTED_STAMP
+    return _REDACTED_RECORDS.get(id(record)) is record
 
 
 def _record_attributes(record: logging.LogRecord) -> Mapping[str, object]:
@@ -261,20 +261,9 @@ class SecretRedactionFilter(logging.Filter):
         if not _ENABLE_SECRET_REDACTION or _is_redacted(record):
             return True
         if record.name == "uvicorn.access":
-            try:
-                if not isinstance(record.args, tuple) or len(record.args) != 5:
-                    return False
-                if not all(isinstance(value, str) for value in record.args[:4]) or not isinstance(record.args[4], int):
-                    return False
-                if isinstance(record.msg, str):
-                    record.msg = _redact_string(record.msg)  # rebind-ok: a Filter scrubs records in place
-                record.args = tuple(  # rebind-ok: preserve Uvicorn's structured access arguments
-                    _redact_string(value) if isinstance(value, str) else value for value in record.args
-                )
-                record.getMessage()
-                return _process_record(record, base64_limit=0, text_limit=0, redact=True, preserve_args=True)
-            except Exception:
+            if not isinstance(record.args, tuple) or len(record.args) != 5:
                 return False
+            return _access_log_filter.filter(record)
         return _process_record(record, base64_limit=0, text_limit=0, redact=True)
 
 
@@ -327,16 +316,26 @@ def _scrub_access_arg(value: str) -> str:
 class AccessLogRedactionFilter(logging.Filter):
     """Scrubs known secret/credential patterns from HTTP access-log records.
 
-    uvicorn's AccessFormatter unpacks ``record.args`` as a five-element tuple at
-    emit time, so SecretRedactionFilter cannot be reused here: it collapses the
-    record into ``record.msg`` and clears the args, and the formatter then raises.
+    Keep the five arguments that Uvicorn's AccessFormatter unpacks at emit time.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
         if not _ENABLE_SECRET_REDACTION or _is_redacted(record):
             return True
         if isinstance(record.args, tuple) and record.args:
-            strings: Final = tuple(arg for arg in record.args if isinstance(arg, str))
+            return self._scrub_uvicorn_record(record, record.args)
+        if isinstance(record.msg, str):
+            record.msg = _scrub_access_arg(record.msg)  # rebind-ok: a Filter scrubs records in place
+        return _process_record(record, base64_limit=0, text_limit=0, redact=True)
+
+    @staticmethod
+    def _scrub_uvicorn_record(record: logging.LogRecord, args: tuple[object, ...]) -> bool:
+        if len(args) != 5 or not isinstance(args[4], int) or not isinstance(record.msg, str):
+            return False
+        strings: Final = tuple(arg for arg in args[:4] if isinstance(arg, str))
+        if len(strings) != 4:
+            return False
+        try:
             candidate: Final = diagnostics.run(
                 lambda native: native.scrub_access_arguments(strings),
                 lambda: tuple(_scrub_access_arg(arg) for arg in strings),
@@ -344,16 +343,12 @@ class AccessLogRedactionFilter(logging.Filter):
             scrubbed: Final = (
                 candidate if len(candidate) == len(strings) else tuple(_scrub_access_arg(arg) for arg in strings)
             )
-            values: Final = iter(scrubbed)
-            record.args = tuple(  # rebind-ok: a Filter scrubs records in place
-                next(values) if isinstance(arg, str) else arg for arg in record.args
-            )
-            return True
-        # SecretRedactionFilter drops records without the five-argument access
-        # tuple, so scrub the message here before processing the whole record.
-        if isinstance(record.msg, str):
-            record.msg = _scrub_access_arg(record.msg)  # rebind-ok: a Filter scrubs records in place
-        return _process_record(record, base64_limit=0, text_limit=0, redact=True)
+            record.msg = _redact_string(record.msg)  # rebind-ok: a Filter scrubs records in place
+            record.args = (*scrubbed, args[4])  # rebind-ok: preserve Uvicorn's structured access arguments
+            record.getMessage()
+            return _process_record(record, base64_limit=0, text_limit=0, redact=True, preserve_args=True)
+        except Exception:  # noqa: BLE001  # an access record that cannot be scrubbed must not be emitted
+            return False
 
 
 _access_log_filter: Final = AccessLogRedactionFilter()
@@ -563,9 +558,7 @@ def _process_record(
                 ),
             )
             for key, value in _record_attributes(record).items()
-            if key not in _STANDARD_RECORD_ATTRS
-            and key != _REDACTED_RECORD_ATTR
-            and not isinstance(value, _UNREDACTED_SCALAR_TYPES)
+            if key not in _STANDARD_RECORD_ATTRS and not isinstance(value, _UNREDACTED_SCALAR_TYPES)
         )
         if redact
         else ()
@@ -609,7 +602,7 @@ def _process_record(
     )
     if raw_color_changed and getattr(record, "color_message", None) == substituted_color:
         setattr(record, "color_message", "REDACTED")
-    setattr(record, _REDACTED_RECORD_ATTR, _REDACTED_STAMP)
+    _REDACTED_RECORDS[id(record)] = record
     return True
 
 
@@ -871,7 +864,7 @@ def _get_standard_record_attrs() -> frozenset[str]:
 
 
 _STANDARD_RECORD_ATTRS: Final = _get_standard_record_attrs()
-_NON_EXTRA_RECORD_ATTRS: Final = _STANDARD_RECORD_ATTRS | frozenset((_REDACTED_RECORD_ATTR, _CALLER_ERROR_RECORD_ATTR))
+_NON_EXTRA_RECORD_ATTRS: Final = _STANDARD_RECORD_ATTRS | frozenset((_CALLER_ERROR_RECORD_ATTR,))
 
 # CorrelationContextFilter is the only legitimate source for these two JSON fields;
 # see JsonFormatter.format() for why they're excluded from the generic message-content
@@ -1221,7 +1214,6 @@ _REDACTED_THIRD_PARTY_LOGGERS: Final[tuple[str, ...]] = (
     "asyncio",
     "backoff",
     "httpx",
-    "uvicorn.access",
     "uvicorn.error",
 )
 
@@ -1257,7 +1249,7 @@ def _redact_third_party_loggers() -> None:
         logging.getLogger(name).addFilter(_secret_filter)
     for name in _REDACTED_ACCESS_LOGGERS:
         logging.getLogger(name).addFilter(_access_log_path_filter)
-        logging.getLogger(name).addFilter(_access_log_filter)
+        logging.getLogger(name).addFilter(_secret_filter)
 
 
 _redact_third_party_loggers()
