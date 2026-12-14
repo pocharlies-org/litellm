@@ -24,6 +24,7 @@ from litellm.accounting.application import apply_deliveries
 from litellm.accounting.worker import flush_accounting_deliveries
 from litellm.caching.redis_cache import RedisCache
 from litellm.constants import SPEND_ROLLUP_LOCK_TIMEOUT_MS
+from litellm.proxy import proxy_server
 from litellm.proxy.common_utils.customer_usage import CUSTOMER_USAGE_METADATA_KEY, CustomerUsageAttribution
 from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
 from litellm.proxy.db.db_spend_update_writer import DBSpendUpdateWriter, lock_teams
@@ -139,6 +140,23 @@ def _database_over(ledger: _FakeLedger, leader: str | None = None) -> PrismaClie
     database.tx.return_value.__aenter__ = AsyncMock(return_value=transaction)
     database.tx.return_value.__aexit__ = AsyncMock(return_value=False)
     return database
+
+
+@pytest.mark.asyncio
+async def test_roll_back_to_direct_spend_writes_drains_committed_deliveries(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(proxy_server.general_settings, "use_spend_logs_ledger", False)
+    monkeypatch.setitem(proxy_server.general_settings, "use_redis_transaction_buffer", False)
+    monkeypatch.delenv("LITELLM_ACCOUNTING_DELIVERY_ENABLED", raising=False)
+    ledger: Final = _Ledger(pending=True, unavailable=False)
+    database: Final = _database_over(ledger)
+    writer: Final = DBSpendUpdateWriter(accounting_clock=lambda: 0.0)
+    logger: Final = ProxyLogging(user_api_key_cache=UserApiKeyCache())
+
+    await writer.db_update_spend_transaction_handler(database, 1, logger)
+    await writer.db_update_spend_transaction_handler(database, 1, logger)
+
+    assert ledger.spend == 0.25
+    assert ledger.pending is False
 
 
 @pytest.mark.asyncio
