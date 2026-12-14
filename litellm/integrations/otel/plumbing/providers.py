@@ -1,6 +1,7 @@
 """Provider / exporter factory + the Baggage span processor."""
 
 import queue
+import sys
 import threading
 import time
 import weakref
@@ -248,7 +249,7 @@ def _exporter_from_spec(spec: ExporterSpec) -> SpanExporter:
         )
 
         return GRPCExporter(endpoint=spec.endpoint, headers=parse_headers(spec.headers))
-    return ConsoleSpanExporter()
+    return ConsoleSpanExporter(out=sys.stdout)
 
 
 def _processor_for(exporter: SpanExporter, use_simple: bool | None) -> SpanProcessor:

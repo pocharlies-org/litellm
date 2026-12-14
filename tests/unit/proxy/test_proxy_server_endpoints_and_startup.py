@@ -14165,8 +14165,11 @@ async def test_cache_on_with_only_password_refresh_set_still_builds_the_redis_ca
     config_file.write_text(yaml.dump({"model_list": [], "litellm_settings": litellm_settings}))
     built_with: Final[list[dict[str, object]]] = []
 
-    def record_cache_params(self: ProxyConfig, cache_params: dict[str, object], enable_redis_auth_cache: bool) -> None:
+    def record_cache_params(
+        self: ProxyConfig, cache_params: Mapping[str, object], enable_redis_auth_cache: bool, *, attach: bool
+    ) -> RedisCache:
         built_with.append(dict(cache_params))
+        return _EnvBuiltRedisCache()
 
     with (
         patch.object(ProxyConfig, "init_cache", record_cache_params),

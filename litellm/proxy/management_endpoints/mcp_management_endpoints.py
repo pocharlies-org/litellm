@@ -2815,6 +2815,7 @@ if MCP_AVAILABLE:
 
     @router.post(
         "/server/{server_id}/loopback-oauth/start",
+        openapi_extra=route_category(RouteCategory.AUTH),
         dependencies=[  # mutable-ok: framework contract requires mutable request or response containers
             Depends(user_api_key_auth)
         ],  # mutable-ok: framework contract requires mutable request or response containers
@@ -2859,6 +2860,7 @@ if MCP_AVAILABLE:
 
     @router.post(
         "/loopback-oauth/ready",
+        openapi_extra=route_category(RouteCategory.AUTH),
         response_model=LoopbackOAuthStatusResponse,
     )
     async def ready_mcp_loopback_oauth(
@@ -2870,6 +2872,7 @@ if MCP_AVAILABLE:
 
     @router.get(
         "/server/{server_id}/loopback-oauth/status/{transaction_id}",
+        openapi_extra=route_category(RouteCategory.AUTH),
         dependencies=[  # mutable-ok: framework contract requires mutable request or response containers
             Depends(user_api_key_auth)
         ],  # mutable-ok: framework contract requires mutable request or response containers
@@ -2900,6 +2903,7 @@ if MCP_AVAILABLE:
 
     @router.post(
         "/loopback-oauth/complete",
+        openapi_extra=route_category(RouteCategory.AUTH),
         response_model=LoopbackOAuthCompletionResponse,
     )
     async def complete_mcp_loopback_oauth(
