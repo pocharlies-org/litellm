@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from typing import TYPE_CHECKING, Final, cast
 
@@ -7,7 +7,7 @@ from openai.types.responses.response_input_param import ResponseInputItemParam
 from pydantic import TypeAdapter
 
 from litellm.exceptions import AuthenticationError
-from litellm.litellm_core_utils.core_helpers import process_response_headers, require_get
+from litellm.litellm_core_utils.core_helpers import drops_unsupported_params, process_response_headers, require_get
 from litellm.litellm_core_utils.hidden_params import HIDDEN_PARAMS_ATTR, set_hidden_params
 from litellm.litellm_core_utils.llm_response_utils.convert_dict_to_response import (
     safe_convert_created_field,
@@ -17,12 +17,14 @@ from litellm.llms.base_llm.responses.transformation import STANDARD_MODE_REASONI
 from litellm.llms.custom_httpx.sse_lines import split_sse_lines
 from litellm.llms.openai.common_utils import OpenAIError
 from litellm.llms.openai.responses.transformation import OpenAIResponsesAPIConfig
+from litellm.responses.additional_tools import hoist_additional_tools
 from litellm.responses.sse_output_recovery import (
     parse_sse_json_chunk,
     record_output_item_chunk,
     record_output_text_chunk,
 )
 from litellm.types.llms.openai import (
+    ALL_RESPONSES_API_TOOL_PARAMS,
     ResponseInputParam,
     ResponsesAPIResponse,
     ResponsesAPIStreamEvents,
@@ -63,11 +65,46 @@ def is_codex_responses_lite_request(headers: Mapping[str, object] | None) -> boo
     )
 
 
+# openai SDK ResponseInputItemParam members that declare no `content`; the ChatGPT backend 400s on a
+# stray one ("Unknown parameter: 'input[N].content'"), even null. Unlisted types are left untouched.
+_CONTENT_FORBIDDEN_ITEM_TYPES: Final = frozenset(
+    {
+        "apply_patch_call",
+        "apply_patch_call_output",
+        "code_interpreter_call",
+        "compaction",
+        "computer_call",
+        "computer_call_output",
+        "custom_tool_call",
+        "custom_tool_call_output",
+        "file_search_call",
+        "function_call",
+        "function_call_output",
+        "image_generation_call",
+        "item_reference",
+        "local_shell_call",
+        "local_shell_call_output",
+        "mcp_approval_request",
+        "mcp_approval_response",
+        "mcp_call",
+        "mcp_list_tools",
+        "shell_call",
+        "shell_call_output",
+        "tool_search_call",
+        "tool_search_output",
+        "web_search_call",
+    }
+)
+
+
 def _chatgpt_replay_item(item: object) -> object | None:
     if not isinstance(item, Mapping):
         return item
     fields: Final = cast(Mapping[str, object], item)
-    if fields.get("type") != "reasoning" or not fields.get("content"):
+    item_type: Final = fields.get("type")
+    if item_type in _CONTENT_FORBIDDEN_ITEM_TYPES and "content" in fields:
+        return {key: value for key, value in fields.items() if key != "content"}
+    if item_type != "reasoning" or not fields.get("content"):
         return fields
     encrypted = fields.get("encrypted_content")
     if not isinstance(encrypted, str) or not encrypted:
@@ -138,20 +175,36 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
         litellm_params: GenericLiteLLMParams,
         headers: dict[str, object],
     ) -> dict[str, object]:
+        tools_param: Final = response_api_optional_request_params.get("tools")
+        # Codex ships its tools in an `additional_tools` input item, which the ChatGPT backend rejects.
+        hoisted: Final = (
+            hoist_additional_tools(
+                input,
+                cast(  # cast-ok: the base signature leaves the params bag untyped
+                    "Sequence[ALL_RESPONSES_API_TOOL_PARAMS] | None", tools_param
+                ),
+                drop_params=drops_unsupported_params(litellm_params.drop_params),
+            )
+            if tools_param is None or isinstance(tools_param, (list, tuple))
+            else None
+        )
+        hoisted_input: Final = hoisted.input if hoisted is not None else input
         replay_input: Final = (
             cast(
                 ResponseInputParam,
-                [safe for item in deepcopy(input) if (safe := _chatgpt_replay_item(item)) is not None],
+                [safe for item in deepcopy(hoisted_input) if (safe := _chatgpt_replay_item(item)) is not None],
             )
-            if isinstance(input, list)
-            else input
+            if isinstance(hoisted_input, list)
+            else hoisted_input
         )
         request: Final = super().transform_responses_api_request(
             model,
             [{"role": "user", "content": replay_input}]
             if isinstance(replay_input, str)
             else [_system_item_as_developer(item) for item in replay_input],
-            response_api_optional_request_params,
+            {**response_api_optional_request_params, "tools": list(hoisted.tools)}
+            if hoisted is not None and hoisted.hoisted
+            else response_api_optional_request_params,
             litellm_params,
             headers,
         )

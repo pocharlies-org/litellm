@@ -602,7 +602,8 @@ async def test_drain_timeout_warning_names_each_dropped_audit_row():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("store_audit_logs", "premium_user", "expected_write_count"),
-    [(True, True, 1), (False, True, 0), (True, False, 0)],
+    # SC-2507 (pocharlies): enabled audit logging writes the row with or without premium.
+    [(True, True, 1), (False, True, 0), (True, False, 1)],
     ids=["row_written", "logging_disabled", "not_premium"],
 )
 async def test_drain_does_not_wait_for_code_that_runs_after_an_inline_audit_write(
