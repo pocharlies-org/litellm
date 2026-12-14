@@ -3210,7 +3210,7 @@ class RustCore(
         except BaseException:
             driver.clear_errors()
             driver.close_route_phase()
-            await driver.discard_pending_pod_stream()
+            await driver.discard_pending_stream()
             raise
 
     async def _run_steps(
@@ -3247,7 +3247,7 @@ class RustCore(
                 case "done" | "failed":
                     driver.close_route_phase()
                     if step["kind"] == "failed":
-                        await driver.discard_pending_pod_stream()
+                        await driver.discard_pending_stream()
                     return driver, step
                 case other:  # pyright: ignore[reportUnnecessaryComparison]  # a kind the bridge returns but the stub does not list
                     raise RuntimeError(f"router-core returned an unknown step {other!r}")
@@ -3292,7 +3292,7 @@ class RustCore(
             return self._run_sync_steps(driver, call)
         except BaseException:
             driver.clear_errors()
-            driver.discard_pending_pod_stream_sync()
+            driver.discard_pending_stream_sync()
             raise
 
     def _run_sync_steps(
@@ -3324,7 +3324,7 @@ class RustCore(
                     outcome = driver.pre_route_sync(step)
                 case "done" | "failed":
                     if step["kind"] == "failed":
-                        driver.discard_pending_pod_stream_sync()
+                        driver.discard_pending_stream_sync()
                     return driver, step
                 case other:  # pyright: ignore[reportUnnecessaryComparison]  # a kind the bridge returns but the stub does not list
                     raise RuntimeError(f"router-core returned an unknown step {other!r}")
@@ -3446,7 +3446,7 @@ class RustCore(
                 budget if isinstance(budget, int) else 0,
             )
         except BaseException:
-            await driver.discard_pending_pod_stream()
+            await driver.discard_pending_stream()
             raise
         finally:
             driver.clear_errors()
@@ -4828,7 +4828,7 @@ class _Driver:
         self._request: Final = request
         self._cut_deployment: Final = cut_deployment if isinstance(cut_deployment, str) else None
         self._last_response: object = None
-        self._pending_pod_stream: tuple[object, StreamAttempt] | None = None
+        self._pending_stream: tuple[object, StreamAttempt] | None = None
         self._caller_key_origin: str | None = caller_key_origin
         self._last_error: BaseException | None = None
         # The level the call raises from: a fallback walk re-entered from a failed stream starts at
@@ -6036,7 +6036,7 @@ class _Driver:
                 in_call = True  # rebind-ok: see above
                 reading_stream = stream  # rebind-ok: None until the attempt opens a stream
                 response: Final = await open_attempt_stream(stream, answered, first_output)  # pyright: ignore[reportUnknownArgumentType]  # see above
-                self._track_pod_stream(response, stream)
+                self._track_stream_resources(response, stream)
                 logs_failure = False  # rebind-ok: see above
                 in_call = False  # rebind-ok: see above
                 # `self.success_calls[model_name] += 1`, inside the try: a counter replaced with a
@@ -6055,7 +6055,7 @@ class _Driver:
         except TotalTimeoutNotApplicable:
             raise
         except Exception as error:  # noqa: BLE001  # every attempt failure is classified and handed to the Rust call loop
-            await self.discard_pending_pod_stream()
+            await self.discard_pending_stream()
             if call is not None:
                 try:
                     await released(self._release(call, attempt, refund_io_tokens=True))
@@ -6132,7 +6132,7 @@ class _Driver:
             in_call = True  # rebind-ok: see attempt
             self._reading_first_chunk = True
             response: Final = open_attempt_stream_sync(stream, answered)
-            self._track_pod_stream(response, stream)
+            self._track_stream_resources(response, stream)
             self._reading_first_chunk = False
             logs_failure = False  # rebind-ok: see attempt
             in_call = False  # rebind-ok: see attempt
@@ -6140,7 +6140,7 @@ class _Driver:
         except _NotSynchronous:
             raise
         except Exception as error:  # noqa: BLE001  # see attempt
-            self.discard_pending_pod_stream_sync()
+            self.discard_pending_stream_sync()
             failed: Final = self._failed(step, deployment, call, error)
             return {**failed, "recorded": not logs_failure and not self._records_blocked(failed, call, error, in_call)}
         return self._succeeded(call, response, "", stream)
@@ -6283,9 +6283,9 @@ class _Driver:
         try:
             response: Final = self._finish_sync(step)
         except BaseException:
-            self.discard_pending_pod_stream_sync()
+            self.discard_pending_stream_sync()
             raise
-        self._pending_pod_stream = None
+        self._pending_stream = None
         return response
 
     def _finish_sync(self, step: Mapping[str, object]) -> object:
@@ -6310,27 +6310,27 @@ class _Driver:
         self.log_outcomes_sync()
         return counted
 
-    def _track_pod_stream(self, response: object, stream: StreamAttempt) -> None:
-        if stream.pod_lease is not None and stream.pod_lease.transferred:
-            self._pending_pod_stream = (response, stream)
+    def _track_stream_resources(self, response: object, stream: StreamAttempt) -> None:
+        if stream.holds_stream_resources:
+            self._pending_stream = (response, stream)
 
     def take_response(self) -> object:
-        self._pending_pod_stream = None
+        self._pending_stream = None
         return self._last_response
 
-    def _take_pending_pod_stream(self) -> tuple[object, StreamAttempt] | None:
-        pending: Final = self._pending_pod_stream
-        self._pending_pod_stream = None
+    def _take_pending_stream(self) -> tuple[object, StreamAttempt] | None:
+        pending: Final = self._pending_stream
+        self._pending_stream = None
         return pending
 
-    def discard_pending_pod_stream_sync(self) -> None:
-        pending: Final = self._take_pending_pod_stream()
+    def discard_pending_stream_sync(self) -> None:
+        pending: Final = self._take_pending_stream()
         if pending is not None:
             response, stream = pending
             close_unclaimed_attempt_stream_sync(response, stream)
 
-    async def discard_pending_pod_stream(self) -> None:
-        pending: Final = self._take_pending_pod_stream()
+    async def discard_pending_stream(self) -> None:
+        pending: Final = self._take_pending_stream()
         if pending is not None:
             response, stream = pending
             await close_unclaimed_attempt_stream(response, stream)
@@ -6339,9 +6339,9 @@ class _Driver:
         try:
             response: Final = await self._finish_async(step)
         except BaseException:
-            await self.discard_pending_pod_stream()
+            await self.discard_pending_stream()
             raise
-        self._pending_pod_stream = None
+        self._pending_stream = None
         return response
 
     async def _finish_async(self, step: Mapping[str, object]) -> object:

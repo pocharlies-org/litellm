@@ -190,6 +190,10 @@ class StreamAttempt:
         if self.slot is not None:
             self._release_slot = weakref.finalize(owner, self.slot.pop_all().close)
 
+    @property
+    def holds_stream_resources(self) -> bool:
+        return self._release_slot is not None or (self.pod_lease is not None and self.pod_lease.transferred)
+
     async def release_stream_resources(self) -> None:
         if self._release_slot is not None:
             self._release_slot()
@@ -3085,10 +3089,10 @@ async def close_unclaimed_attempt_stream(response: object, attempt: StreamAttemp
                 await stream.aclose()
             else:
                 await run_sync(close_if_supported, stream)
-        except Exception as error:  # noqa: BLE001  # closing must not replace the handoff failure
+        except (Exception, asyncio.CancelledError) as error:  # noqa: BLE001  # closing must not replace the handoff failure
             verbose_router_logger.debug("Error closing a stream before handoff: %s", error)
         finally:
-            await attempt.aclose_pod_lease()
+            await attempt.release_stream_resources()
 
 
 def close_unclaimed_attempt_stream_sync(response: object, attempt: StreamAttempt) -> None:
