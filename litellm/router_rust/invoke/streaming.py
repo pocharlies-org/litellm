@@ -823,9 +823,8 @@ def _context_window_stream_fallback_error(
         if has_output:
             raise error
         return _stream_pre_content_error(error, model if isinstance(model, str) else "", llm_provider)
-    if isinstance(error.original_exception, litellm_exceptions.ContextWindowExceededError) and (
-        has_output or error.generated_content or error.emitted_disqualifying_content
-    ):
+    stream_has_output: Final = has_output or error.generated_content or error.emitted_disqualifying_content
+    if isinstance(error.original_exception, litellm_exceptions.ContextWindowExceededError) and stream_has_output:
         raise error.original_exception
     return error
 

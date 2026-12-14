@@ -559,8 +559,13 @@ def deployment_model_cost_payload(host: "PythonHost", deployment: Deployment) ->
     backend_model: Final = cost_map_backend_model(deployment)
     provider: Final = deployment.model_info.pricing_provider or deployment.litellm_params.custom_llm_provider
     priced: Final = {**declared, **custom_pricing}
+    has_explicit_base: Final = base_model_for_pricing(deployment.model_info.base_model) or base_model_for_pricing(
+        params.get("base_model")
+    )
+    inherits_profile_rates: Final = custom_pricing or not (has_explicit_base and contains_bedrock_arn(backend_model))
     profile_backend: Final = bool(
-        params.get("model_id")
+        inherits_profile_rates
+        and params.get("model_id")
         and backend_model != deployment.litellm_params.model
         and _bedrock_profile(params, deployment.litellm_params.model)
     )
