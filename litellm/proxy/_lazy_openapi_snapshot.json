@@ -25425,7 +25425,8 @@
           "summary": "Root Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "get": {
           "operationId": "root_lazymcp_route_lazymcp_get",
@@ -25442,7 +25443,8 @@
           "summary": "Root Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "head": {
           "operationId": "root_lazymcp_route_lazymcp_head",
@@ -25459,7 +25461,8 @@
           "summary": "Root Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "options": {
           "operationId": "root_lazymcp_route_lazymcp_options",
@@ -25476,7 +25479,8 @@
           "summary": "Root Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "patch": {
           "operationId": "root_lazymcp_route_lazymcp_patch",
@@ -25493,7 +25497,8 @@
           "summary": "Root Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "post": {
           "operationId": "root_lazymcp_route_lazymcp_post",
@@ -25510,7 +25515,8 @@
           "summary": "Root Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "put": {
           "operationId": "root_lazymcp_route_lazymcp_put",
@@ -25527,7 +25533,8 @@
           "summary": "Root Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/lazymcp/": {
@@ -25546,7 +25553,8 @@
           "summary": "Root Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "get": {
           "operationId": "root_lazymcp_route_lazymcp__get",
@@ -25563,7 +25571,8 @@
           "summary": "Root Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "head": {
           "operationId": "root_lazymcp_route_lazymcp__head",
@@ -25580,7 +25589,8 @@
           "summary": "Root Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "options": {
           "operationId": "root_lazymcp_route_lazymcp__options",
@@ -25597,7 +25607,8 @@
           "summary": "Root Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "patch": {
           "operationId": "root_lazymcp_route_lazymcp__patch",
@@ -25614,7 +25625,8 @@
           "summary": "Root Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "post": {
           "operationId": "root_lazymcp_route_lazymcp__post",
@@ -25631,7 +25643,8 @@
           "summary": "Root Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "put": {
           "operationId": "root_lazymcp_route_lazymcp__put",
@@ -25648,7 +25661,8 @@
           "summary": "Root Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/lazymcp/{scope_name}": {
@@ -25688,7 +25702,8 @@
           "summary": "Scoped Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "get": {
           "operationId": "scoped_lazymcp_route_lazymcp__scope_name__get",
@@ -25726,7 +25741,8 @@
           "summary": "Scoped Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "head": {
           "operationId": "scoped_lazymcp_route_lazymcp__scope_name__head",
@@ -25764,7 +25780,8 @@
           "summary": "Scoped Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "options": {
           "operationId": "scoped_lazymcp_route_lazymcp__scope_name__options",
@@ -25802,7 +25819,8 @@
           "summary": "Scoped Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "patch": {
           "operationId": "scoped_lazymcp_route_lazymcp__scope_name__patch",
@@ -25840,7 +25858,8 @@
           "summary": "Scoped Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "post": {
           "operationId": "scoped_lazymcp_route_lazymcp__scope_name__post",
@@ -25878,7 +25897,8 @@
           "summary": "Scoped Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "put": {
           "operationId": "scoped_lazymcp_route_lazymcp__scope_name__put",
@@ -25916,7 +25936,8 @@
           "summary": "Scoped Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/lazymcp/{scope_name}/": {
@@ -25956,7 +25977,8 @@
           "summary": "Scoped Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "get": {
           "operationId": "scoped_lazymcp_route_lazymcp__scope_name___get",
@@ -25994,7 +26016,8 @@
           "summary": "Scoped Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "head": {
           "operationId": "scoped_lazymcp_route_lazymcp__scope_name___head",
@@ -26032,7 +26055,8 @@
           "summary": "Scoped Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "options": {
           "operationId": "scoped_lazymcp_route_lazymcp__scope_name___options",
@@ -26070,7 +26094,8 @@
           "summary": "Scoped Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "patch": {
           "operationId": "scoped_lazymcp_route_lazymcp__scope_name___patch",
@@ -26108,7 +26133,8 @@
           "summary": "Scoped Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "post": {
           "operationId": "scoped_lazymcp_route_lazymcp__scope_name___post",
@@ -26146,7 +26172,8 @@
           "summary": "Scoped Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "put": {
           "operationId": "scoped_lazymcp_route_lazymcp__scope_name___put",
@@ -26184,7 +26211,8 @@
           "summary": "Scoped Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/toolset/{toolset_name}/lazymcp": {
@@ -26224,7 +26252,8 @@
           "summary": "Toolset Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "get": {
           "operationId": "toolset_lazymcp_route_toolset__toolset_name__lazymcp_get",
@@ -26262,7 +26291,8 @@
           "summary": "Toolset Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "head": {
           "operationId": "toolset_lazymcp_route_toolset__toolset_name__lazymcp_head",
@@ -26300,7 +26330,8 @@
           "summary": "Toolset Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "options": {
           "operationId": "toolset_lazymcp_route_toolset__toolset_name__lazymcp_options",
@@ -26338,7 +26369,8 @@
           "summary": "Toolset Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "patch": {
           "operationId": "toolset_lazymcp_route_toolset__toolset_name__lazymcp_patch",
@@ -26376,7 +26408,8 @@
           "summary": "Toolset Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "post": {
           "operationId": "toolset_lazymcp_route_toolset__toolset_name__lazymcp_post",
@@ -26414,7 +26447,8 @@
           "summary": "Toolset Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "put": {
           "operationId": "toolset_lazymcp_route_toolset__toolset_name__lazymcp_put",
@@ -26452,7 +26486,8 @@
           "summary": "Toolset Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/toolset/{toolset_name}/lazymcp/": {
@@ -26492,7 +26527,8 @@
           "summary": "Toolset Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "get": {
           "operationId": "toolset_lazymcp_route_toolset__toolset_name__lazymcp__get",
@@ -26530,7 +26566,8 @@
           "summary": "Toolset Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "head": {
           "operationId": "toolset_lazymcp_route_toolset__toolset_name__lazymcp__head",
@@ -26568,7 +26605,8 @@
           "summary": "Toolset Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "options": {
           "operationId": "toolset_lazymcp_route_toolset__toolset_name__lazymcp__options",
@@ -26606,7 +26644,8 @@
           "summary": "Toolset Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "patch": {
           "operationId": "toolset_lazymcp_route_toolset__toolset_name__lazymcp__patch",
@@ -26644,7 +26683,8 @@
           "summary": "Toolset Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "post": {
           "operationId": "toolset_lazymcp_route_toolset__toolset_name__lazymcp__post",
@@ -26682,7 +26722,8 @@
           "summary": "Toolset Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         },
         "put": {
           "operationId": "toolset_lazymcp_route_toolset__toolset_name__lazymcp__put",
@@ -26720,7 +26761,8 @@
           "summary": "Toolset Lazymcp Route",
           "tags": [
             "lazymcp_routes"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       }
     }
@@ -26960,7 +27002,8 @@
           "summary": "Create Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/live/sessions/{session_id}/accept": {
@@ -27000,7 +27043,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/live/sessions/{session_id}/content": {
@@ -27040,7 +27084,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/live/sessions/{session_id}/fork": {
@@ -27080,7 +27125,8 @@
           "summary": "Fork Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/live/sessions/{session_id}/hangup": {
@@ -27120,7 +27166,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/live/sessions/{session_id}/refer": {
@@ -27160,7 +27207,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/live/sessions/{session_id}/reject": {
@@ -27200,7 +27248,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions": {
@@ -27294,7 +27343,8 @@
           "summary": "Create Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/accept": {
@@ -27334,7 +27384,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/content": {
@@ -27374,7 +27425,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/fork": {
@@ -27414,7 +27466,8 @@
           "summary": "Fork Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/hangup": {
@@ -27454,7 +27507,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/refer": {
@@ -27494,7 +27548,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/reject": {
@@ -27534,7 +27589,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/v1/live/sessions": {
@@ -27628,7 +27684,8 @@
           "summary": "Create Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/v1/live/sessions/webrtc": {
@@ -27810,7 +27867,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/v1/live/sessions/{session_id}/content": {
@@ -27850,7 +27908,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/v1/live/sessions/{session_id}/fork": {
@@ -27890,7 +27949,8 @@
           "summary": "Fork Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/v1/live/sessions/{session_id}/hangup": {
@@ -27930,7 +27990,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/v1/live/sessions/{session_id}/refer": {
@@ -27970,7 +28031,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/v1/live/sessions/{session_id}/reject": {
@@ -28010,7 +28072,8 @@
           "summary": "Control Live Session",
           "tags": [
             "live"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       }
     }
@@ -40096,7 +40159,8 @@
           "summary": "Create Live Session",
           "tags": [
             "llm_passthrough"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/accept": {
@@ -40136,7 +40200,8 @@
           "summary": "Control Live Session",
           "tags": [
             "llm_passthrough"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/content": {
@@ -40176,7 +40241,8 @@
           "summary": "Control Live Session",
           "tags": [
             "llm_passthrough"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/fork": {
@@ -40216,7 +40282,8 @@
           "summary": "Fork Live Session",
           "tags": [
             "llm_passthrough"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/hangup": {
@@ -40256,7 +40323,8 @@
           "summary": "Control Live Session",
           "tags": [
             "llm_passthrough"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/refer": {
@@ -40296,7 +40364,8 @@
           "summary": "Control Live Session",
           "tags": [
             "llm_passthrough"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/reject": {
@@ -40336,7 +40405,8 @@
           "summary": "Control Live Session",
           "tags": [
             "llm_passthrough"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/realtime/calls": {
@@ -52637,7 +52707,8 @@
           "summary": "Complete Mcp Loopback Oauth",
           "tags": [
             "mcp_management"
-          ]
+          ],
+          "x-litellm-route-category": "auth"
         }
       },
       "/v1/mcp/loopback-oauth/ready": {
@@ -52696,7 +52767,8 @@
           "summary": "Ready Mcp Loopback Oauth",
           "tags": [
             "mcp_management"
-          ]
+          ],
+          "x-litellm-route-category": "auth"
         }
       },
       "/v1/mcp/make_public": {
@@ -53507,7 +53579,8 @@
           "summary": "Start Mcp Loopback Oauth",
           "tags": [
             "mcp_management"
-          ]
+          ],
+          "x-litellm-route-category": "auth"
         }
       },
       "/v1/mcp/server/{server_id}/loopback-oauth/status/{transaction_id}": {
@@ -53563,7 +53636,8 @@
           "summary": "Get Mcp Loopback Oauth Status",
           "tags": [
             "mcp_management"
-          ]
+          ],
+          "x-litellm-route-category": "auth"
         }
       },
       "/v1/mcp/server/{server_id}/oauth-user-credential": {
@@ -62626,7 +62700,8 @@
           "summary": "Create Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/live/sessions/{session_id}/accept": {
@@ -62666,7 +62741,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/live/sessions/{session_id}/content": {
@@ -62706,7 +62782,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/live/sessions/{session_id}/fork": {
@@ -62746,7 +62823,8 @@
           "summary": "Fork Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/live/sessions/{session_id}/hangup": {
@@ -62786,7 +62864,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/live/sessions/{session_id}/refer": {
@@ -62826,7 +62905,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/live/sessions/{session_id}/reject": {
@@ -62866,7 +62946,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live": {
@@ -62979,7 +63060,8 @@
           "summary": "Create Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/accept": {
@@ -63019,7 +63101,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/content": {
@@ -63059,7 +63142,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/fork": {
@@ -63099,7 +63183,8 @@
           "summary": "Fork Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/hangup": {
@@ -63139,7 +63224,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/refer": {
@@ -63179,7 +63265,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/live/sessions/{session_id}/reject": {
@@ -63219,7 +63306,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/openai/v1/realtime/calls": {
@@ -63960,7 +64048,8 @@
           "summary": "Create Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/v1/live/sessions/webrtc": {
@@ -64142,7 +64231,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/v1/live/sessions/{session_id}/content": {
@@ -64182,7 +64272,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/v1/live/sessions/{session_id}/fork": {
@@ -64222,7 +64313,8 @@
           "summary": "Fork Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/v1/live/sessions/{session_id}/hangup": {
@@ -64262,7 +64354,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/v1/live/sessions/{session_id}/refer": {
@@ -64302,7 +64395,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/v1/live/sessions/{session_id}/reject": {
@@ -64342,7 +64436,8 @@
           "summary": "Control Live Session",
           "tags": [
             "realtime"
-          ]
+          ],
+          "x-litellm-route-category": "inference"
         }
       },
       "/v1/realtime/calls": {
@@ -73229,7 +73324,8 @@
           "summary": "Usage Ai Chat",
           "tags": [
             "usage_ai"
-          ]
+          ],
+          "x-litellm-route-category": "runs_caller_input"
         }
       }
     }
