@@ -11,6 +11,7 @@ from collections.abc import (
     Iterable,
     Iterator,
     Mapping,
+    MutableMapping,
     Sequence,
 )
 from contextlib import asynccontextmanager
@@ -3758,8 +3759,11 @@ class BaseLLMHTTPHandler:
         )
         if custom_llm_provider == "chatgpt" and provider_requires_native_stream:
             data["stream"] = True
-        data.update(_bridged_chat_request_fields(data, logging_obj))
-        data.update(_stamped_messages_responses_identity(responses_api_provider_config, model, data))
+        request_fields: Final = cast(MutableMapping[str, object], data)  # cast-ok: provider request keys are strings
+        request_fields.update(_bridged_chat_request_fields(request_fields, logging_obj))
+        request_fields.update(
+            _stamped_messages_responses_identity(responses_api_provider_config, model, request_fields)
+        )
         stream = bool(caller_requested_stream or (custom_llm_provider != "chatgpt" and data.get("stream")))
 
         # Preserve the OpenAI-style request context (not sent to the provider) for streaming
@@ -4026,8 +4030,11 @@ class BaseLLMHTTPHandler:
         )
         if custom_llm_provider == "chatgpt" and provider_requires_native_stream:
             data["stream"] = True
-        data.update(_bridged_chat_request_fields(data, logging_obj))
-        data.update(_stamped_messages_responses_identity(responses_api_provider_config, model, data))
+        request_fields: Final = cast(MutableMapping[str, object], data)  # cast-ok: provider request keys are strings
+        request_fields.update(_bridged_chat_request_fields(request_fields, logging_obj))
+        request_fields.update(
+            _stamped_messages_responses_identity(responses_api_provider_config, model, request_fields)
+        )
         stream = bool(caller_requested_stream or (custom_llm_provider != "chatgpt" and data.get("stream")))
 
         # Preserve the OpenAI-style request context (not sent to the provider) for streaming
