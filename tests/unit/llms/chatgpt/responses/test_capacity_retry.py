@@ -223,6 +223,27 @@ async def test_capacity_sse_replays_identical_request_and_returns_only_recovered
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [True, False], ids=["stream", "aggregate"])
+async def test_capacity_after_response_metadata_still_replays(stream: bool) -> None:
+    # ChatGPT's live order: created -> in_progress -> metadata -> failed (BerriAI/litellm#56657).
+    metadata: Final[Mapping[str, JsonValue]] = {"type": "response.metadata", "response_id": "resp_busy", "metadata": {}}
+    in_progress: Final[Mapping[str, JsonValue]] = {
+        "type": "response.in_progress",
+        "response": _response("resp_busy", "in_progress"),
+    }
+    upstream: Final = Mock(side_effect=[_overloaded("response.failed", in_progress, metadata), _completed()])
+    async with _client(upstream) as client:
+        result: Final = await _request(client, stream=stream)
+        if isinstance(result, ResponsesAPIResponse):
+            assert result.output_text == "Recovered"
+        else:
+            events: Final = await _events(result)
+            assert [getattr(event, "type") for event in events][-1] == "response.completed"
+            assert "Recovered" in [getattr(event, "delta", None) for event in events]
+    assert upstream.call_count == 2
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("status", [429, 503])
 @pytest.mark.parametrize("stream", [True, False], ids=["stream", "aggregate"])
 async def test_capacity_http_status_is_retried_with_structured_capacity_code(status: int, stream: bool) -> None:
