@@ -22,11 +22,6 @@
    "target": "hygiene"
   },
   {
-   "path": ".github/osv-scanner.toml",
-   "capability": "build_ci",
-   "target": "hygiene"
-  },
-  {
    "path": ".github/scripts/ci/classify_changes.sh",
    "capability": "build_ci",
    "target": "hygiene"
@@ -217,12 +212,12 @@
    "target": "upstream"
   },
   {
-   "path": "litellm/cost/shared/model_resolution.py",
+   "path": "litellm/cost/shared/image_token_cost.py",
    "capability": "cost_accounting",
    "target": "upstream"
   },
   {
-   "path": "litellm/cost/shared/utils.py",
+   "path": "litellm/cost/shared/model_resolution.py",
    "capability": "cost_accounting",
    "target": "upstream"
   },
@@ -847,6 +842,11 @@
    "target": "core"
   },
   {
+   "path": "litellm/proxy/control_plane/proxy/dataplane_routes.json",
+   "capability": "generated",
+   "target": "core"
+  },
+  {
    "path": "litellm/proxy/db/baseline_accounting.py",
    "capability": "cost_accounting",
    "target": "upstream"
@@ -1218,6 +1218,11 @@
   {
    "path": "litellm/realtime_api/main.py",
    "capability": "realtime_live",
+   "target": "core"
+  },
+  {
+   "path": "litellm/repositories/spend_log_insert.py",
+   "capability": "cost_accounting",
    "target": "core"
   },
   {
@@ -2074,6 +2079,11 @@
    "target": "upstream"
   },
   {
+   "path": "tests/integration/database/test_spendlogs_ledger_parity.py",
+   "capability": "cost_accounting",
+   "target": "core"
+  },
+  {
    "path": "tests/integration/management/test_budget_updates.py",
    "capability": "cost_accounting",
    "target": "upstream"
@@ -2589,9 +2599,19 @@
    "target": "upstream"
   },
   {
+   "path": "tests/unit/llms/vertex_ai/context_caching/test_known_cached_contents.py",
+   "capability": "cosmetic",
+   "target": "hygiene"
+  },
+  {
    "path": "tests/unit/llms/vertex_ai/files/test_vertex_ai_files_streaming.py",
    "capability": "provider_fixes",
    "target": "upstream"
+  },
+  {
+   "path": "tests/unit/llms/vertex_ai/gemini/test_rejected_thought_signature_retry.py",
+   "capability": "cosmetic",
+   "target": "hygiene"
   },
   {
    "path": "tests/unit/llms/vertex_ai/gemini_embeddings/test_batch_embed_content_transformation.py",
@@ -2692,6 +2712,11 @@
    "path": "tests/unit/proxy/control_plane/common/test_tracing.py",
    "capability": "provider_fixes",
    "target": "upstream"
+  },
+  {
+   "path": "tests/unit/proxy/control_plane/proxy/test_allowlist.py",
+   "capability": "core_hubs",
+   "target": "core"
   },
   {
    "path": "tests/unit/proxy/db/test_baseline_accounting.py",
@@ -3182,6 +3207,11 @@
    "path": "tests/unit/responses/test_streaming_iterator.py",
    "capability": "responses_sse",
    "target": "core"
+  },
+  {
+   "path": "tests/unit/router_rust/invoke/test_streaming.py",
+   "capability": "cosmetic",
+   "target": "hygiene"
   },
   {
    "path": "tests/unit/router_strategy/test_complexity_router.py",

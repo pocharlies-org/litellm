@@ -122,6 +122,7 @@ from litellm.llms.bedrock.base_aws_llm import BaseAWSLLM
 from litellm.llms.bedrock.common_utils import bedrock_declared_cache_point_support
 from litellm.llms.openrouter.chat.transformation import openrouter_model_supports_cache_control
 from litellm.llms.snowflake.chat.transformation import is_snowflake_claude_model
+from litellm.llms.vertex_ai.gemini.web_search_calls import is_gemini_web_search_call
 from litellm.responses.bridge_check import (
     chat_target_accepts_reasoning_summary,
     empty_user_turn_for_model_turn_end,
@@ -1436,6 +1437,36 @@ def claude_web_search_call_tool_call(search: ResponseFunctionWebSearch) -> ChatC
 
 def _pending_claude_server_tool_call(search: ResponseFunctionWebSearch) -> ChatCompletionAssistantToolCall | None:
     return claude_web_search_call_tool_call(search) if search.status == "in_progress" else None
+
+
+def _web_search_replay_message(
+    input_item: Mapping[str, object],
+) -> tuple[GenericChatCompletionMessage | ChatCompletionResponseMessage, ...]:
+    if is_gemini_web_search_call(input_item):
+        return ()
+    try:
+        search: Final = ResponseFunctionWebSearch.model_validate(input_item)
+    except ValidationError as exc:
+        errors: Final = exc.errors(include_url=False, include_input=False)
+        if len(errors) != 1 or errors[0]["type"] != "missing" or errors[0]["loc"] != ("action",):
+            raise
+        replay: Final = ResponseFunctionWebSearch.model_construct(None, **input_item)
+        return (
+            GenericChatCompletionMessage(
+                role="assistant", content="Hosted web search: " + replay.model_dump_json(exclude_none=True)
+            ),
+        )
+    hosted_search_text: Final = "Hosted web search: " + search.model_dump_json(exclude_none=True)
+    pending_server_tool_call: Final = _pending_claude_server_tool_call(search)
+    if pending_server_tool_call is None:
+        return (GenericChatCompletionMessage(role="assistant", content=hosted_search_text),)
+    return (
+        ChatCompletionResponseMessage(
+            role="assistant",
+            content=hosted_search_text,
+            provider_specific_fields={"server_tool_calls": [pending_server_tool_call]},
+        ),
+    )
 
 
 class LiteLLMCompletionResponsesConfig:
@@ -2961,30 +2992,7 @@ class LiteLLMCompletionResponsesConfig:
         ):
             return []
         if input_item.get("type") == "web_search_call":
-            try:
-                search: Final = ResponseFunctionWebSearch.model_validate(input_item)
-            except ValidationError as exc:
-                errors: Final = exc.errors(include_url=False, include_input=False)
-                if len(errors) != 1 or errors[0]["type"] != "missing" or errors[0]["loc"] != ("action",):
-                    raise
-                replay: Final = ResponseFunctionWebSearch.model_construct(None, **input_item)
-                return [
-                    GenericChatCompletionMessage(
-                        role="assistant",
-                        content="Hosted web search: " + replay.model_dump_json(exclude_none=True),
-                    )
-                ]
-            hosted_search_text: Final = "Hosted web search: " + search.model_dump_json(exclude_none=True)
-            pending_server_tool_call: Final = _pending_claude_server_tool_call(search)
-            if pending_server_tool_call is None:
-                return [GenericChatCompletionMessage(role="assistant", content=hosted_search_text)]
-            return [
-                ChatCompletionResponseMessage(
-                    role="assistant",
-                    content=hosted_search_text,
-                    provider_specific_fields={"server_tool_calls": [pending_server_tool_call]},
-                )
-            ]
+            return list(_web_search_replay_message(input_item))
         if LiteLLMCompletionResponsesConfig._is_input_item_tool_call_output(input_item):
             # handle executed tool call results
             return (
