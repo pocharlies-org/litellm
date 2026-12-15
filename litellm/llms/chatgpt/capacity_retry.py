@@ -262,12 +262,11 @@ def _has_response_state(event: Mapping[str, object]) -> bool:
     return any(section.get("usage") is not None or bool(section.get("output")) for section in (event, response))
 
 
-def _can_hold_event(event: Mapping[str, object], raw: ServerSentEvent) -> bool:
+def _can_hold_event(event: Mapping[str, object]) -> bool:
     kind: Final = _text(event.get("type"))
     # Vendor events outside `response.*` (`keepalive`, `codex.rate_limits`) carry no output.
-    return not raw.data or (
-        (kind in PRE_OUTPUT_LIFECYCLE_EVENT_TYPES or not kind.startswith("response."))
-        and not _has_response_state(event)
+    return not _has_response_state(event) and (
+        kind in PRE_OUTPUT_LIFECYCLE_EVENT_TYPES or not kind.startswith("response.")
     )
 
 
@@ -302,7 +301,7 @@ async def _inspect_stream(response: httpx.Response, model: str) -> CapacityRespo
             return _Rejected(error, True)  # everything before it was held, so the client has seen nothing
         prefix.append(raw)
         held_chars += len(raw.data)
-        if held_chars > _MAX_PREFIX_CHARS or not _can_hold_event(event, raw):
+        if held_chars > _MAX_PREFIX_CHARS or not _can_hold_event(event):
             break
         lifecycle += _text(event.get("type")).startswith("response.")
     return CapacityResponse(response, _prepend(prefix, events))
@@ -315,7 +314,7 @@ def _inspect_aggregated(response: httpx.Response, model: str) -> _Rejected | Non
             return None
         if (error := codex_capacity_event(event, model, response.headers)) is not None:
             return _Rejected(error, replay_safe)
-        replay_safe = replay_safe and _can_hold_event(event, raw)
+        replay_safe = replay_safe and _can_hold_event(event)
     return None
 
 
