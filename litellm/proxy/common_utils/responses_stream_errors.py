@@ -256,7 +256,16 @@ def responses_failure_error(exception: Exception) -> Mapping[str, object]:
         "code": _response_error_code(details),
         "message": redact_internal_details_from_client_message(details.message or str(original)),
         **({} if provider_specific_fields is None else {"provider_specific_fields": provider_specific_fields}),
+        **({} if (retry := _client_retry_headers(original)) is None else {"headers": retry}),
     }
+
+
+def _client_retry_headers(original: Exception) -> Mapping[str, str] | None:
+    """Codex resubmits a failed `server_is_overloaded` response only when its error carries `headers.retry-after`."""
+    body: Final = getattr(original, "body", None)
+    headers: Final = body.get("headers") if isinstance(body, Mapping) else None
+    retry_after: Final = headers.get("retry-after") if isinstance(headers, Mapping) else None
+    return {"retry-after": retry_after} if isinstance(retry_after, str) else None
 
 
 def background_failure_error(exception: Exception) -> Mapping[str, object]:

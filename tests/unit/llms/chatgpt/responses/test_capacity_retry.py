@@ -282,7 +282,7 @@ async def test_capacity_failure_after_output_does_not_replay(
         else:
             with pytest.raises(CodexCapacityError, match=_PUBLIC_CAPACITY_MESSAGE) as failure:
                 await _request(client, stream=False)
-            assert "headers" not in failure.value.error_fields
+            assert failure.value.error_fields["headers"] == {"retry-after": "1"}
     assert upstream.call_count == 1
 
 
@@ -304,10 +304,12 @@ async def test_previous_response_id_disables_replay(stream: bool) -> None:
             assert isinstance(result, BaseResponsesAPIStreamingIterator)
             _ = await _events(result)
 
-        with pytest.raises(CodexCapacityError, match=_PUBLIC_CAPACITY_MESSAGE):
+        with pytest.raises(CodexCapacityError, match=_PUBLIC_CAPACITY_MESSAGE) as failure:
             await request_and_consume()
     assert upstream.call_count == 1
     assert json.loads(upstream.call_args.args[0].content)["previous_response_id"] == "resp_prior"
+    # The proxy did not retry, so Codex is told to resubmit.
+    assert failure.value.error_fields["headers"] == {"retry-after": "1"}
 
 
 @pytest.mark.asyncio
@@ -431,3 +433,22 @@ async def test_a_non_capacity_stream_error_still_falls_back_when_retry_is_enable
             await anext(result)
     assert not isinstance(failure.value.original_exception, CodexCapacityError)
     assert upstream.call_count == 1
+
+
+def _sse_data(frame: str) -> Mapping[str, JsonValue]:
+    return json.loads(next(line for line in frame.splitlines() if line.startswith("data: ")).removeprefix("data: "))
+
+
+def test_client_retry_advice_reaches_every_codex_frame() -> None:
+    from litellm.proxy.common_utils.responses_stream_errors import ResponsesStreamErrorState
+
+    advised: Final = CodexCapacityError(_MODEL).for_client_retry(5)
+    failed: Final = _sse_data(ResponsesStreamErrorState().format_failure(advised) or "")
+    assert failed["type"] == "response.failed"
+    assert failed["response"]["error"]["code"] == "server_is_overloaded"  # type: ignore[index]
+    assert failed["response"]["error"]["headers"] == {"retry-after": "5"}  # type: ignore[index]
+    door: Final = _sse_data(advised.to_proxy_exception("busy", {}).responses_sse_frame())  # type: ignore[attr-defined]
+    assert door["error"]["headers"] == {"retry-after": "5"}  # type: ignore[index]
+    unadvised: Final = CodexCapacityError(_MODEL)
+    assert "headers" not in _sse_data(ResponsesStreamErrorState().format_failure(unadvised) or "")["response"]["error"]  # type: ignore[index]
+    assert "headers" not in _sse_data(unadvised.to_proxy_exception("busy", {}).responses_sse_frame())["error"]  # type: ignore[attr-defined,index]
