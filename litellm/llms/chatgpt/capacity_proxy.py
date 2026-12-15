@@ -10,9 +10,24 @@ from litellm.proxy.common_utils.responses_stream_errors import ResponsesStreamEr
 
 
 class CodexCapacityProxyException(OverloadedProxyException):
+    def __init__(
+        self,
+        message: str,
+        headers: dict[str, str] | None,  # mutable-ok: matches ProxyException's constructor
+        provider_specific_fields: dict[str, object] | None,  # mutable-ok: matches ProxyException's constructor
+        client_retry_after: str | None = None,
+    ) -> None:
+        super().__init__(message, headers, provider_specific_fields)
+        self.client_retry_after = client_retry_after
+
     def responses_sse_frame(self) -> str:
         return ResponsesStreamErrorState().format_error(
-            {"type": self.type, "code": "server_is_overloaded", "message": self.message}
+            {
+                "type": self.type,
+                "code": "server_is_overloaded",
+                "message": self.message,
+                **({} if self.client_retry_after is None else {"headers": {"retry-after": self.client_retry_after}}),
+            }
         )
 
     def responses_sse_response(self) -> StreamingResponse:

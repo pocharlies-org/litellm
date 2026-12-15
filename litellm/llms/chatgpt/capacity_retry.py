@@ -56,6 +56,7 @@ class CodexCapacityError(ServiceUnavailableError):
         client_retry_after: str | None = None,
     ) -> None:
         headers: Final = {"Retry-After": retry_after} if retry_after is not None else {}
+        self.client_retry_after = client_retry_after
         super().__init__(
             message=_MESSAGE,
             llm_provider="chatgpt",
@@ -95,6 +96,7 @@ class CodexCapacityError(ServiceUnavailableError):
             message=message,
             headers={name: str(value) for name, value in headers.items()},
             provider_specific_fields=None,
+            client_retry_after=self.client_retry_after,
         )
 
 
@@ -430,13 +432,13 @@ async def recover_codex_capacity(
         return first
     if not replay or not first.safe_to_retry or first.error.retry_forbidden:
         _record("replay_skipped")
-        raise first.error
+        raise first.error.for_client_retry(policy.initial_seconds)
     if policy.max_attempts == 1:
         _record("exhausted")
         raise first.error
     if not _SLOTS.try_acquire(policy.max_concurrent):
         _record("concurrency_limited")
-        raise first.error
+        raise first.error.for_client_retry(policy.initial_seconds)
     rejection = first  # rebind-ok: each failed attempt may provide new backoff advice
     backoff = min(policy.initial_seconds, policy.max_delay_seconds)  # rebind-ok: capped exponential backoff
     try:
