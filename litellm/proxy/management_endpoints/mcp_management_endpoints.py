@@ -2705,7 +2705,9 @@ if MCP_AVAILABLE:
         if mcp_server_record is None and server_id in global_mcp_server_manager.config_mcp_servers:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail={"error": f"MCP server {server_id} is declared in config.yaml and cannot be deleted via the API."},
+                detail={
+                    "error": f"MCP server {server_id} is declared in config.yaml and cannot be deleted via the API."
+                },
             )
         cleaned_references = await cleanup_mcp_server_references(  # rebind-ok: framework flow intentionally updates request or lifecycle state
             prisma_client, server_id
