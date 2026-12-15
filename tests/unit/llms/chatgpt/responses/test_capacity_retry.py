@@ -243,6 +243,45 @@ async def test_capacity_after_response_metadata_still_replays(stream: bool) -> N
     assert upstream.call_count == 2
 
 
+_USAGE: Final[Mapping[str, JsonValue]] = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [True, False], ids=["stream", "aggregate"])
+@pytest.mark.parametrize(
+    "busy",
+    [
+        lambda: _sse(
+            _created("resp_busy"),
+            {"type": "keepalive"},
+            {"type": "codex.rate_limits", "rate_limits": {}},
+            {"type": "response.failed", "response": _response("resp_busy", "failed", error=dict(_CAPACITY_ERROR))},
+        ),
+        lambda: _sse(
+            _created("resp_busy"),
+            {
+                "type": "response.failed",
+                "response": {**_response("resp_busy", "failed", error=dict(_CAPACITY_ERROR)), "usage": _USAGE},
+            },
+        ),
+        lambda: _sse(
+            {"type": "response.created", "response": {**_response("resp_busy", "in_progress"), "instructions": "x" * 65536}},
+            {"type": "response.failed", "response": _response("resp_busy", "failed", error=dict(_CAPACITY_ERROR))},
+        ),
+    ],
+    ids=["vendor-events", "failed-with-usage", "large-created"],
+)
+async def test_capacity_before_any_output_replays(busy: Callable[[], httpx.Response], stream: bool) -> None:
+    upstream: Final = Mock(side_effect=[busy(), _completed()])
+    async with _client(upstream) as client:
+        result: Final = await _request(client, stream=stream)
+        if isinstance(result, ResponsesAPIResponse):
+            assert result.output_text == "Recovered"
+        else:
+            assert getattr((await _events(result))[-1], "type") == "response.completed"
+    assert upstream.call_count == 2
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [429, 503])
 @pytest.mark.parametrize("stream", [True, False], ids=["stream", "aggregate"])
