@@ -39,7 +39,8 @@ _CAPACITY_MESSAGES: Final = frozenset(
     }
 )
 _MAX_LIFECYCLE_EVENTS: Final = 8
-_MAX_LIFECYCLE_EVENT_CHARS: Final = 32768
+# Codex echoes its instructions and tools in `response.created`, so the bound is the held total, not each event.
+_MAX_PREFIX_CHARS: Final = 1 << 20
 _JSON_OBJECT: Final = TypeAdapter(dict[str, object])
 _OBJECT_SEQUENCE: Final = TypeAdapter(tuple[object, ...])
 _RETRY_UNSAFE_FIELDS: Final = ("store", "previous_response_id", "conversation", "background")
@@ -262,9 +263,10 @@ def _has_response_state(event: Mapping[str, object]) -> bool:
 
 
 def _can_hold_event(event: Mapping[str, object], raw: ServerSentEvent) -> bool:
+    kind: Final = _text(event.get("type"))
+    # Vendor events outside `response.*` (`keepalive`, `codex.rate_limits`) carry no output.
     return not raw.data or (
-        len(raw.data) <= _MAX_LIFECYCLE_EVENT_CHARS
-        and _text(event.get("type")) in PRE_OUTPUT_LIFECYCLE_EVENT_TYPES
+        (kind in PRE_OUTPUT_LIFECYCLE_EVENT_TYPES or not kind.startswith("response."))
         and not _has_response_state(event)
     )
 
@@ -293,16 +295,16 @@ async def _prepend(
 async def _inspect_stream(response: httpx.Response, model: str) -> CapacityResponse | _Rejected:
     events: Final = SSEDecoder().aiter_bytes(response.aiter_bytes())
     prefix: Final[list[ServerSentEvent]] = []  # mutable-ok: retain a bounded SSE prefix for the normal iterator
-    for _ in range(_MAX_LIFECYCLE_EVENTS):
-        if (raw := await anext(events, None)) is None:
-            break
-        if (
-            error := codex_capacity_event(event := _json_object(raw.data), model, response.headers)
-        ) is not None and not _has_response_state(event):
-            return _Rejected(error, True)
+    held_chars = 0  # rebind-ok: running size of the held prefix
+    lifecycle = 0  # rebind-ok: `response.*` events held so far
+    while lifecycle < _MAX_LIFECYCLE_EVENTS and (raw := await anext(events, None)) is not None:
+        if (error := codex_capacity_event(event := _json_object(raw.data), model, response.headers)) is not None:
+            return _Rejected(error, True)  # everything before it was held, so the client has seen nothing
         prefix.append(raw)
-        if not _can_hold_event(event, raw):
+        held_chars += len(raw.data)
+        if held_chars > _MAX_PREFIX_CHARS or not _can_hold_event(event, raw):
             break
+        lifecycle += _text(event.get("type")).startswith("response.")
     return CapacityResponse(response, _prepend(prefix, events))
 
 
@@ -312,7 +314,7 @@ def _inspect_aggregated(response: httpx.Response, model: str) -> _Rejected | Non
         if (event := _json_object(raw.data)).get("type") in ("response.completed", "response.incomplete"):
             return None
         if (error := codex_capacity_event(event, model, response.headers)) is not None:
-            return _Rejected(error, replay_safe and not _has_response_state(event))
+            return _Rejected(error, replay_safe)
         replay_safe = replay_safe and _can_hold_event(event, raw)
     return None
 
