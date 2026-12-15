@@ -1221,6 +1221,11 @@
    "target": "core"
   },
   {
+   "path": "litellm/repositories/spend_log_insert.py",
+   "capability": "cost_accounting",
+   "target": "core"
+  },
+  {
    "path": "litellm/responses/litellm_completion_transformation/custom_tools.py",
    "capability": "responses_sse",
    "target": "core"
@@ -2072,6 +2077,11 @@
    "path": "tests/integration/database/test_spendlogs_delivery.py",
    "capability": "cost_accounting",
    "target": "upstream"
+  },
+  {
+   "path": "tests/integration/database/test_spendlogs_ledger_parity.py",
+   "capability": "cost_accounting",
+   "target": "core"
   },
   {
    "path": "tests/integration/management/test_budget_updates.py",
