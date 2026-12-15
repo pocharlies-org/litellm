@@ -18,6 +18,7 @@ from pydantic import TypeAdapter, ValidationError
 from litellm._logging import verbose_logger
 from litellm.exceptions import ServiceUnavailableError
 from litellm.litellm_core_utils.total_deadline import current_total_deadline
+from litellm.responses.streaming_iterator import PRE_OUTPUT_LIFECYCLE_EVENT_TYPES
 
 if TYPE_CHECKING:
     from prometheus_client import Counter
@@ -37,7 +38,6 @@ _CAPACITY_MESSAGES: Final = frozenset(
         "our servers are currently overloaded. please try again later",
     }
 )
-_EMPTY_LIFECYCLE: Final = frozenset({"response.created", "response.queued", "response.in_progress"})
 _MAX_LIFECYCLE_EVENTS: Final = 8
 _MAX_LIFECYCLE_EVENT_CHARS: Final = 32768
 _JSON_OBJECT: Final = TypeAdapter(dict[str, object])
@@ -243,7 +243,7 @@ def _has_response_state(event: Mapping[str, object]) -> bool:
 def _can_hold_event(event: Mapping[str, object], raw: ServerSentEvent) -> bool:
     return not raw.data or (
         len(raw.data) <= _MAX_LIFECYCLE_EVENT_CHARS
-        and _text(event.get("type")) in _EMPTY_LIFECYCLE
+        and _text(event.get("type")) in PRE_OUTPUT_LIFECYCLE_EVENT_TYPES
         and not _has_response_state(event)
     )
 
