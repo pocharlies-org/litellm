@@ -2782,7 +2782,7 @@ async def test_artifact_listing_resolves_name_collisions_and_preserves_paginatio
 ) -> None:
     from mcp.types import PaginatedRequestParams
 
-    from litellm.proxy.mcp_server.artifact_tools import ARTIFACT_TOOL_NAMES
+    from litellm.proxy.mcp_server.artifact_tools import ARTIFACT_TOOL_NAMES, PUBLISH_FILES_TOOL_NAME
     from tests.unit.proxy.artifacts.fakes import fake_prisma
     from tests.unit.proxy.rust_auth_stores import install_rust_auth_stores
 
@@ -2846,13 +2846,11 @@ async def test_artifact_listing_resolves_name_collisions_and_preserves_paginatio
         ListToolsRequest(params=PaginatedRequestParams(cursor=first.next_cursor)), prepare_context(caller)
     )
     assert second.next_cursor is None
-    expected: Final = (
-        ARTIFACT_TOOL_NAMES | {"documents-read"} if enabled else {"litellm_publish_artifact", "documents-read"}
-    )
+    expected: Final = (ARTIFACT_TOOL_NAMES - {PUBLISH_FILES_TOOL_NAME}) | {"documents-read"}
     assert {tool.name for tool in first.tools} == expected
     assert len(first.tools) == len(expected)
-    assert {tool.name for tool in second.tools} == ({"documents-read"} if enabled else expected)
-    assert len(second.tools) == (1 if enabled else 2)
+    assert {tool.name for tool in second.tools} == {"documents-read"}
+    assert len(second.tools) == 1
 
 
 @pytest.mark.asyncio
