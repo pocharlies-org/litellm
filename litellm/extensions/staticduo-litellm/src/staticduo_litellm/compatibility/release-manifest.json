@@ -341,9 +341,9 @@
           "call_type",
           "replays_stored_stream"
         ],
-        "keyword_only": [],
+        "keyword_only": ["estimate_usage"],
         "defaults": 5,
-        "keyword_defaults": [],
+        "keyword_defaults": [true],
         "vararg": null,
         "kwarg": null,
         "is_async": false

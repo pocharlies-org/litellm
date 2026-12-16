@@ -17,7 +17,7 @@ from litellm.litellm_core_utils.core_helpers import get_metadata_variable_name_f
 from litellm.litellm_core_utils.get_llm_provider_logic import inferred_provider
 from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.litellm_core_utils.routing_common_utils import provider_for_generic_call
-from litellm.llms.openai.common_utils import create_may_already_exist
+from litellm.llms.openai.common_utils import NON_IDEMPOTENT_CREATES, create_may_already_exist
 from litellm.router_utils.pre_call_checks.encrypted_content_affinity_check import EncryptedContentAffinityCheck
 from litellm.types.integrations.custom_logger_v2 import Outcome
 from litellm.types.router import (
@@ -409,11 +409,10 @@ PROVIDER_SCOPED_RESOURCE_FUNCTION_NAMES: Final = frozenset(
     }
 )
 PROVIDER_SCOPED_CREATION_FUNCTION_NAMES: Final = frozenset({"_acreate_file"})
-NON_IDEMPOTENT_CREATE_FUNCTION_NAMES: Final = frozenset({"_acreate_file", "_acreate_batch"})
 
 
-def is_create_that_may_already_exist(function_name: str, error: BaseException) -> bool:
-    return function_name in NON_IDEMPOTENT_CREATE_FUNCTION_NAMES and create_may_already_exist(error)
+def is_create_that_may_already_exist(endpoint: str, error: BaseException) -> bool:
+    return endpoint in NON_IDEMPOTENT_CREATES and create_may_already_exist(error)
 
 
 def log_create_not_resent(model_group: str | None) -> None:
