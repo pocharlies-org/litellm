@@ -911,13 +911,15 @@ class BaseResponsesAPIStreamingIterator:
         return BilledRoundsDispatch(logging_coroutine, spend)
 
     def _log_completed_response(self, *, is_async: bool) -> None:
-        if self._completed_response_logged or not self._success_logging_enabled:
+        if self._completed_response_logged:
             return
-        self._completed_response_logged = True
 
         if self._persist_completed_response_before_logging:
             self._persist_completed_response_to_cache(is_async=is_async)
 
+        if not self._success_logging_enabled:
+            return
+        self._completed_response_logged = True
         logging_response: Final[object] = self._with_missing_usage_counts_filled(_logging_copy(self.completed_response))
         self._restore_provider_response_headers(logging_response)
 

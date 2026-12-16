@@ -1302,7 +1302,9 @@ async def test_bedrock_converse_lets_modify_params_continue_an_empty_trailing_us
 @pytest.mark.asyncio
 @pytest.mark.parametrize("use_async", [False, True])
 @pytest.mark.parametrize(
-    "content", ["", "   ", [{"type": "text", "text": ""}]], ids=["empty-string", "whitespace-string", "empty-text-block"]
+    "content",
+    ["", "   ", [{"type": "text", "text": ""}]],
+    ids=["empty-string", "whitespace-string", "empty-text-block"],
 )
 async def test_bedrock_converse_fills_a_blank_trailing_user_turn_under_a_guardrail(
     use_async: bool, content: object
@@ -3199,7 +3201,9 @@ def test_gemini_tool_result_image_carries_its_detail_into_the_function_response(
         {
             "role": "tool",
             "name": "find_clip",
-            "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo=", "detail": "low"}}],
+            "content": [
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo=", "detail": "low"}}
+            ],
         },
         None,
         custom_llm_provider="gemini",
@@ -3755,7 +3759,10 @@ def test_bedrock_tools_pt_resolves_a_root_ref_for_claude_and_keeps_its_defs() ->
 def test_bedrock_tools_pt_follows_a_chain_of_root_refs_for_claude() -> None:
     defs: Final = {"Alias": {"$ref": "#/$defs/Address"}, "Address": _ADDRESS_SCHEMA}
     tools: Final = [
-        {"type": "function", "function": {"name": "save_address", "parameters": {"$ref": "#/$defs/Alias", "$defs": defs}}}
+        {
+            "type": "function",
+            "function": {"name": "save_address", "parameters": {"$ref": "#/$defs/Alias", "$defs": defs}},
+        }
     ]
 
     sent: Final = _bedrock_tools_pt(tools, model="us.anthropic.claude-sonnet-5-5")[0]["toolSpec"]["inputSchema"]["json"]
@@ -3768,7 +3775,10 @@ def test_bedrock_tools_pt_keeps_the_arguments_of_a_root_ref_chain_past_the_hop_l
     aliases: Final = {f"Alias{i}": {"$ref": f"#/$defs/Alias{i + 1}"} for i in range(hops)}
     defs: Final = {**aliases, f"Alias{hops}": _ADDRESS_SCHEMA}
     tools: Final = [
-        {"type": "function", "function": {"name": "save_address", "parameters": {"$ref": "#/$defs/Alias0", "$defs": defs}}}
+        {
+            "type": "function",
+            "function": {"name": "save_address", "parameters": {"$ref": "#/$defs/Alias0", "$defs": defs}},
+        }
     ]
 
     sent: Final = _bedrock_tools_pt(tools, model="us.anthropic.claude-sonnet-5-5")[0]["toolSpec"]["inputSchema"]["json"]
@@ -4112,7 +4122,11 @@ def test_bedrock_tools_pt_sends_no_defs_to_models_that_need_inlining() -> None:
 
 def test_bedrock_tools_pt_inlines_legacy_refs_under_a_root_defs_ref_for_claude() -> None:
     defs: Final = {
-        "Home": {"type": "object", "properties": {"address": {"$ref": "#/definitions/Address"}}, "required": ["address"]}
+        "Home": {
+            "type": "object",
+            "properties": {"address": {"$ref": "#/definitions/Address"}},
+            "required": ["address"],
+        }
     }
     parameters: Final = {"$ref": "#/$defs/Home", "$defs": defs, "definitions": {"Address": _ADDRESS_SCHEMA}}
     tools: Final = [{"type": "function", "function": {"name": "save_home", "parameters": parameters}}]
@@ -4145,11 +4159,19 @@ def test_bedrock_tools_pt_inlines_only_legacy_refs_for_claude() -> None:
 def test_bedrock_tools_pt_keeps_claude_defs_refs_beside_an_empty_definitions_block() -> None:
     depth: Final = 17
     branches: Final = {
-        f"L{i}": {"type": "object", "properties": {"left": {"$ref": f"#/$defs/L{i + 1}"}, "right": {"$ref": f"#/$defs/L{i + 1}"}}}
+        f"L{i}": {
+            "type": "object",
+            "properties": {"left": {"$ref": f"#/$defs/L{i + 1}"}, "right": {"$ref": f"#/$defs/L{i + 1}"}},
+        }
         for i in range(depth)
     }
     defs: Final = {**branches, f"L{depth}": {"type": "string"}}
-    parameters: Final = {"type": "object", "properties": {"root": {"$ref": "#/$defs/L0"}}, "$defs": defs, "definitions": {}}
+    parameters: Final = {
+        "type": "object",
+        "properties": {"root": {"$ref": "#/$defs/L0"}},
+        "$defs": defs,
+        "definitions": {},
+    }
     tools: Final = [{"type": "function", "function": {"name": "tree", "parameters": parameters}}]
 
     sent: Final = _bedrock_tools_pt(tools, model="us.anthropic.claude-sonnet-5-5")[0]["toolSpec"]["inputSchema"]["json"]
@@ -10809,9 +10831,7 @@ def _merged_assistant_run_seconds(run_length: int) -> float:
 def test_anthropic_messages_pt_merges_a_long_assistant_run_in_linear_time():
     _merged_assistant_run_seconds(1000)
     _merged_assistant_run_seconds(4000)
-    growth: Final = min(
-        _merged_assistant_run_seconds(4000) / _merged_assistant_run_seconds(1000) for _ in range(5)
-    )
+    growth: Final = min(_merged_assistant_run_seconds(4000) / _merged_assistant_run_seconds(1000) for _ in range(5))
 
     assert growth < 8.0, f"cost grew {growth:.1f}x for 4x the assistant run"
 
@@ -11373,8 +11393,8 @@ _DOUBLE_ENCODED_TOOL_INPUT: Final = {"method": "POST", "path": "/studies/test/sc
         pytest.param(
             json.dumps(json.dumps(_DOUBLE_ENCODED_TOOL_INPUT)), _DOUBLE_ENCODED_TOOL_INPUT, id="encoded-twice"
         ),
-        pytest.param(json.dumps("plain text"), "plain text", id="plain-string-kept"),
-        pytest.param(json.dumps(json.dumps([1, 2])), json.dumps([1, 2]), id="string-holding-a-list-kept"),
+        pytest.param(json.dumps("plain text"), None, id="plain-string-rejected"),
+        pytest.param(json.dumps(json.dumps([1, 2])), None, id="string-holding-a-list-rejected"),
     ],
 )
 def test_anthropic_messages_pt_replays_tool_call_arguments_as_tool_use_input(
@@ -11391,6 +11411,11 @@ def test_anthropic_messages_pt_replays_tool_call_arguments_as_tool_use_input(
         },
         {"role": "tool", "tool_call_id": "toolu_test", "content": "done"},
     ]
+
+    if expected_input is None:
+        with pytest.raises(TypeError, match="arguments must be a JSON object"):
+            anthropic_messages_pt(messages=messages, model="claude-haiku-4-5", llm_provider="azure_ai")
+        return
 
     replayed: Final = anthropic_messages_pt(messages=messages, model="claude-haiku-4-5", llm_provider="azure_ai")
 

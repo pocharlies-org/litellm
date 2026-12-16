@@ -58,7 +58,6 @@ from litellm.proxy.hooks.parallel_request_limiter_v3 import atomic_check_and_inc
 from litellm.proxy.litellm_pre_call_utils import LiteLLMProxyRequestSetup
 from litellm.types.proxy.auth.user_api_key_auth import COMMITTED_BUDGET_SPEND_PARAM
 from litellm.types.proxy.carried_budget_state import CommittedBudgetSpend, EntitySpendCounterKeys
-from litellm.proxy.pass_through_endpoints.llm_passthrough_endpoints import router as llm_passthrough_router
 from litellm.proxy.pass_through_endpoints.llm_provider_handlers.vertex_passthrough_logging_handler import (
     VertexPassthroughLoggingHandler,
 )
@@ -15634,7 +15633,11 @@ async def test_langfuse_route_checks_redirect_hops_only_for_a_key_or_team_host(
     import socket
 
     from litellm.proxy import proxy_server
-    from litellm.proxy.proxy_server import ProxyLogging, app, hash_token, user_api_key_cache
+    from litellm.proxy.proxy_server import ProxyLogging, hash_token, user_api_key_cache
+    from litellm.proxy.vertex_ai_endpoints.langfuse_endpoints import router as langfuse_router
+
+    app: Final = FastAPI(exception_handlers=proxy_server.app.exception_handlers)
+    app.include_router(langfuse_router)
 
     def resolve(host: str, port: int, *, proto: int) -> Sequence[tuple[int, int, int, str, tuple[str, int]]]:
         if host == "missing.test":

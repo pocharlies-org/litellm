@@ -41,15 +41,26 @@ from litellm.proxy.auth.auth_utils import pass_through_request_is_open
 from litellm.proxy.auth.route_checks import RouteChecks
 from litellm.proxy.auth.user_api_key_auth import (
     get_api_key,
+    pass_through_auth_off,
+    pass_through_key,
     run_centralized_common_checks,
 )
-
-from litellm.proxy.auth.user_api_key_auth import pass_through_auth_off, pass_through_key
 from litellm.proxy.pass_through_endpoints.pass_through_endpoints import (
     InitPassThroughEndpointHelpers,
     _register_pass_through_endpoint,
+    _registered_pass_through_routes,
 )
 from litellm.proxy.proxy_server import openai_exception_handler
+
+
+@pytest.fixture(autouse=True)
+def restore_pass_through_registration() -> Iterator[None]:
+    registered_routes: Final = dict(_registered_pass_through_routes)
+    openai_routes: Final = tuple(LiteLLMRoutes.openai_routes.value)
+    yield
+    _registered_pass_through_routes.clear()
+    _registered_pass_through_routes.update(registered_routes)
+    LiteLLMRoutes.openai_routes.value[:] = openai_routes
 
 
 def test_passthrough_auth_defaults_to_true():

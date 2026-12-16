@@ -460,7 +460,7 @@ jobs:
           - shard: root-2
             test-path: |-
               tests/unit/test_[n-z]*.py
-              --ignore=tests/unit/test_realtime_call_redis.py
+              --deselect=tests/unit/test_realtime_call_redis.py
             python-version: "3.12"
             workers: 4
             reruns: 2

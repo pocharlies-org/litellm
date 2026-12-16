@@ -2897,7 +2897,8 @@ async def test_toolset_url_next_to_server_urls_lists_only_the_toolset_and_the_he
         "litellm.proxy.mcp_server.server._get_tools_from_mcp_servers",
         AsyncMock(return_value=AggregateToolListing(tools=[], outcomes={})),
     )
-    await _install_named_server_registry(monkeypatch)
+    manager: Final = await _install_named_server_registry(monkeypatch)
+    monkeypatch.setattr(mcp_operations, "global_mcp_server_manager", manager)
     monkeypatch.setattr(proxy_server, "should_load_db_object", lambda _object_type: False)
     await proxy_server.mcp_state_cache.async_set_cache(
         key="toolset_name:team-toolset",
