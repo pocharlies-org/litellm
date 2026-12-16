@@ -712,9 +712,9 @@ async def update_access_group(
         requested: Final = (data.assigned_team_ids or ()) if "assigned_team_ids" in update_fields else None
         locked: Final = _locked_assignment(prisma_client, access_group_id, requested, new_name=data.access_group_name)
         async with locked as (tx, existing, old_team_ids):
-            old_key_ids: Final[set[str]] = set(existing.assigned_key_ids or [])
+            old_key_ids: Final = frozenset(existing.assigned_key_ids or ())
             new_team_ids: Final = frozenset(requested or ())
-            new_key_ids: Final[set[str]] = set(key_tokens) if "assigned_key_ids" in update_fields else old_key_ids
+            new_key_ids: Final = frozenset(key_tokens) if "assigned_key_ids" in update_fields else old_key_ids
 
             teams_to_add = list(new_team_ids - old_team_ids)
             teams_to_remove = list(old_team_ids - new_team_ids)
