@@ -486,6 +486,12 @@ class _UsageEstimate:
     usage: ResponseAPIUsage | None
 
 
+@dataclass(frozen=True, slots=True)
+class _ReadResponsesChunk:
+    event: ResponsesAPIStreamingResponse
+    provider_chat_usage: Mapping[str, object] | None
+
+
 class UsageEstimator(Protocol):
     def __call__(
         self,
@@ -667,10 +673,10 @@ class BaseResponsesAPIStreamingIterator:
 
     def _process_chunk(self, chunk: str) -> ResponsesAPIStreamingResponse | None:
         """Process a single chunk of data from the stream"""
-        event: Final = self._read_chunk(chunk)
-        return None if event is None else self._settled(event)
+        read: Final = self._read_chunk(chunk)
+        return None if read is None else self._settled(read)
 
-    def _read_chunk(self, chunk: str) -> ResponsesAPIStreamingResponse | None:
+    def _read_chunk(self, chunk: str) -> _ReadResponsesChunk | None:
         if not chunk:
             return None
 
@@ -705,6 +711,7 @@ class BaseResponsesAPIStreamingIterator:
                     }
                 )
                 tool_input_fix: Final = _string_tool_input_fix(typed_chunk)
+                provider_chat_usage: Final = _provider_chat_usage(typed_chunk)
                 transformed_chunk: Final = self.responses_api_provider_config.transform_streaming_response(
                     model=self.model,
                     parsed_chunk={**typed_chunk, **tool_input_fix} if tool_input_fix else typed_chunk,
@@ -784,7 +791,7 @@ class BaseResponsesAPIStreamingIterator:
                     if isinstance(_created, ResponsesAPIResponse):
                         self._created_response = _created
 
-                return openai_responses_api_chunk
+                return _ReadResponsesChunk(openai_responses_api_chunk, provider_chat_usage)
 
             return None
         except json.JSONDecodeError:
@@ -796,18 +803,21 @@ class BaseResponsesAPIStreamingIterator:
             self._handle_failure(e)
             raise
 
-    def _settled(self, event: ResponsesAPIStreamingResponse) -> ResponsesAPIStreamingResponse:
-        chunk_type: Final[object] = getattr(event, "type", None)
+    def _settled(self, read: _ReadResponsesChunk) -> ResponsesAPIStreamingResponse:
+        chunk_type: Final[object] = getattr(read.event, "type", None)
         if chunk_type not in _BILLED_TERMINAL_EVENT_TYPES:
-            return event
+            return read.event
         try:
-            return self._settle_terminal_event(event, chunk_type)
+            return self._settle_terminal_event(read.event, chunk_type, read.provider_chat_usage)
         except Exception as e:
             self._handle_failure(e)
             raise
 
     def _settle_terminal_event(
-        self, event: ResponsesAPIStreamingResponse, chunk_type: object
+        self,
+        event: ResponsesAPIStreamingResponse,
+        chunk_type: object,
+        provider_chat_usage: Mapping[str, object] | None,
     ) -> ResponsesAPIStreamingResponse:
         response_obj: Final[object] = getattr(event, "response", None)
         response_with_output: Final = (
@@ -835,7 +845,7 @@ class BaseResponsesAPIStreamingIterator:
         else:
             self._handle_logging_completed_response()
 
-        return _served_as_the_provider_sent_it(terminal_chunk, response_with_output)
+        return _served_as_the_provider_sent_it(terminal_chunk, response_with_output, provider_chat_usage)
 
     def _terminal_needs_usage_estimate(self, event: ResponsesAPIStreamingResponse) -> bool:
         chunk_type: Final[object] = getattr(event, "type", None)
@@ -1751,10 +1761,10 @@ class ResponsesAPIStreamingIterator(BaseResponsesAPIStreamingIterator):
                     raise StopAsyncIteration
 
                 self._check_max_streaming_duration()
-                event = self._read_chunk(sse.data)
-                if event is not None:
-                    await self._estimate_terminal_usage_off_loop(event)
-                result = None if event is None else self._settled(event)
+                read: Final = self._read_chunk(sse.data)
+                if read is not None:
+                    await self._estimate_terminal_usage_off_loop(read.event)
+                result: Final = None if read is None else self._settled(read)
 
                 if self.finished:
                     self._raise_if_ended_without_terminal_event()
@@ -2297,15 +2307,28 @@ def _billed_terminal_response(
     )
 
 
+def _provider_chat_usage(event: Mapping[str, object]) -> Mapping[str, object] | None:
+    if event.get("type") not in _BILLED_TERMINAL_EVENT_TYPES:
+        return None
+    response: Final = as_str_mapping(event.get("response"))
+    usage: Final = None if response is None else as_str_mapping(response.get("usage"))
+    if usage is None or ResponseAPILoggingUtils.is_response_api_usage(usage):
+        return None
+    return usage if "prompt_tokens" in usage or "completion_tokens" in usage else None
+
+
 def _served_as_the_provider_sent_it(
-    terminal_chunk: ResponsesAPIStreamingResponse, response_obj: object
+    terminal_chunk: ResponsesAPIStreamingResponse,
+    response_obj: object,
+    provider_chat_usage: Mapping[str, object] | None,
 ) -> ResponsesAPIStreamingResponse:
     provider_fields: Final = None if isinstance(response_obj, ResponsesAPIResponse) else as_str_mapping(response_obj)
     billed: Final = getattr(terminal_chunk, "response", None)
-    if provider_fields is None or not isinstance(billed, ResponsesAPIResponse):
+    if not isinstance(billed, ResponsesAPIResponse) or (provider_fields is None and provider_chat_usage is None):
         return terminal_chunk
+    usage: Final = billed.usage if provider_chat_usage is None else provider_chat_usage
     return terminal_chunk.model_copy(
-        update={"response": billed.model_copy(update={**provider_fields, "usage": billed.usage})}
+        update={"response": billed.model_copy(update={**(provider_fields or {}), "usage": usage})}
     )
 
 

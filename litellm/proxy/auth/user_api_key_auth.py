@@ -1989,9 +1989,7 @@ def pass_through_auth_off(
         template: Final = get_request_route_template(request)
         suffix: Final = "/{subpath:path}"
         if template is not None and template.endswith(suffix):
-            return _public_pass_through_subpath(
-                route, request, template.removesuffix(suffix), pass_through_endpoints
-            )
+            return _public_pass_through_subpath(route, request, template.removesuffix(suffix), pass_through_endpoints)
     return pass_through_request_is_open(pass_through_endpoints or (), route, request, default_auth=default_auth)
 
 

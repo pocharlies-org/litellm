@@ -1913,6 +1913,10 @@ async def _stream_terminal_event(
             {"prompt_tokens": 12, "completion_tokens": 30, "total_tokens": 42, "cost": 0.0042},
             lambda estimated_input, estimated_output: (12, 30, 42, 0.0042),
         ),
+        (
+            {"prompt_tokens": 12, "completion_tokens": None, "total_tokens": 42, "cost": 0.0042},
+            lambda estimated_input, estimated_output: (12, 30, 42, 0.0042),
+        ),
     ],
     ids=[
         "null_output_and_total",
@@ -1925,6 +1929,7 @@ async def _stream_terminal_event(
         "null_output_with_reasoning_tokens",
         "null_cached_tokens",
         "chat_shaped",
+        "chat_shaped_null_completion",
     ],
 )
 async def test_stream_with_missing_usage_counts_serves_them_as_sent_and_bills_them_filled(
@@ -1937,6 +1942,8 @@ async def test_stream_with_missing_usage_counts_serves_them_as_sent_and_bills_th
     )
 
     assert getattr(getattr(unguarded_terminal, "response", None), "usage", None) == usage
+    assert isinstance(unguarded_terminal, BaseModel)
+    assert json.loads(unguarded_terminal.model_dump_json())["response"]["usage"] == usage
     await _wait_until(lambda: len(unguarded_recorder.logged_payloads) == 1)
     assert _billed(unguarded_recorder.logged_payloads[0]) == pytest.approx(expected)
 
