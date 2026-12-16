@@ -353,7 +353,7 @@ def _override_row_cost(
         return anthropic_pricing.cost_per_token(
             model=model, usage=usage, service_tier=service_tier, model_info=priced_model_info
         )
-    return generic_cost_per_token(
+    prompt_cost, completion_cost = generic_cost_per_token(
         model=model,
         usage=usage,
         custom_llm_provider=custom_llm_provider or "",
@@ -362,6 +362,9 @@ def _override_row_cost(
         vertex_location=vertex_location,
         model_info=priced_model_info,
     )
+    if custom_llm_provider == "gemini":
+        return prompt_cost, completion_cost + gemini_pricing.cost_per_generated_song(response, priced_model_info)
+    return prompt_cost, completion_cost
 
 
 def _without_repeated_provider_prefix(model: str, provider_prefix: str) -> str:
@@ -520,7 +523,9 @@ def _provider_cost(call: _PricedCall) -> tuple[float, float]:
                 model=model, usage=usage, response_time_ms=call.response_time_ms, service_tier=service_tier
             )
         case "gemini":
-            return gemini_pricing.cost_per_token(model=model, usage=usage, service_tier=service_tier)
+            return gemini_pricing.cost_per_token(
+                model=model, usage=usage, service_tier=service_tier, response=call.response
+            )
         case "deepseek":
             return deepseek_pricing.cost_per_token(model=model, usage=usage)
         case "tencent":

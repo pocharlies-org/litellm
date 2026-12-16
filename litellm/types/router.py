@@ -1182,11 +1182,6 @@ class ModelGroupInfo(LiteLLMBaseModel):
         super().__init__(**data)
 
 
-class AssistantsTypedDict(TypedDict):
-    custom_llm_provider: Literal["azure", "openai"]
-    litellm_params: LiteLLMParamsTypedDict
-
-
 class SearchToolLiteLLMParams(TypedDict, total=False):
     """
     LiteLLM params for search tools.
