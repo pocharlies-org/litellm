@@ -680,8 +680,8 @@ async def update_access_group(
     _require_proxy_admin(user_api_key_dict)
     prisma_client: Final = get_prisma_client_or_throw(CommonProxyErrors.db_not_connected_error.value)
 
-    update_fields: Final = _explicitly_set_fields(data)
     key_tokens: Final = tuple(dict.fromkeys(map(hash_token_if_needed, data.assigned_key_ids or ())))
+    update_fields: Final = _explicitly_set_fields(data)
     update_data: Final[dict[str, object]] = {"updated_by": user_api_key_dict.user_id}
     for field, value in update_fields.items():
         if field == "assigned_key_ids":
