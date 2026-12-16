@@ -376,6 +376,20 @@ def test_blocked_end_user_is_refused_without_the_callback(gateway: Gateway) -> N
         _assert_blocked_refusal(refused, end_user)
 
 
+def test_blocked_end_user_record_does_not_change_serving_without_the_callback(gateway: Gateway) -> None:
+    with gateway.scenario() as scenario:
+        end_user: Final = f"integration-end-user-{uuid.uuid4().hex}"
+        created: Final = gateway.request("POST", "/customer/new", {"user_id": end_user, "blocked": True})
+        assert created.status_code == 200, created.text
+        scenario.cleanups.callback(gateway.request, "POST", "/customer/delete", {"user_ids": [end_user]})
+        assert _blocked_row(end_user) == [{"blocked": True}]
+        model: Final = scenario.model(input_cost_per_token=0.001, output_cost_per_token=0.002)
+        key: Final = scenario.key(models=[model])
+        served: Final = _chat(gateway, model, key, end_user)
+        assert served.status_code == 200, served.text
+        assert object_value(served.json())["model"] == model
+
+
 def test_blocked_end_user_header_spelling_is_refused_with_the_callback(gateway: Gateway, tmp_path: Path) -> None:
     pytest.skip("BUG: x-litellm-end-user-id request for a blocked customer returns 200 instead of 400")
     end_user: Final = f"integration-end-user-{uuid.uuid4().hex}"
