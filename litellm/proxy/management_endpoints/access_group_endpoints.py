@@ -763,8 +763,6 @@ async def delete_access_group(
     prisma_client: Final = get_prisma_client_or_throw(CommonProxyErrors.db_not_connected_error.value)
 
     try:
-        affected_key_tokens: list[str] = []
-
         tx: _AccessGroupTx
         async with _locked_assignment(prisma_client, access_group_id, ()) as (tx, existing, attached):
             affected_team_ids: Final = list(attached.union(existing.assigned_team_ids or ()))
@@ -774,10 +772,9 @@ async def delete_access_group(
             keys_with_group: Final = await tx.litellm_verificationtoken.find_many(
                 where={"access_group_ids": {"hasSome": [access_group_id]}}
             )
-            all_affected_key_tokens: Final[set[str]] = {key.token for key in keys_with_group} | set(
-                existing.assigned_key_ids or []
+            affected_key_tokens: Final = tuple(
+                frozenset(key.token for key in keys_with_group).union(existing.assigned_key_ids or ())
             )
-            affected_key_tokens = list(all_affected_key_tokens)
 
             team_aliases: Final = await _sync_access_group_on_teams(tx, (), tuple(attached), access_group_id)
             await _sync_access_group_on_keys(tx, (), affected_key_tokens, access_group_id)
