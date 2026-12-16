@@ -3659,7 +3659,7 @@ async def test_exception_with_headers(
 )
 @pytest.mark.usefixtures("fake_provider_credentials")
 @pytest.mark.asyncio
-async def test_exception_with_headers_httpx(sync_mode, provider, model, call_type, streaming):
+async def test_exception_with_headers_httpx(sync_mode, provider, model, call_type, streaming, monkeypatch):
     """
     User feedback: litellm says "No deployments available for selected model, Try again in 60 seconds"
     but Azure says to retry in at most 9s
@@ -3722,7 +3722,7 @@ async def test_exception_with_headers_httpx(sync_mode, provider, model, call_typ
     ):
         new_retry_after_mock_client = MagicMock(return_value=-1)
 
-        litellm.utils._get_retry_after_from_exception_header = new_retry_after_mock_client
+        monkeypatch.setattr(litellm.utils, "_get_retry_after_from_exception_header", new_retry_after_mock_client)
 
         async def call_and_drain():
             if sync_mode:
