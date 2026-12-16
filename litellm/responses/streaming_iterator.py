@@ -1761,10 +1761,10 @@ class ResponsesAPIStreamingIterator(BaseResponsesAPIStreamingIterator):
                     raise StopAsyncIteration
 
                 self._check_max_streaming_duration()
-                read: Final = self._read_chunk(sse.data)
+                read = self._read_chunk(sse.data)
                 if read is not None:
                     await self._estimate_terminal_usage_off_loop(read.event)
-                result: Final = None if read is None else self._settled(read)
+                result = None if read is None else self._settled(read)
 
                 if self.finished:
                     self._raise_if_ended_without_terminal_event()
@@ -1773,11 +1773,11 @@ class ResponsesAPIStreamingIterator(BaseResponsesAPIStreamingIterator):
                     self._maybe_raise_for_error_event(result)
                     # Await hook directly instead of run_async_function
                     # (which spawns a thread + event loop per call)
-                    result = await self._call_post_streaming_deployment_hook(
+                    hooked = await self._call_post_streaming_deployment_hook(
                         chunk=result,
                     )
-                    self._note_yielded_event(result)
-                    return result
+                    self._note_yielded_event(hooked)
+                    return hooked
                 # If result is None, continue the loop to get the next chunk
 
         except StopAsyncIteration:
