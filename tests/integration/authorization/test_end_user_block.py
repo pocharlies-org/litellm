@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,14 +87,15 @@ class _CallbackRig:
     second: Gateway
 
 
-def _callback_config(directory: Path, blocked_user_list: list[str] | None = None) -> Path:
+def _blocked_user_config(
+    directory: Path, blocked_user_list: Sequence[str | int] | None = None, *, with_callback: bool = False
+) -> Path:
     config: Final = yaml.safe_load(Path("tests/integration/proxy_config.yaml").read_text())
-    settings: Final = {
-        **object_value(config["litellm_settings"]),
-        "callbacks": ["blocked_user_check"],
-    }
+    settings: Final = {**object_value(config["litellm_settings"])}
+    if with_callback:
+        settings["callbacks"] = ["blocked_user_check"]
     if blocked_user_list is not None:
-        settings["blocked_user_list"] = blocked_user_list
+        settings["blocked_user_list"] = list(blocked_user_list)
     config["litellm_settings"] = settings
     path: Final = directory / "config.yaml"
     path.write_text(yaml.safe_dump(config))
@@ -101,7 +103,7 @@ def _callback_config(directory: Path, blocked_user_list: list[str] | None = None
 
 
 def _two_callback_proxies(gateway: Gateway, tmp_path: Path, stack: ExitStack) -> _CallbackRig:
-    config: Final = _callback_config(tmp_path)
+    config: Final = _blocked_user_config(tmp_path, with_callback=True)
     first: Final = stack.enter_context(owned_proxy(gateway, tmp_path / "a", {}, config=config))
     second: Final = stack.enter_context(owned_proxy(gateway, tmp_path / "b", {}, config=config))
     return _CallbackRig(first, second)
@@ -176,7 +178,7 @@ def test_listed_end_user_is_refused_and_unblock_restores_serving(gateway: Gatewa
         httpx.Client(base_url=gateway.upstream_url, timeout=5, trust_env=False) as upstream,
     ):
         end_user: Final = f"integration-end-user-{uuid.uuid4().hex}"
-        config: Final = _callback_config(tmp_path, blocked_user_list=[end_user])
+        config: Final = _blocked_user_config(tmp_path, [end_user], with_callback=True)
         proxy: Final = stack.enter_context(owned_proxy(gateway, tmp_path / "listed", {}, config=config))
         with proxy.scenario() as scenario:
             model: Final = scenario.model(input_cost_per_token=0.001, output_cost_per_token=0.002)
@@ -314,7 +316,7 @@ def test_unblock_route_clears_the_stored_flag_and_the_listed_id_together(gateway
     with ExitStack() as stack:
         end_user: Final = f"integration-end-user-{uuid.uuid4().hex}"
         still_listed: Final = f"integration-end-user-{uuid.uuid4().hex}"
-        config: Final = _callback_config(tmp_path, blocked_user_list=[end_user, still_listed])
+        config: Final = _blocked_user_config(tmp_path, [end_user, still_listed])
         proxy: Final = stack.enter_context(owned_proxy(gateway, tmp_path / "listed", {}, config=config))
         created: Final = proxy.request("POST", "/customer/new", {"user_id": end_user, "blocked": True})
         assert created.status_code == 200, created.text
@@ -334,10 +336,7 @@ def test_unblock_route_still_works_when_the_configured_list_holds_a_non_text_id(
 ) -> None:
     with ExitStack() as stack:
         end_user: Final = f"integration-end-user-{uuid.uuid4().hex}"
-        config: Final = _callback_config(tmp_path)
-        settings: Final = yaml.safe_load(config.read_text())
-        settings["litellm_settings"]["blocked_user_list"] = [12345, end_user, "still-listed"]
-        config.write_text(yaml.safe_dump(settings))
+        config: Final = _blocked_user_config(tmp_path, [12345, end_user, "still-listed"])
         proxy: Final = stack.enter_context(owned_proxy(gateway, tmp_path / "non-text", {}, config=config))
         created: Final = proxy.request("POST", "/customer/new", {"user_id": end_user, "blocked": True})
         assert created.status_code == 200, created.text
@@ -380,7 +379,7 @@ def test_blocked_end_user_is_refused_without_the_callback(gateway: Gateway) -> N
 def test_blocked_end_user_header_spelling_is_refused_with_the_callback(gateway: Gateway, tmp_path: Path) -> None:
     pytest.skip("BUG: x-litellm-end-user-id request for a blocked customer returns 200 instead of 400")
     end_user: Final = f"integration-end-user-{uuid.uuid4().hex}"
-    config: Final = _callback_config(tmp_path, blocked_user_list=[end_user])
+    config: Final = _blocked_user_config(tmp_path, [end_user], with_callback=True)
     with (
         ExitStack() as stack,
         httpx.Client(base_url=gateway.upstream_url, timeout=5, trust_env=False) as upstream,

@@ -40,7 +40,7 @@ from litellm.proxy.management_helpers.resource_display_names import (
     vector_store_display_names,
 )
 from litellm.proxy.mcp_server.mcp_server_manager import global_mcp_server_manager
-from litellm.proxy.utils import PrismaClient, get_prisma_client_or_throw
+from litellm.proxy.utils import PrismaClient, get_prisma_client_or_throw, hash_token_if_needed
 from litellm.redis.stores.auth_cache import AuthObject
 from litellm.repositories.access_group_repository import AccessGroupRepository
 from litellm.repositories.table_repositories import TeamRepository
@@ -576,6 +576,7 @@ async def create_access_group(
 ) -> AccessGroupResponse:
     _require_proxy_admin(user_api_key_dict)
     prisma_client: Final = get_prisma_client_or_throw(CommonProxyErrors.db_not_connected_error.value)
+    key_tokens: Final = tuple(dict.fromkeys(map(hash_token_if_needed, data.assigned_key_ids or ())))
 
     try:
         tx: _AccessGroupTx
@@ -603,7 +604,7 @@ async def create_access_group(
                     "access_skill_names": list(data.access_skill_names or ()),
                     "access_vector_store_ids": list(data.access_vector_store_ids or ()),
                     "assigned_team_ids": data.assigned_team_ids or [],
-                    "assigned_key_ids": data.assigned_key_ids or [],
+                    "assigned_key_ids": list(key_tokens),
                     "created_by": user_api_key_dict.user_id,
                     "updated_by": user_api_key_dict.user_id,
                 }
@@ -613,7 +614,7 @@ async def create_access_group(
             team_aliases: Final = await _sync_access_group_on_teams(
                 tx, data.assigned_team_ids or [], (), record.access_group_id
             )
-            await _sync_access_group_on_keys(tx, data.assigned_key_ids or [], (), record.access_group_id)
+            await _sync_access_group_on_keys(tx, key_tokens, (), record.access_group_id)
     except HTTPException:
         raise
     except Exception as e:
@@ -626,7 +627,7 @@ async def create_access_group(
         raise
 
     await _cache_access_group_record(record)
-    await _evict_cached_assignments(data.assigned_team_ids or (), team_aliases, data.assigned_key_ids or ())
+    await _evict_cached_assignments(data.assigned_team_ids or (), team_aliases, key_tokens)
 
     return await _response_for(prisma_client, record)
 
@@ -680,11 +681,14 @@ async def update_access_group(
     prisma_client: Final = get_prisma_client_or_throw(CommonProxyErrors.db_not_connected_error.value)
 
     update_fields: Final = _explicitly_set_fields(data)
+    key_tokens: Final = tuple(dict.fromkeys(map(hash_token_if_needed, data.assigned_key_ids or ())))
     update_data: Final[dict[str, object]] = {"updated_by": user_api_key_dict.user_id}
     for field, value in update_fields.items():
+        if field == "assigned_key_ids":
+            update_data[field] = list(key_tokens)
+            continue
         if field in (
             "assigned_team_ids",
-            "assigned_key_ids",
             "access_model_names",
             "access_mcp_server_ids",
             "access_agent_ids",
@@ -710,9 +714,7 @@ async def update_access_group(
         async with locked as (tx, existing, old_team_ids):
             old_key_ids: Final[set[str]] = set(existing.assigned_key_ids or [])
             new_team_ids: Final = frozenset(requested or ())
-            new_key_ids: Final[set[str]] = (
-                set(data.assigned_key_ids or []) if "assigned_key_ids" in update_fields else old_key_ids
-            )
+            new_key_ids: Final[set[str]] = set(key_tokens) if "assigned_key_ids" in update_fields else old_key_ids
 
             teams_to_add = list(new_team_ids - old_team_ids)
             teams_to_remove = list(old_team_ids - new_team_ids)
