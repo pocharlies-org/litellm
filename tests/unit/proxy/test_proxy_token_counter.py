@@ -2776,6 +2776,42 @@ async def test_a_grok_model_without_known_framing_is_estimated_locally_instead_o
     assert response["litellm_count_source"] == "local_estimate"
 
 
+@pytest.mark.parametrize(
+    ("backend_reply", "count_source"),
+    [
+        (httpx.Response(405, json={"detail": "Method Not Allowed"}), "local_estimate"),
+        (httpx.Response(200, json={"input_tokens": 9}), "provider"),
+    ],
+    ids=["count_route_missing", "count_route_served"],
+)
+@pytest.mark.asyncio
+async def test_an_openai_compatible_backend_without_the_responses_count_route_is_estimated_locally(
+    monkeypatch: pytest.MonkeyPatch, backend_reply: httpx.Response, count_source: str
+) -> None:
+    import litellm.proxy.proxy_server as proxy_server
+
+    deployment: Final = {
+        "model_name": "self-hosted",
+        "litellm_params": {"model": "openai/served-model", "api_base": "http://vllm.test:8000/v1", "api_key": "k"},
+    }
+    monkeypatch.setattr(proxy_server, "llm_router", Router(model_list=[deployment]))
+    monkeypatch.setattr(proxy_server, "proxy_config", proxy_server.ProxyConfig())
+    monkeypatch.setattr(litellm, "disable_aiohttp_transport", True)
+    request: Final = _json_request(
+        {"model": "self-hosted", "messages": [{"role": "user", "content": "hi"}]}, "python-httpx/0.28.1"
+    )
+
+    with respx.mock:
+        route: Final = respx.post("http://vllm.test:8000/v1/responses/input_tokens").mock(return_value=backend_reply)
+        response: Final = await anthropic_count_tokens(request, Response(), UserAPIKeyAuth())
+
+    assert route.call_count == 1
+    assert isinstance(response, dict)
+    assert response["litellm_count_source"] == count_source
+    input_tokens: Final = response["input_tokens"]
+    assert isinstance(input_tokens, int) and input_tokens > 0
+
+
 @pytest.mark.asyncio
 async def test_an_xai_token_count_model_from_the_cost_map_never_sends_an_azure_prompt_to_xai(
     monkeypatch: pytest.MonkeyPatch,

@@ -13,6 +13,7 @@ from litellm.types.token_count import TokenCountProvider, TokenCountSourceFields
 from litellm.types.utils import LlmProviders, TokenCountResponse
 
 CANNOT_COUNT_MODEL_STATUSES: Final = frozenset({400, 404})
+NO_COUNT_ROUTE_STATUS: Final = 405
 REGION_DENIED_STATUSES: Final = frozenset({401, 403})
 TOKENIZER_LOAD_WAIT_SECONDS: Final = 5.0
 TOKENIZER_LOAD_REUSE_SECONDS: Final = 60.0
@@ -83,6 +84,10 @@ class ProviderCountFailure:
     @property
     def cannot_count_model(self) -> bool:
         return not self.rejected_before_provider_call and self.status_code in CANNOT_COUNT_MODEL_STATUSES
+
+    @property
+    def backend_has_no_count_route(self) -> bool:
+        return not self.rejected_before_provider_call and self.status_code == NO_COUNT_ROUTE_STATUS
 
     @property
     def denied_in_region(self) -> bool:

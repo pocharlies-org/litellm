@@ -16031,6 +16031,8 @@ async def _provider_token_count(
         "If that region is not enabled for the AWS account, enable it or set token_count_model in model_info"
     )
     failure: Final = counted if region_hint is None else counted.with_hint(region_hint)
+    if count_model is None and failure.backend_has_no_count_route and local_estimate_allowed:
+        return None
     framing_can_stand_in: Final = (count_model is None or not count_model.configured) and (
         failure.cannot_count_model
         or (estimates_on_any_failure and not failure.rejected_before_provider_call)
