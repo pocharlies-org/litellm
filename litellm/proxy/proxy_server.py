@@ -16031,9 +16031,10 @@ async def _provider_token_count(
         "If that region is not enabled for the AWS account, enable it or set token_count_model in model_info"
     )
     failure: Final = counted if region_hint is None else counted.with_hint(region_hint)
-    if count_model is None and failure.backend_has_no_count_route and local_estimate_allowed:
+    admin_picked_count_model: Final = count_model is not None and count_model.configured
+    if not admin_picked_count_model and failure.backend_has_no_count_route and local_estimate_allowed:
         return None
-    framing_can_stand_in: Final = (count_model is None or not count_model.configured) and (
+    framing_can_stand_in: Final = not admin_picked_count_model and (
         failure.cannot_count_model
         or (estimates_on_any_failure and not failure.rejected_before_provider_call)
         or (pinned_count_model is not None and failure.denied_in_region)
@@ -17074,14 +17075,22 @@ async def _caller_served_count_model(model: str, caller: UserAPIKeyAuth | None, 
     return await resolve_per_request_model_group_alias(prepared, settings, caller, llm_router) or prepared
 
 
+async def _hooked_count_model(model: str, caller: UserAPIKeyAuth | None, request_routing: Mapping[str, object]) -> str:
+    picked: str = model  # rebind-ok: each hook sees the model the previous one picked
+    for callback in litellm.logging_callback_manager.get_custom_loggers_for_type(CustomLogger):
+        picked = await callback.async_token_count_model_hook(picked, caller, request_routing) or picked
+    return picked
+
+
 async def route_count(
     model: str,
     responses_request: Mapping[str, object] | None,
     caller: UserAPIKeyAuth | None,
     request_routing: Mapping[str, object] = MappingProxyType({}),
 ) -> CountRoute:
+    counted_model: Final = await _hooked_count_model(model, caller, request_routing)
     settings: Final = await _caller_router_settings(caller)
-    served: Final = await _caller_served_count_model(model, caller, settings)
+    served: Final = await _caller_served_count_model(counted_model, caller, settings)
     select_request: Final = {
         "model": served,
         **_responses_routing_kwargs(responses_request),

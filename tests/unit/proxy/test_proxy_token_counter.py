@@ -38,13 +38,14 @@ load_dotenv()
 # this file is to test litellm/proxy
 
 
-from fastapi import Request, Response
+from fastapi import HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.types import Message
 
 import litellm
 from litellm import Router
 from litellm._logging import JsonFormatter, verbose_logger, verbose_proxy_logger
+from litellm.integrations.custom_logger import CustomLogger
 from litellm.litellm_core_utils.get_model_cost_map import (
     GetModelCostMap,
     ModelCostMapReloaded,
@@ -669,6 +670,69 @@ async def test_count_refuses_a_saved_alias_target_the_key_may_not_call(monkeypat
         )
 
     assert str(refused.value.code) == "403"
+
+
+class _CountModelHook(CustomLogger):
+    def __init__(self, picks: Mapping[str, str], refused_key_alias: str | None = None) -> None:
+        super().__init__()
+        self.picks: Final = picks
+        self.refused_key_alias: Final = refused_key_alias
+
+    async def async_token_count_model_hook(
+        self, model: str, user_api_key_dict: UserAPIKeyAuth | None, request_routing: Mapping[str, object]
+    ) -> str | None:
+        refused: Final = self.refused_key_alias is not None and user_api_key_dict is not None
+        if refused and user_api_key_dict.key_alias == self.refused_key_alias:
+            raise HTTPException(status_code=403, detail="this key may not count on that model")
+        return self.picks.get(model)
+
+
+def _profile_router() -> Router:
+    return Router(
+        model_list=[
+            {
+                "model_name": "profile-alias",
+                "litellm_params": {"model": "openai/fixed-backend", "api_base": "http://fixed.test/v1", "api_key": "k"},
+            },
+            {
+                "model_name": "current-backend",
+                "litellm_params": {
+                    "model": "openai/current-backend",
+                    "api_base": "http://current.test/v1",
+                    "api_key": "k",
+                },
+            },
+        ]
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_custom_logger_picks_the_model_group_a_token_count_runs_on(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(litellm.proxy.proxy_server, "llm_router", _profile_router())
+    monkeypatch.setattr(litellm, "callbacks", [_CountModelHook({"profile-alias": "current-backend"})])
+
+    response = await count_request_tokens(
+        request=TokenCountRequest(model="profile-alias", messages=[{"role": "user", "content": "hello"}]),
+        caller=UserAPIKeyAuth(),
+    )
+
+    assert (response.request_model, response.model_used) == ("profile-alias", "current-backend")
+
+
+@pytest.mark.asyncio
+async def test_a_custom_logger_refuses_a_token_count_with_its_own_status(monkeypatch: pytest.MonkeyPatch):
+    import litellm.proxy.proxy_server as proxy_server
+
+    monkeypatch.setattr(proxy_server, "llm_router", _profile_router())
+    monkeypatch.setattr(proxy_server, "proxy_config", proxy_server.ProxyConfig())
+    monkeypatch.setattr(litellm, "callbacks", [_CountModelHook({}, refused_key_alias="bot")])
+    request: Final = _json_request(
+        {"model": "profile-alias", "messages": [{"role": "user", "content": "hi"}]}, "python-httpx/0.28.1"
+    )
+
+    response: Final = await anthropic_count_tokens(request, Response(), UserAPIKeyAuth(key_alias="bot"))
+
+    assert isinstance(response, JSONResponse) and response.status_code == 403
 
 
 def _tag_routed_router(tag_routing_prefix: str, model_name: str = "tagged-model") -> Router:
@@ -2810,6 +2874,51 @@ async def test_an_openai_compatible_backend_without_the_responses_count_route_is
     assert response["litellm_count_source"] == count_source
     input_tokens: Final = response["input_tokens"]
     assert isinstance(input_tokens, int) and input_tokens > 0
+
+
+@pytest.mark.asyncio
+async def test_a_backend_without_the_count_route_answers_its_405_when_token_counting_is_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import litellm.proxy.proxy_server as proxy_server
+
+    deployment: Final = {
+        "model_name": "self-hosted",
+        "litellm_params": {"model": "openai/served-model", "api_base": "http://vllm.test:8000/v1", "api_key": "k"},
+    }
+    monkeypatch.setattr(proxy_server, "llm_router", Router(model_list=[deployment]))
+    monkeypatch.setattr(proxy_server, "proxy_config", proxy_server.ProxyConfig())
+    monkeypatch.setattr(litellm, "disable_aiohttp_transport", True)
+    monkeypatch.setattr(litellm, "disable_token_counter", True)
+    request: Final = _json_request(
+        {"model": "self-hosted", "messages": [{"role": "user", "content": "hi"}]}, "python-httpx/0.28.1"
+    )
+
+    with respx.mock:
+        respx.post("http://vllm.test:8000/v1/responses/input_tokens").mock(
+            return_value=httpx.Response(405, json={"detail": "Method Not Allowed"})
+        )
+        response: Final = await anthropic_count_tokens(request, Response(), UserAPIKeyAuth())
+
+    assert isinstance(response, JSONResponse) and response.status_code == 405
+
+
+@pytest.mark.asyncio
+async def test_an_opted_in_token_count_model_without_the_count_route_answers_its_405(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XAI_API_KEY", "xai-env-key")
+    deployment: Final = {
+        **_AZURE_GROK,
+        "model_info": {"token_count_model": {"model": "grok-4-1-fast-reasoning", "litellm_provider": "xai"}},
+    }
+
+    response, route = await _count_with_xai_mocked(
+        monkeypatch, deployment, token_ids=0, xai_reply=httpx.Response(405, text="no such route")
+    )
+
+    assert route.call_count == 1
+    assert isinstance(response, JSONResponse) and response.status_code == 405
 
 
 @pytest.mark.asyncio
