@@ -314,6 +314,18 @@ class CustomLogger:  # https://docs.litellm.ai/docs/observability/custom_callbac
         """
         return None
 
+    async def async_token_count_model_hook(
+        self,
+        model: str,
+        user_api_key_dict: UserAPIKeyAuth | None,
+        request_routing: Mapping[str, object],
+    ) -> str | None:
+        """
+        Called before a proxy token count picks its deployment. Return the model group the count runs on, or None
+        to keep ``model``. Raise an HTTPException to refuse the count.
+        """
+        return None
+
     async def async_filter_deployments(
         self,
         model: str,
