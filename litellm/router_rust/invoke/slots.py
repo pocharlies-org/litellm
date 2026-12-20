@@ -3,7 +3,7 @@ A deployment's ``max_parallel_requests`` slot on the Rust router core (``_deploy
 ``_get_client(client_type="max_parallel_requests")``): the attempt holds one of the deployment's
 slots around its provider call, an open chat stream keeps it until the stream is exhausted, closed,
 or falls back, and a streamed speech response keeps it until its audio ends. A caller arriving while
-every slot is taken gets a 429, which the core records as that attempt's failure.
+every slot is taken waits (FIFO) for one to free up.
 
 The limit object is the one the Python router caches (``MaxParallelRequestsLimit``), kept in the
 core's routing cache under the same key, so its in-flight count is shared by every attempt.
@@ -78,11 +78,11 @@ def max_parallel_requests_limit(
     return cache.get_cache(key=key, local_only=True, parent_otel_span=span)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportArgumentType]  # see above
 
 
-def enter_deployment_slot(
+async def enter_deployment_slot(
     core: "EndpointCore", plan: "Plan", deployment: Mapping[str, object], kwargs: Mapping[str, object]
 ) -> contextlib.ExitStack:
-    """The attempt's slot, entered (a full deployment raises its 429 here); an empty stack when
-    the plan's helper holds none or the deployment has no limit."""
+    """The attempt's slot, waited for (FIFO); an empty stack when the plan's helper holds none or
+    the deployment has no limit."""
     from litellm.router_utils.client_initalization_utils import MaxParallelRequestsLimit
 
     slot: Final = contextlib.ExitStack()
@@ -90,11 +90,12 @@ def enter_deployment_slot(
         return slot
     limit: Final = max_parallel_requests_limit(core, deployment, kwargs)
     if isinstance(limit, MaxParallelRequestsLimit):
-        slot.enter_context(limit)
+        await limit.acquire()
+        slot.callback(limit.release)
     return slot
 
 
-def deployment_slot(
+async def deployment_slot(
     core: "EndpointCore", deployment: Mapping[str, object], kwargs: Mapping[str, object]
 ) -> contextlib.ExitStack:
     """`_deployment_slot` outside a plan's attempt (a file created on every deployment)."""
@@ -103,7 +104,8 @@ def deployment_slot(
     slot: Final = contextlib.ExitStack()
     limit: Final = max_parallel_requests_limit(core, deployment, kwargs)
     if isinstance(limit, MaxParallelRequestsLimit):
-        slot.enter_context(limit)
+        await limit.acquire()
+        slot.callback(limit.release)
     return slot
 
 

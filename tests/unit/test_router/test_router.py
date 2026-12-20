@@ -13868,7 +13868,7 @@ def _max_parallel_router(max_parallel_requests: int) -> Router:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stream", [False, True])
-async def test_router_max_parallel_requests_admits_the_cap_and_rejects_the_rest_with_429(
+async def test_router_max_parallel_requests_queues_past_the_cap(
     monkeypatch: pytest.MonkeyPatch, stream: bool
 ):
     monkeypatch.setattr(litellm, "disable_aiohttp_transport", True)
@@ -13895,12 +13895,9 @@ async def test_router_max_parallel_requests_admits_the_cap_and_rejects_the_rest_
         )
 
     async def one_call() -> str:
-        try:
-            response = await router.acompletion(
-                model="gpt-5.6", messages=[{"role": "user", "content": "hi"}], stream=stream
-            )
-        except litellm.RateLimitError as e:
-            return f"rejected:{e.status_code}"
+        response = await router.acompletion(
+            model="gpt-5.6", messages=[{"role": "user", "content": "hi"}], stream=stream
+        )
         if stream:
             async for _ in response:
                 pass
@@ -13910,9 +13907,8 @@ async def test_router_max_parallel_requests_admits_the_cap_and_rejects_the_rest_
         route: Final = respx_mock.post("https://max-parallel.local/v1/chat/completions").mock(side_effect=upstream)
         outcomes: Final = await asyncio.wait_for(asyncio.gather(*(one_call() for _ in range(10))), timeout=10)
 
-    assert outcomes.count("ok") == 2
-    assert outcomes.count("rejected:429") == 8
-    assert route.call_count == 2
+    assert outcomes == ["ok"] * 10
+    assert route.call_count == 10
     assert tracker.peak == 2
     assert tracker.current == 0
 
@@ -13944,18 +13940,19 @@ async def test_router_max_parallel_requests_slot_held_until_stream_closed_then_r
                 pass
 
         assert tracker.current == 1
-        with pytest.raises(litellm.RateLimitError) as while_streaming:
-            await second_call()
-        assert while_streaming.value.status_code == 429
+        second: Final = asyncio.create_task(second_call())
+        await asyncio.sleep(0.05)
+        assert not second.done()
+        assert tracker.current == 1
         await first.aclose()
-        await asyncio.wait_for(second_call(), timeout=2)
+        await asyncio.wait_for(second, timeout=2)
 
     assert tracker.peak == 1
     assert tracker.current == 0
 
 
 @pytest.mark.asyncio
-async def test_router_max_parallel_requests_overflow_is_429_without_cooldown_or_provider_call(
+async def test_router_max_parallel_requests_overflow_waits_for_the_capped_deployment_without_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(litellm, "disable_aiohttp_transport", True)
@@ -14013,17 +14010,14 @@ async def test_router_max_parallel_requests_overflow_is_429_without_cooldown_or_
             timeout=10,
         )
 
-    rejected: Final = [r for r in results if isinstance(r, BaseException)]
-    assert len(rejected) == 2 and len(results) == 3
-    assert all(isinstance(r, litellm.RateLimitError) and r.status_code == 429 for r in rejected)
-    assert all("capped-deployment" in r.message and "max_parallel_requests=1" in r.message for r in rejected)
-    assert route.call_count == 1
+    assert len(results) == 3 and not [r for r in results if isinstance(r, BaseException)]
+    assert route.call_count == 3
     assert sibling_route.call_count == 0
     assert await _async_get_cooldown_deployments(ctx=router._core_ctx, parent_otel_span=None) == []
 
 
 @pytest.mark.asyncio
-async def test_router_embedding_path_rejects_past_max_parallel_requests_without_orphan_coroutines(
+async def test_router_embedding_path_queues_past_max_parallel_requests_without_orphan_coroutines(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(litellm, "disable_aiohttp_transport", True)
@@ -14069,16 +14063,13 @@ async def test_router_embedding_path_rejects_past_max_parallel_requests_without_
         )
         gc.collect()
 
-    rejected: Final = [r for r in results if isinstance(r, BaseException)]
-    assert len(rejected) == 2 and len(results) == 3
-    assert all(isinstance(r, litellm.RateLimitError) and r.status_code == 429 for r in rejected)
-    assert all("embed-capped-deployment" in r.message for r in rejected)
-    assert route.call_count == 1
+    assert len(results) == 3 and not [r for r in results if isinstance(r, BaseException)]
+    assert route.call_count == 3
     assert [str(w.message) for w in caught if "never awaited" in str(w.message)] == []
 
 
 @pytest.mark.asyncio
-async def test_router_max_parallel_requests_overflow_takes_the_ordinary_429_fallback_path(
+async def test_router_max_parallel_requests_overflow_waits_instead_of_falling_back(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(litellm, "disable_aiohttp_transport", True)
@@ -14136,8 +14127,8 @@ async def test_router_max_parallel_requests_overflow_takes_the_ordinary_429_fall
         )
 
     assert len(results) == 3
-    assert primary.call_count == 1
-    assert fallback.call_count == 2
+    assert primary.call_count == 3
+    assert fallback.call_count == 0
     assert await _async_get_cooldown_deployments(ctx=router._core_ctx, parent_otel_span=None) == []
 
 

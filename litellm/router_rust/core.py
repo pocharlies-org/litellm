@@ -5874,9 +5874,10 @@ class _Driver:
     async def _slot_or_turn_back(
         self, port: "_EndpointPort", deployment: Mapping[str, object], call: "AttemptCall", admission: Admission | None
     ) -> "contextlib.ExitStack":
-        """A full ``max_parallel_requests`` slot never reached the provider: its queue turn goes back uncounted."""
+        """A refused or cancelled wait for the ``max_parallel_requests`` slot never reached the provider: its
+        dynamic-queue turn goes back uncounted."""
         try:
-            return enter_deployment_slot(port, self._plan, deployment, call.kwargs)
+            return await enter_deployment_slot(port, self._plan, deployment, call.kwargs)
         except Exception:
             await self._give_turn_back(admission)
             raise

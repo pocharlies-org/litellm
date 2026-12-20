@@ -4,6 +4,7 @@ deployment list: ``client(client_type="max_parallel_requests")``, ``plugins("rou
 ``zero_cost()``. Each test pins what the Python core does; every core must answer the same.
 """
 
+import asyncio
 from typing import Final
 
 import pytest
@@ -117,14 +118,21 @@ def test_the_client_lookup_reads_the_deployment_id_first(make_core: MakeCore) ->
 
 
 @pytest.mark.asyncio
-async def test_a_full_max_parallel_requests_client_turns_the_next_call_away(make_core: MakeCore) -> None:
+async def test_a_full_max_parallel_requests_client_makes_the_next_call_wait(make_core: MakeCore) -> None:
     """The limit ``client`` returns is the one calls take their slot from."""
     core: Final = make_core(model_list=[deployment("g", "a", max_parallel_requests=1)], num_retries=0)
     entry: Final = deployment("g", "a", max_parallel_requests=1)
     limit: Final = core.registry().client(entry, client_type="max_parallel_requests")
     assert isinstance(limit, MaxParallelRequestsLimit)
-    with limit, pytest.raises(litellm.RateLimitError, match="already has max_parallel_requests=1"):
-        await core.acompletion(model="g", messages=MESSAGES)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]  # every core serves acompletion
+    async with limit:
+        call: Final = asyncio.create_task(
+            core.acompletion(model="g", messages=MESSAGES)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]  # every core serves acompletion
+        )
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not call.done()
+        assert limit.in_flight == 1
+    await asyncio.wait_for(call, timeout=2)
     assert limit.in_flight == 0
 
 
