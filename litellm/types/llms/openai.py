@@ -12,11 +12,11 @@ from openai._legacy_response import (
 )
 from openai._types import Response as SDKResponse
 from openai.types import Batch, EmbeddingCreateParams, FileObject
-from openai.types.fine_tuning.fine_tuning_job import FineTuningJob
 from openai.types.chat import ChatCompletionChunk
 from openai.types.chat.chat_completion_audio_param import ChatCompletionAudioParam
 from openai.types.chat.chat_completion_modality import ChatCompletionModality
 from openai.types.chat.chat_completion_prediction_content_param import ChatCompletionPredictionContentParam
+from openai.types.fine_tuning.fine_tuning_job import FineTuningJob
 from openai.types.responses import ResponseReasoningItem
 from openai.types.responses.response import IncompleteDetails, ResponseOutputItem, Tool
 from openai.types.responses.response_compaction_item import ResponseCompactionItem

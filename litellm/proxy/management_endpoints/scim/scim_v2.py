@@ -11,7 +11,7 @@ from functools import partial, reduce
 from http import HTTPStatus
 from itertools import chain, groupby
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Final, NamedTuple, NoReturn, Protocol, TypeAlias, Union, overload
+from typing import TYPE_CHECKING, Annotated, Final, NamedTuple, NoReturn, Protocol, TypeAlias, overload
 
 from fastapi import (
     APIRouter,
@@ -575,7 +575,7 @@ class _AmbiguousMember(NamedTuple):
     value: str
 
 
-_ClassifiedGroupMember = Union[_ResolvedUserMember, _SkippedGroupMember, _UnknownMember, _AmbiguousMember]
+_ClassifiedGroupMember = _ResolvedUserMember | _SkippedGroupMember | _UnknownMember | _AmbiguousMember
 
 
 class _PartitionedMembers(NamedTuple):

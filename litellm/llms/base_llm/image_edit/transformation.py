@@ -1,7 +1,7 @@
 import types
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Final, Literal, Union
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import httpx
 from httpx._types import RequestFiles
@@ -172,7 +172,7 @@ class BaseImageEditConfig(ABC):
         return not self.use_multipart_form_data()
 
     def get_error_class(
-        self, error_message: str, status_code: int, headers: Union[dict[str, object], httpx.Headers]
+        self, error_message: str, status_code: int, headers: dict[str, object] | httpx.Headers
     ) -> BaseLLMException:
         from ..chat.transformation import BaseLLMException
 
