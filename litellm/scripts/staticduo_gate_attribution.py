@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 Counts: TypeAlias = Mapping[str, int]
 Git: TypeAlias = Callable[[Sequence[str]], str]
+_FILE_BYTES_RULE: Final = "__staticduo_file_bytes__"
 
 
 class RawDiagnostic(NamedTuple):
@@ -88,7 +89,11 @@ def byte_anchored(raw: Iterable[RawDiagnostic], root: Path) -> Snapshot:
         except OSError:
             return ""
 
-    return MappingProxyType(Counter(Diagnostic(d.rule, d.path, (digest(d.path), "", "")) for d in raw))
+    diagnostics = [Diagnostic(d.rule, d.path, (digest(d.path), "", "")) for d in raw]
+    for path in root.rglob("*.py"):
+        relative = path.relative_to(root).as_posix()
+        diagnostics.append(Diagnostic(_FILE_BYTES_RULE, relative, (digest(relative), "", "")))
+    return MappingProxyType(Counter(diagnostics))
 
 
 def file_lines(root: Path) -> Callable[[str], Sequence[str]]:
@@ -103,7 +108,15 @@ def file_lines(root: Path) -> Callable[[str], Sequence[str]]:
 
 def counts(snapshot: Snapshot) -> Counts:
     return MappingProxyType(
-        dict(Counter(chain.from_iterable(repeat(diagnostic.rule, count) for diagnostic, count in snapshot.items())))
+        dict(
+            Counter(
+                chain.from_iterable(
+                    repeat(diagnostic.rule, count)
+                    for diagnostic, count in snapshot.items()
+                    if diagnostic.rule != _FILE_BYTES_RULE
+                )
+            )
+        )
     )
 
 
@@ -112,16 +125,14 @@ def fork_owned(tree: Snapshot, upstream: Snapshot) -> Counts:
     # changes. Those diagnostics are upstream graph effects, so exclude the
     # whole file before applying multiset subtraction.
     unchanged_byte_files: Final = {
-        (diagnostic.path, diagnostic.anchor[0])
-        for diagnostic in upstream
-        if len(diagnostic.anchor) == 3 and diagnostic.anchor[1:] == ("", "")
+        diagnostic.path for diagnostic in upstream if diagnostic.rule == _FILE_BYTES_RULE
     }
     return counts(
         MappingProxyType(
             {
                 diagnostic: count - upstream.get(diagnostic, 0)
                 for diagnostic, count in tree.items()
-                if (diagnostic.path, diagnostic.anchor[0]) not in unchanged_byte_files
+                if diagnostic.rule != _FILE_BYTES_RULE and diagnostic.path not in unchanged_byte_files
                 if count > upstream.get(diagnostic, 0)
             }
         )
