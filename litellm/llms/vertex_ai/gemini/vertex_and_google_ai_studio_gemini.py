@@ -1738,6 +1738,9 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
             pin_consts: Whether to send each scalar `const` as a one-value enum
             allow_parameters_json_schema: Whether a tool whose parameters root Vertex cannot take as `parameters`
                 goes as `parametersJsonSchema`
+            outside_declarations: Additional function declarations to inline into the tool list
+            tool_choice: Requested tool selection mode
+            keep_search_tools_with_functions: Whether search tools remain alongside function declarations
             may_copy_enums: Whether an `anyOf` merge may add enum values to the request
 
         Returns:
