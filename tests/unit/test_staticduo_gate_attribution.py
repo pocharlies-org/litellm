@@ -19,6 +19,7 @@ from staticduo_gate_attribution import (
     anchored,
     attribute,
     byte_anchored,
+    fork_owned,
     counts,
     dump_snapshot,
     load_snapshot,
