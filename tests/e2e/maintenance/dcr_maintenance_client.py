@@ -9,13 +9,13 @@ import time
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from http.cookiejar import CookieJar
 from pathlib import Path
 from typing import Final, Literal, Protocol, Self, TypeVar
 from urllib.parse import parse_qs, urlparse
 
-import httpx
 from pydantic import BaseModel, Field, RootModel, TypeAdapter
+
+from ..e2e_http import MaintenanceSession, maintenance_session_factory
 
 
 class MaintenanceResponse(Protocol):
@@ -29,42 +29,6 @@ class MaintenanceResponse(Protocol):
     def text(self) -> str: ...
 
     def json(self) -> object: ...
-
-
-class MaintenanceSession(Protocol):
-    @property
-    def cookies(self) -> CookieJar: ...
-
-    def post(
-        self,
-        path: str,
-        *,
-        headers: Mapping[str, str] | None = None,
-        json: Mapping[str, object] | None = None,
-        data: Mapping[str, str] | None = None,
-        follow_redirects: bool = False,
-        timeout: float,
-    ) -> MaintenanceResponse: ...
-
-    def get(
-        self,
-        path: str,
-        *,
-        headers: Mapping[str, str] | None = None,
-        params: Mapping[str, str] | None = None,
-        follow_redirects: bool = False,
-        timeout: float,
-    ) -> MaintenanceResponse: ...
-
-    def delete(
-        self,
-        path: str,
-        *,
-        headers: Mapping[str, str] | None = None,
-        timeout: float,
-    ) -> MaintenanceResponse: ...
-
-    def close(self) -> None: ...
 
 
 SessionFactory = Callable[[], MaintenanceSession]
@@ -86,68 +50,8 @@ DEFEND_AVAILABLE_ON_PUBLIC_INTERNET: Final = False
 DEFEND_DISALLOWED_TOOLS: Final[tuple[str, ...]] = ()
 
 
-@dataclass(slots=True)
-class HttpxMaintenanceSession:
-    client: httpx.Client
-
-    @property
-    def cookies(self) -> CookieJar:
-        return self.client.cookies.jar
-
-    def post(
-        self,
-        path: str,
-        *,
-        headers: Mapping[str, str] | None = None,
-        json: Mapping[str, object] | None = None,
-        data: Mapping[str, str] | None = None,
-        follow_redirects: bool = False,
-        timeout: float,
-    ) -> MaintenanceResponse:
-        return self.client.post(
-            path,
-            headers=headers,
-            json=json,
-            data=data,
-            follow_redirects=follow_redirects,
-            timeout=timeout,
-        )
-
-    def get(
-        self,
-        path: str,
-        *,
-        headers: Mapping[str, str] | None = None,
-        params: Mapping[str, str] | None = None,
-        follow_redirects: bool = False,
-        timeout: float,
-    ) -> MaintenanceResponse:
-        return self.client.get(
-            path,
-            headers=headers,
-            params=params,
-            follow_redirects=follow_redirects,
-            timeout=timeout,
-        )
-
-    def delete(
-        self,
-        path: str,
-        *,
-        headers: Mapping[str, str] | None = None,
-        timeout: float,
-    ) -> MaintenanceResponse:
-        return self.client.delete(path, headers=headers, timeout=timeout)
-
-    def close(self) -> None:
-        self.client.close()
-
-
 def httpx_session_factory(base_url: str) -> SessionFactory:
-    def create() -> MaintenanceSession:
-        return HttpxMaintenanceSession(httpx.Client(base_url=base_url, follow_redirects=False))
-
-    return create
+    return maintenance_session_factory(base_url)
 
 
 class MaintenanceClientError(RuntimeError):

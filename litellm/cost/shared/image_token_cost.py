@@ -59,33 +59,6 @@ def resolve_image_model_info(model: str, custom_llm_provider: str, model_info: M
     return resolved
 
 
-def _image_prompt_tokens_details(input_tokens_details: object) -> PromptTokensDetailsWrapper | None:
-    if input_tokens_details is None:
-        return None
-    input_text_tokens: Final = token_detail_value(input_tokens_details, "text_tokens")
-    input_image_tokens: Final = token_detail_value(input_tokens_details, "image_tokens")
-    raw_cached_details: Final[object] = (
-        _IMAGE_TOKEN_DETAILS.validate_python(input_tokens_details).get("cached_tokens_details")
-        if isinstance(input_tokens_details, dict)
-        else getattr(input_tokens_details, "cached_tokens_details", None)
-    )
-    cached_details: Final = (
-        CachedTokensDetails.model_validate(raw_cached_details) if raw_cached_details is not None else None
-    )
-    cached_text: Final = (cached_details.text_tokens or 0) if cached_details is not None else 0
-    cached_image: Final = (cached_details.image_tokens or 0) if cached_details is not None else 0
-    if cached_details is not None and not (
-        0 <= cached_text <= (input_text_tokens or 0) and 0 <= cached_image <= (input_image_tokens or 0)
-    ):
-        raise ValueError("Image cached token counts exceed their input modality counts")
-    return PromptTokensDetailsWrapper(
-        text_tokens=input_text_tokens,
-        image_tokens=input_image_tokens,
-        cached_tokens=token_detail_value(input_tokens_details, "cached_tokens") or cached_text + cached_image,
-        cached_tokens_details=cached_details,
-    )
-
-
 ImageTokenCostReporter = Callable[[float, float, TokenTypeCostBreakdown | None], None]
 
 
@@ -125,6 +98,30 @@ def calculate_image_token_cost(
     return input_cost + output_cost
 
 
+def _image_cache_details(
+    cached_details: object,
+    cached_tokens: int,
+    prompt_tokens: int,
+    text_tokens: int | None,
+    image_tokens: int | None,
+    *,
+    infer_full_cache_split: bool,
+) -> CachedTokensDetails | None:
+    supplied: Final = (
+        None if cached_details is None else CachedTokensDetails.model_validate(cached_details, from_attributes=True)
+    )
+    split_is_complete: Final = (
+        supplied is not None and (supplied.text_tokens or 0) + (supplied.image_tokens or 0) == cached_tokens
+    )
+    if (
+        infer_full_cache_split
+        and not split_is_complete
+        and cached_tokens == prompt_tokens == (text_tokens or 0) + (image_tokens or 0)
+    ):
+        return CachedTokensDetails(text_tokens=text_tokens, image_tokens=image_tokens)
+    return supplied
+
+
 def calculate_image_response_cost_from_usage(
     model: str,
     image_response: ImageResponse,
@@ -134,6 +131,7 @@ def calculate_image_response_cost_from_usage(
     service_tier: str | None = None,
     *,
     report_token_cost: ImageTokenCostReporter | None = None,
+    infer_full_cache_split: bool = False,
 ) -> float | None:
     """
     Calculate image generation cost from usage metadata when available.
@@ -161,7 +159,47 @@ def calculate_image_response_cost_from_usage(
     if model_info is not None and not prices_tokens(model_info):
         return None
 
-    input_tokens_details: Final[object] = getattr(usage, "input_tokens_details", None)
+    input_tokens_details: Final[object] = getattr(usage, "input_tokens_details", None) or getattr(
+        usage, "prompt_tokens_details", None
+    )
+    prompt_tokens_details: PromptTokensDetailsWrapper | None = None  # rebind-ok: populated from provider usage details
+    if input_tokens_details is not None:
+        # input_tokens_details may be a dict (e.g. OpenAI image edit responses)
+        # or an object; read it tolerantly like the output side below, so image
+        # input tokens are priced at input_cost_per_image_token instead of
+        # silently falling back to the text rate.
+        input_text_tokens: Final = token_detail_value(input_tokens_details, "text_tokens")
+        input_image_tokens: Final = token_detail_value(input_tokens_details, "image_tokens")
+        input_cached_tokens: Final = token_detail_value(input_tokens_details, "cached_tokens") or 0
+        cached_details: Final[object] = (
+            _IMAGE_TOKEN_DETAILS.validate_python(input_tokens_details).get("cached_tokens_details")
+            if isinstance(input_tokens_details, dict)
+            else getattr(input_tokens_details, "cached_tokens_details", None)
+        )
+        supplied: Final = (
+            None if cached_details is None else CachedTokensDetails.model_validate(cached_details, from_attributes=True)
+        )
+        cached_text: Final = (supplied.text_tokens or 0) if supplied is not None else 0
+        cached_image: Final = (supplied.image_tokens or 0) if supplied is not None else 0
+        if supplied is not None and not (
+            0 <= cached_text <= (input_text_tokens or 0) and 0 <= cached_image <= (input_image_tokens or 0)
+        ):
+            raise ValueError("Image cached token counts exceed their input modality counts")
+        cached_tokens: Final = input_cached_tokens or cached_text + cached_image
+        prompt_tokens_details = PromptTokensDetailsWrapper(  # rebind-ok: normalize input token details
+            text_tokens=input_text_tokens,
+            image_tokens=input_image_tokens,
+            cached_tokens=cached_tokens,
+            cached_tokens_details=_image_cache_details(
+                cached_details=supplied,
+                cached_tokens=cached_tokens,
+                prompt_tokens=prompt_tokens,
+                text_tokens=input_text_tokens,
+                image_tokens=input_image_tokens,
+                infer_full_cache_split=infer_full_cache_split,
+            ),
+        )
+
     completion_tokens_details_attr: Final[object] = getattr(usage, "completion_tokens_details", None)
     output_tokens_details: Final[object] = (
         getattr(usage, "output_tokens_details", None)
@@ -190,7 +228,7 @@ def calculate_image_response_cost_from_usage(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
         total_tokens=total_tokens,
-        prompt_tokens_details=_image_prompt_tokens_details(input_tokens_details),
+        prompt_tokens_details=prompt_tokens_details,
         completion_tokens_details=completion_tokens_details,
     )
 

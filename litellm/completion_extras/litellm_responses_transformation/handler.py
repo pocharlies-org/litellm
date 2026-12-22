@@ -19,6 +19,7 @@ from litellm.litellm_core_utils.hidden_params import get_hidden_params
 from litellm.types.integrations.custom_logger import CHAT_COMPLETION_AGENTIC_SURFACE
 from litellm.types.litellm_params import PROMPT_MANAGEMENT_APPLIED
 from litellm.types.llms.openai import ResponsesAPIResponse
+from litellm.types.proxy.guardrails.guardrail_hooks.headroom import HEADROOM_REQUEST_CONTEXT_KEY
 
 if TYPE_CHECKING:
     from litellm import LiteLLMLoggingObj, ModelResponse
@@ -240,6 +241,8 @@ class ResponsesToCompletionBridgeHandler:
         request_data["model"] = _restore_routing_prefix(model, custom_llm_provider)
         if kwargs.get("cache") is not None:
             request_data["cache"] = kwargs["cache"]
+        if kwargs.get(HEADROOM_REQUEST_CONTEXT_KEY) is not None:
+            request_data[HEADROOM_REQUEST_CONTEXT_KEY] = kwargs[HEADROOM_REQUEST_CONTEXT_KEY]
         result: Final = responses(**request_data, **PROMPT_MANAGEMENT_APPLIED)
 
         self._disable_inner_stream_success_logging(result)
@@ -365,6 +368,8 @@ class ResponsesToCompletionBridgeHandler:
         request_data["model"] = _restore_routing_prefix(model, custom_llm_provider)
         if kwargs.get("cache") is not None:
             request_data["cache"] = kwargs["cache"]
+        if kwargs.get(HEADROOM_REQUEST_CONTEXT_KEY) is not None:
+            request_data[HEADROOM_REQUEST_CONTEXT_KEY] = kwargs[HEADROOM_REQUEST_CONTEXT_KEY]
         result: Final = await aresponses(
             **request_data,
             **PROMPT_MANAGEMENT_APPLIED,

@@ -7,28 +7,30 @@ from types import MappingProxyType
 from typing import IO, TYPE_CHECKING, Annotated, Any, Final, Generic, Literal, Optional, Protocol, TypeAlias, Union
 
 import httpx
-from openai import Omit
 from openai._legacy_response import (
     HttpxBinaryResponseContent as _HttpxBinaryResponseContent,
 )
 from openai._types import Response as SDKResponse
-from openai.pagination import AsyncCursorPage, SyncCursorPage
-from openai.types import Batch, EmbeddingCreateParams, FileObject
+from openai.types import Batch as Batch  # noqa: PLC0414  # public compatibility re-export
+from openai.types import (
+    EmbeddingCreateParams as EmbeddingCreateParams,  # noqa: PLC0414  # public compatibility re-export
+)
+from openai.types import FileObject as FileObject  # noqa: PLC0414  # public compatibility re-export
 from openai.types.chat import ChatCompletionChunk
-from openai.types.chat.chat_completion_audio_param import ChatCompletionAudioParam
-from openai.types.chat.chat_completion_modality import ChatCompletionModality
+from openai.types.chat.chat_completion_audio_param import (
+    ChatCompletionAudioParam as ChatCompletionAudioParam,  # noqa: PLC0414  # public compatibility re-export
+)
+from openai.types.chat.chat_completion_modality import (
+    ChatCompletionModality as ChatCompletionModality,  # noqa: PLC0414  # public compatibility re-export
+)
 from openai.types.chat.chat_completion_prediction_content_param import (
-    ChatCompletionPredictionContentParam,
+    ChatCompletionPredictionContentParam as ChatCompletionPredictionContentParam,  # noqa: PLC0414  # public compatibility re-export
 )
-from openai.types.embedding import Embedding as OpenAIEmbedding
-from openai.types.fine_tuning.fine_tuning_job import FineTuningJob
+from openai.types.fine_tuning.fine_tuning_job import (
+    FineTuningJob as FineTuningJob,  # noqa: PLC0414  # public compatibility re-export
+)
 from openai.types.responses import ResponseReasoningItem
-from openai.types.responses.response import (
-    IncompleteDetails,
-    Response,
-    ResponseOutputItem,
-    Tool,
-)
+from openai.types.responses.response import IncompleteDetails, ResponseOutputItem, Tool
 from openai.types.responses.response_compaction_item import ResponseCompactionItem
 from openai.types.responses.response_create_params import (
     Reasoning,
@@ -51,9 +53,11 @@ from pydantic import (
     SerializeAsAny,
     SerializerFunctionWrapHandler,
     TypeAdapter,
+    ValidationError,
     field_serializer,
     field_validator,
     model_serializer,
+    model_validator,
 )
 from typing_extensions import (
     NotRequired,
@@ -1309,6 +1313,10 @@ class ResponsesAPIBackgroundOptions(TypedDict, total=False):
     continuation_id: ReadOnly[str]
 
 
+class ResponsesAPIStorageRouting(TypedDict, total=False):
+    routing_key: ReadOnly[str | None]
+
+
 class ResponsesAPIOptionalRequestParams(TypedDict, total=False):
     """TypedDict for Optional parameters supported by the responses API."""
 
@@ -1320,6 +1328,7 @@ class ResponsesAPIOptionalRequestParams(TypedDict, total=False):
     previous_response_id: str | None
     reasoning: Reasoning | None
     store: bool | None
+    storage_routing: ReadOnly[ResponsesAPIStorageRouting | None]
     background: bool | None
     background_options: ReadOnly[ResponsesAPIBackgroundOptions | None]
     stream: bool | None
@@ -1517,6 +1526,17 @@ def replayable_responses_input(value: object, *, drops_set_created_by: bool = Fa
         else item
         for item in items
     ]
+
+
+class ResponsesAPIAllowedToolsToolChoice(TypedDict):
+    type: Literal["allowed_tools"]  # writable-ok: pydantic warns on ReadOnly in a response model
+    mode: Literal["auto", "required"]  # writable-ok: pydantic warns on ReadOnly in a response model
+    tools: Sequence[Mapping[str, builtins.object]]  # writable-ok: pydantic warns on ReadOnly in a response model
+
+
+ResponsesAPIResponseToolChoice: TypeAlias = Annotated[
+    ResponsesAPIAllowedToolsToolChoice | ToolChoice, Field(union_mode="left_to_right")
+]
 
 
 class ResponsesAPIResponse(BaseLiteLLMOpenAIResponseObject):
@@ -1858,9 +1878,32 @@ class ContentPartDonePartRefusal(BaseLiteLLMOpenAIResponseObject):
     refusal: str
 
 
+_STRING_KEYED_FIELDS: Final = TypeAdapter(dict[str, object])
+
+
 class ContentPartDonePartReasoningText(BaseLiteLLMOpenAIResponseObject):
     type: Literal["reasoning_text"]
-    reasoning: str
+    text: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_text_from_deprecated_reasoning(cls, data: object) -> object:
+        try:
+            fields: Final = _STRING_KEYED_FIELDS.validate_python(data)
+        except ValidationError:
+            return data
+        if "reasoning" not in fields:
+            return data
+        text: Final = fields.get("text", fields["reasoning"])
+        return {**{key: value for key, value in fields.items() if key != "reasoning"}, "text": text}
+
+    @property
+    def reasoning(self) -> str:
+        return self.text
+
+    @reasoning.setter
+    def reasoning(self, value: str) -> None:
+        self.text = value
 
 
 PART_UNION_TYPES = ContentPartDonePartOutputText | ContentPartDonePartRefusal | ContentPartDonePartReasoningText

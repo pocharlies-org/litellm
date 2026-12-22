@@ -616,7 +616,7 @@ async def _process_tool_call(
     try:
         tool_result = await _execute_tool_call(handler, fn_name, fn_args, user_id, is_admin)
         yield _sse(cast(SSEToolCallEvent, {**tool_event_base, "status": "complete"}))
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # tool failures become an SSE error event
         verbose_proxy_logger.error("Tool %s failed: %s", fn_name, e)
         tool_result = f"Error fetching {handler['label']}. Please try again."
         yield _sse(cast(SSEToolCallEvent, {**tool_event_base, "status": "error"}))
@@ -683,7 +683,7 @@ async def stream_usage_ai_chat(
             yield event
         yield _sse({"type": "done"})
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # stream failures become an SSE error event
         verbose_proxy_logger.error("AI usage chat failed: %s", e)
         yield _sse(
             {

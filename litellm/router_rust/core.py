@@ -48,6 +48,7 @@ from litellm.litellm_core_utils.add_retry_fallback_headers import (
     complexity_router_decision_headers,
     ensure_response_additional_headers,
     prepare_response_for_header_attachment,
+    response_has_hidden_params,
 )
 from litellm.litellm_core_utils.agentic_followup_failure import is_agentic_followup_failure
 from litellm.litellm_core_utils.attempt_settlement import (
@@ -58,11 +59,14 @@ from litellm.litellm_core_utils.attempt_settlement import (
 )
 from litellm.litellm_core_utils.batch_utils import VECTOR_STORE_AND_CONTAINER_CALLS, is_batch_retrieve_call_type
 from litellm.litellm_core_utils.core_helpers import (
+    apply_best_effort_alias,
     as_str_mapping,
+    canonical_drop_params,
     get_parent_otel_span_from_kwargs,
     lax_bool,
     without,
 )
+from litellm.litellm_core_utils.hidden_params import set_hidden_params
 from litellm.litellm_core_utils.routing_common_utils import (
     FALLBACK_ALSO_FAILED,
     ROUTER_OUTCOME_LEAD,
@@ -183,6 +187,7 @@ from litellm.router_rust.steps.precall import (
     cannot_serve_route,
     declares_no_vision,
     refuses_decisions_media,
+    request_carries_file_input,
     request_carries_image,
     request_carries_json_input,
     serves_route_capability,
@@ -215,6 +220,7 @@ from litellm.router_rust.surface.health import (
     failure_status,
     first_cooldown,
     logged_call,
+    raised_status,
 )
 from litellm.router_rust.surface.health_routing import (
     HealthRouting,
@@ -863,6 +869,8 @@ class Resolved:
                 else {}
             ),
         }
+        defaults: Final = dict(as_str_mapping(get("default_litellm_params")) or {})
+        apply_best_effort_alias(defaults)
         return cls(
             # An explicit `routing_strategy=None` is stored as None (no strategy picks).
             routing_strategy=None
@@ -888,7 +896,7 @@ class Resolved:
             or (list(dynamic.context_window_fallbacks) if dynamic.context_window_fallbacks else None),
             content_policy_fallbacks=content_policy,
             model_group_alias=MappingProxyType(dict(as_str_mapping(get("model_group_alias")) or {})),
-            default_litellm_params=MappingProxyType(dict(as_str_mapping(get("default_litellm_params")) or {})),
+            default_litellm_params=MappingProxyType(defaults),
             fallback_access_check=get("fallback_access_check"),
             fallback_budget_check=get("fallback_budget_check"),
             fallback_rate_limit_check=get("fallback_rate_limit_check"),
@@ -2853,7 +2861,7 @@ class RustCore(
         return self._call_sync(plan_for("completion"), request_from_call("completion", args, kwargs))
 
     def text_completion(self, *args: object, **kwargs: object) -> object:  # kwargs-ok: endpoint payload
-        return self._endpoints.text_completion(request_from_call("text_completion", args, kwargs))
+        return self._call_sync(plan_for("text_completion"), request_from_call("text_completion", args, kwargs))
 
     def embedding(
         self,
@@ -2893,6 +2901,7 @@ class RustCore(
         if request.get(field) is not None and not isinstance(request.get(field), Mapping):
             raise TypeError(f"{field} must be a mapping")
         prepared: Final = dict(request) if prepared_already else self._endpoints.prepare(plan, request, model)  # pyright: ignore[reportArgumentType]  # the name as given, which the metadata keeps
+        apply_best_effort_alias(prepared)
         if not prepared_already:
             # `async_function_with_fallbacks`: a selection the caller sent is not one the router made,
             # so it never exempts a fallback target from the access gate.
@@ -3031,7 +3040,11 @@ class RustCore(
         # drops the others, and a Decisions call carrying media skips the deployments refusing it.
         handler: Final = plan.handler
         decisions_media: Final = handler in DECISIONS_MEDIA_CALL_TYPES and bool(
-            request.get("audio") or request.get("videos") or request_carries_json_input(request.get("input"))
+            request.get("audio")
+            or request.get("videos")
+            or request.get("documents")
+            or request_carries_json_input(request.get("input"))
+            or request_carries_file_input(request.get("input"))
         )
         return {
             **_request_narrowing(request),
@@ -3721,6 +3734,7 @@ class RustCore(
         sent: Final = {**defaults, **request}
         audio: Final = bool(request.get("audio"))
         videos: Final = bool(request.get("videos"))
+        documents: Final = bool(request.get("documents"))
         decision_input: Final = routed_decision_input(request.get("input"))
         return [
             str(id)
@@ -3731,6 +3745,7 @@ class RustCore(
                 sent,
                 audio=audio,
                 videos=videos,
+                documents=documents,
                 decision_input=decision_input,
             )
         ]
@@ -4788,6 +4803,7 @@ _ATTEMPT_LOG_NAMES: Final = MappingProxyType(
         "aspeech": "litellm.aspeech",
         "arerank": "litellm.arerank",
         "atext_completion": "litellm.atext_completion",
+        "text_completion": "litellm.text_completion",
         "aadapter_completion": "litellm.aadapter_completion",
     }
 )
@@ -5213,7 +5229,7 @@ class _Driver:
         with contextlib.suppress(RuntimeError):
             fire(
                 deployment_id,
-                getattr(self._last_error, "status_code", ""),
+                raised_status(self._last_error),
                 self._python_cooldown_time(seconds) if isinstance(seconds, float) else None,
             )
 
@@ -5925,9 +5941,10 @@ class _Driver:
     ) -> Mapping[str, object]:
         """The request as the attempt sends it: with the params a fallback's dict target sets (``kwargs.update``)."""
         request: Final = self._request if inherited is None else inherited
-        params: Final = as_str_mapping(step.get("params"))
-        if params is None:
+        target: Final = as_str_mapping(step.get("params"))
+        if target is None:
             return request
+        params: Final = canonical_drop_params(target)
         policy: Final = semantic_cache_policy(self._request) if "cache" in params else None
         if policy is None:
             return {**request, **params}
@@ -6318,7 +6335,11 @@ class _Driver:
     def _head_response(self) -> object | None:
         """``set_response_headers`` up to its usage read: the deployment id, the model group the
         response was served as and the routers' decisions."""
-        response: Final = prepare_response_for_header_attachment(self._last_response)
+        last: Final = self._last_response
+        sync_stream: Final = self._plan.sync and hasattr(last, "__next__")
+        if sync_stream and hasattr(last, "__dict__") and not response_has_hidden_params(last):
+            set_hidden_params(last, {})
+        response: Final = last if sync_stream else prepare_response_for_header_attachment(last)
         if response is None:
             return None
         name, kwargs = self._served

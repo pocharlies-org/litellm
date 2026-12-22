@@ -113,19 +113,14 @@
     (list "/cohere" "/gemini") (list "/google" "/gigachat") (list "/vertex_ai" "/vertex-ai")
     (list "/assemblyai" "/eu.assemblyai") (list "/fal_ai" "/deepgram") (list "/vllm" "/langfuse")
     (list "/mistral" "/openrouter") (list "/nvidia_nim") (list "/groq" "/voyage")
-    (list "/cursor" "/milvus") (list "/tinyfish" "/openai_passthrough") (list "/watsonx")
-    (list "/live") (list "/v1/live") (list "/lazymcp") (list "/mcp-rest/tools")
+    (list "/cursor" "/milvus") (list "/tinyfish" "/openai_passthrough") (list "/watsonx") (list "/v1/interactions")
     (list "/health" "/metrics")
 -}}
 {{- $gatewayPrefixes := list -}}
 {{- range $gatewayPrefixGroups -}}
 {{- $gatewayPrefixes = concat $gatewayPrefixes . -}}
 {{- end -}}
-{{- $gatewayExactPaths := list
-    "/test" "/debug/memory/summary" "/eu_jev/v1/systemone"
-    "/apply_guardrail" "/guardrails/apply_guardrail"
-    "/authorize" "/authorize/complete" "/callback" "/register" "/revoke" "/introspect"
--}}
+{{- $gatewayExactPaths := list "/test" "/debug/memory/summary" "/eu_jev/v1/systemone" -}}
 {{/*
   /test is gateway-only as an EXACT path (GATEWAY_EXACT_PATHS), but its
   children /test/connection and /test/tools/list are MCP-server management

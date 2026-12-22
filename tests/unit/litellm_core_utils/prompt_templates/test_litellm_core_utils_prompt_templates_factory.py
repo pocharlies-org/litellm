@@ -2378,24 +2378,30 @@ def test_bedrock_get_document_format_mimetypes_success():
 #     assert result["images"] == ["http://example.com/image.jpg"]
 
 
-def test_vertex_ai_transform_empty_function_call_arguments():
-    """
-    Test that the _transform_parts method handles empty function call arguments correctly
-    """
+@pytest.mark.parametrize(
+    "function",
+    [{"name": "list_directory", "arguments": ""}, {"name": "list_directory"}],
+    ids=["empty_string_arguments", "missing_arguments"],
+)
+@pytest.mark.parametrize("legacy_function_call", [False, True], ids=["tool_calls", "function_call"])
+def test_convert_to_gemini_tool_call_invoke_sends_empty_args_for_a_call_without_arguments(
+    function: dict[str, str], legacy_function_call: bool
+) -> None:
     from litellm.litellm_core_utils.prompt_templates.factory import (
-        VertexFunctionCall,
-        _gemini_tool_call_invoke_helper,
+        convert_to_gemini_tool_call_invoke,
     )
 
-    function_call = {
-        "name": "get_weather",
-        "arguments": "",
-    }
-    result: VertexFunctionCall = _gemini_tool_call_invoke_helper(function_call)
-    print(result)
-    assert result["args"] == {
-        "type": "object",
-    }
+    message: Final = (
+        {"role": "assistant", "content": None, "function_call": function}
+        if legacy_function_call
+        else {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "call_1", "type": "function", "function": function}],
+        }
+    )
+    parts: Final = convert_to_gemini_tool_call_invoke(message)
+    assert [part["function_call"] for part in parts] == [{"name": "list_directory", "args": {}}]
 
 
 @pytest.mark.parametrize(
@@ -2518,7 +2524,9 @@ async def test_bedrock_process_image_async_factory():
     image_url = "data:application/pdf; qs=0.001;base64,JVBERi0xLjQKJcOkw7zDtsOfCjIgMCBvYmoKPDwvTGVuZ3RoIDMgMCBSL0ZpbHRlci9GbGF0ZURlY29kZT4"
 
     content_block = await BedrockImageProcessor.process_image_async(image_url=image_url, format=None)
-    print(f"content_block: {content_block}")
+
+    assert content_block["document"]["format"] == "pdf"
+    assert content_block["document"]["source"] == {"bytes": image_url.partition("base64,")[2]}
 
 
 def test_unpack_defs_resolves_nested_ref_inside_anyof_items():
@@ -8078,8 +8086,8 @@ def test_function_call_non_openai_model():
                 },
             }
         ]
-        response = litellm.completion(model=model, messages=messages, functions=functions)
-        pytest.fail(f"An error occurred")
+        litellm.completion(model=model, messages=messages, functions=functions)
+        pytest.fail("An error occurred")
     except Exception as e:
         print(e)
         pass
@@ -11420,3 +11428,91 @@ def test_anthropic_messages_pt_replays_tool_call_arguments_as_tool_use_input(
     replayed: Final = anthropic_messages_pt(messages=messages, model="claude-haiku-4-5", llm_provider="azure_ai")
 
     assert [block["input"] for block in replayed[1]["content"] if block["type"] == "tool_use"] == [expected_input]
+
+
+_LATE_SEARCH_RESULT: Final = {
+    "type": "web_search_tool_result",
+    "tool_use_id": "srvtoolu_late",
+    "content": [
+        {"type": "web_search_result", "url": "https://rates.example", "title": "Rates", "encrypted_content": "e"}
+    ],
+}
+
+
+def _search_beside_a_client_tool_then_a_turn_holding(
+    search_results: Sequence[object], later_content: object
+) -> list[dict[str, object]]:
+    return [
+        {"role": "user", "content": "Search the rate and run both stages."},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {"id": "toolu_one", "type": "function", "function": {"name": "exec_command", "arguments": "{}"}}
+            ],
+            "provider_specific_fields": {
+                "server_tool_calls": [
+                    {
+                        "id": "srvtoolu_late",
+                        "type": "function",
+                        "function": {"name": "web_search", "arguments": '{"query": "usd to php"}'},
+                    }
+                ]
+            },
+        },
+        {"role": "tool", "tool_call_id": "toolu_one", "content": "one"},
+        {
+            "role": "assistant",
+            "content": later_content,
+            "provider_specific_fields": {"web_search_results": list(search_results)},
+        },
+        {"role": "user", "content": "Summarize."},
+    ]
+
+
+def _assistant_blocks(messages: Sequence[Mapping[str, object]]) -> list[list[tuple[object, object]]]:
+    return [
+        [
+            (block["type"], block.get("id") or block.get("tool_use_id") or block.get("text"))
+            for block in message["content"]
+        ]
+        for message in messages
+        if message["role"] == "assistant"
+    ]
+
+
+_LATE_RESULT_THEN_TEXT: Final = [("web_search_tool_result", "srvtoolu_late"), ("text", "Stage two.")]
+
+
+@pytest.mark.parametrize(
+    ("search_results", "later_content", "second_assistant_turn"),
+    [
+        ([_LATE_SEARCH_RESULT], "Stage two.", _LATE_RESULT_THEN_TEXT),
+        ([{**_LATE_SEARCH_RESULT, "tool_use_id": "srvtoolu_never_sent"}], "Stage two.", [("text", "Stage two.")]),
+        ([{**_LATE_SEARCH_RESULT, "tool_use_id": ["srvtoolu_late"]}], "Stage two.", [("text", "Stage two.")]),
+        (
+            [_LATE_SEARCH_RESULT],
+            [_LATE_SEARCH_RESULT, {"type": "text", "text": "Stage two."}],
+            _LATE_RESULT_THEN_TEXT,
+        ),
+    ],
+    ids=[
+        "answers_the_earlier_search",
+        "has_no_search_to_answer",
+        "has_a_malformed_tool_use_id",
+        "already_answers_it_in_its_content",
+    ],
+)
+def test_anthropic_messages_pt_sends_a_search_result_back_in_the_later_turn_that_received_it(
+    search_results: Sequence[object], later_content: object, second_assistant_turn: list[tuple[str, str]]
+) -> None:
+    sent: Final = anthropic_messages_pt(
+        messages=_search_beside_a_client_tool_then_a_turn_holding(search_results, later_content),
+        model="claude-sonnet-5-5",
+        llm_provider="anthropic",
+    )
+
+    assert _assistant_blocks(sent) == [
+        [("server_tool_use", "srvtoolu_late"), ("tool_use", "toolu_one")],
+        second_assistant_turn,
+    ], "a result is replayed only in answer to a server_tool_use an earlier turn left unanswered"

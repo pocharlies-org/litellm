@@ -1,7 +1,6 @@
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Final, Literal, Optional, TypeAlias, Union
+from typing import TYPE_CHECKING, Final, Literal, TypeAlias
 
-from fastapi import HTTPException
 from pydantic import (
     ConfigDict,
     EmailStr,
@@ -194,7 +193,7 @@ class SCIMGroup(SCIMResource):
 
 
 SCIM_ERROR_SCHEMA: Final = "urn:ietf:params:scim:api:messages:2.0:Error"
-ScimType: TypeAlias = Literal["uniqueness", "invalidFilter"]
+ScimType: TypeAlias = Literal["uniqueness", "invalidFilter", "mutability"]
 
 
 class ScimErrorDetail(TypedDict):

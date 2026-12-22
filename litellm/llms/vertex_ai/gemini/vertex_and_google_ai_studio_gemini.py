@@ -124,16 +124,20 @@ from litellm.utils import (
 
 from ....utils import remove_additional_properties, remove_strict_from_schema
 from ..common_utils import (
+    AnyOfMergeBudget,
     VertexAIError,
     build_json_schema,
     build_vertex_schema,
+    build_vertex_schema_within,
     enums_fit,
     gemini_media_capability,
+    gemini_row_flag,
     has_bare_root_union,
     has_const,
     parameters_json_schema_for,
     supports_response_json_schema,
     with_enums_that_fit,
+    with_merges_that_fit,
     with_pins_that_fit,
 )
 from ..context_caching.known_cached_contents import known_cached_contents
@@ -1233,21 +1237,22 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
         return cls._is_gemini_3_or_newer(model)
 
     @staticmethod
-    def _forward_gemini_function_call_id(model: str) -> bool:
+    def _forward_gemini_function_call_id(model: str, custom_llm_provider: str | None = None) -> bool:
         """
         Whether to include `id` on function_call / function_response parts.
 
         Gemini 3+ accepts (and returns) `id` for strict tool-call matching, on Vertex AI and
         Google AI Studio alike. Older Gemini models reject the field with HTTP 400.
         """
-        return VertexGeminiConfig._is_gemini_3_or_newer(model)
+        return gemini_row_flag(model, "gemini_supports_function_call_id", custom_llm_provider=custom_llm_provider)
 
     @classmethod
     def forward_gemini_function_call_id(
         cls,
         model: str,
+        custom_llm_provider: str | None = None,
     ) -> bool:
-        return cls._forward_gemini_function_call_id(model)
+        return cls._forward_gemini_function_call_id(model, custom_llm_provider)
 
     @classmethod
     def supports_multimodal_function_responses(cls, model: str, custom_llm_provider: str | None = None) -> bool:
@@ -1256,8 +1261,7 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
         )
 
     def _supports_penalty_parameters(self, model: str) -> bool:
-        # Gemini 3 models do not support penalty parameters
-        if VertexGeminiConfig._is_gemini_3_or_newer(model):
+        if not gemini_row_flag(model, "gemini_supports_penalty_parameters", custom_llm_provider=self._route):
             return False
         unsupported_models: Final = ["gemini-2.5-pro-preview-06-05"]
         if model in unsupported_models:
@@ -1346,7 +1350,9 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
         if self._supports_penalty_parameters(model):
             supported_params.extend(["frequency_penalty", "presence_penalty"])
 
-        if supports_reasoning(model) or self._is_gemini_3_or_newer(model):
+        if supports_reasoning(model) or gemini_row_flag(
+            model, "gemini_uses_thinking_level", custom_llm_provider=self._route
+        ):
             supported_params.append("reasoning_effort")
             supported_params.append("thinking")
 
@@ -1674,7 +1680,7 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
     ) -> list[Tools]:  # mutable-ok: mirrors override contract
         return with_pins_that_fit(
             partial(
-                self._build_function_tools,
+                self._build_function_tools_that_fit,
                 value,
                 optional_params,
                 send_integer_enums,
@@ -1685,57 +1691,10 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
             has_const(cast(JsonValue, value)),  # cast-ok: tools are JSON request data
         )
 
-    @staticmethod
-    def _openai_function_for_vertex(
-        tool: Mapping[str, object],
-        has_parameters_json_schema: bool,
-        send_integer_enums: bool,
-        pin_consts: bool,
-    ) -> ChatCompletionToolParamFunctionChunk | None:
-        if (nested := as_str_mapping(tool.get("function"))) is not None:
-            function = cast(ChatCompletionToolParamFunctionChunk, dict(nested))  # cast-ok: chat tool function payload
-            parameters = function.get("parameters")
-            if not has_parameters_json_schema and isinstance(parameters, dict):
-                function["parameters"] = build_vertex_schema(
-                    parameters, send_integer_enums=send_integer_enums, pin_consts=pin_consts
-                )
-            return function
-        if "name" in tool:
-            return cast(ChatCompletionToolParamFunctionChunk, dict(tool))  # cast-ok: legacy function payload
-        return None
-
-    @staticmethod
-    def _vertex_function_declaration(
-        function: ChatCompletionToolParamFunctionChunk, parameters_json_schema: Mapping[str, JsonValue] | None
-    ) -> FunctionDeclaration:
-        declaration: Final = (
-            FunctionDeclaration(name=function["name"])
-            if parameters_json_schema is None
-            else FunctionDeclaration(name=function["name"], parametersJsonSchema=parameters_json_schema)
-        )
-        description: Final = function.get("description")
-        if description is not None:
-            declaration["description"] = description
-        if parameters_json_schema is None and (parameters := function.get("parameters")) is not None:
-            declaration["parameters"] = {"type": "object"} if parameters == "" else parameters
-        return declaration
-
-    @staticmethod
-    def _vertex_tool_shape(tool: dict[str, object]) -> dict[str, object]:  # mutable-ok: tools are JSON dicts
-        tool_type: Final = tool.get("type")
-        if tool_type == "computer_use":
-            return {VertexToolName.COMPUTER_USE.value: {k: v for k, v in tool.items() if k != "type"}}
-        if tool_type in ("web_search", "web_search_preview"):
-            verbose_logger.info("Gemini: Transforming OpenAI-style '%s' tool to googleSearch", tool_type)
-            return {VertexToolName.GOOGLE_SEARCH.value: {}}
-        if "type" in tool:
-            return {k: tool[k] for k in tool if k != "type"}
-        return tool
-
-    def _build_function_tools(
+    def _build_function_tools_that_fit(
         self,
-        value: list[dict[str, object]],
-        optional_params: dict,
+        value: Sequence[Mapping[str, object]],
+        optional_params: dict[str, object],  # mutable-ok: _build_function_tools adds toolConfig to it
         send_integer_enums: bool = False,
         pin_consts: bool = True,
         allow_parameters_json_schema: bool = True,
@@ -1743,6 +1702,32 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
         tool_choice: object = None,
         keep_search_tools_with_functions: bool = False,
     ) -> list[Tools]:
+        return with_merges_that_fit(
+            lambda may_copy_enums: self._build_function_tools(
+                value,
+                optional_params,
+                send_integer_enums,
+                pin_consts,
+                allow_parameters_json_schema,
+                outside_declarations,
+                tool_choice,
+                keep_search_tools_with_functions,
+                may_copy_enums,
+            )
+        )
+
+    def _build_function_tools(  # noqa: C901 - Vertex supports several independent tool forms
+        self,
+        value: Sequence[Mapping[str, object]],
+        optional_params: dict,
+        send_integer_enums: bool = False,
+        pin_consts: bool = True,
+        allow_parameters_json_schema: bool = True,
+        outside_declarations: JsonValue = None,
+        tool_choice: object = None,
+        keep_search_tools_with_functions: bool = False,
+        may_copy_enums: bool = True,
+    ) -> tuple[list[Tools], AnyOfMergeBudget]:
         """
         Map OpenAI-style tools/functions to Vertex AI format.
 
@@ -1753,9 +1738,13 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
             pin_consts: Whether to send each scalar `const` as a one-value enum
             allow_parameters_json_schema: Whether a tool whose parameters root Vertex cannot take as `parameters`
                 goes as `parametersJsonSchema`
+            outside_declarations: Additional function declarations to inline into the tool list
+            tool_choice: Requested tool selection mode
+            keep_search_tools_with_functions: Whether search tools remain alongside function declarations
+            may_copy_enums: Whether an `anyOf` merge may add enum values to the request
 
         Returns:
-            List of mapped tools in Vertex AI format
+            List of mapped tools in Vertex AI format, and the merge budget the tools left
 
         Side effects:
             May add 'toolConfig' with 'retrievalConfig' to optional_params if
@@ -1783,25 +1772,58 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
         remove_strict_from_schema(schema_value)
 
         inlined_tools: Final = _with_namespace_members_inlined(schema_value, outside_declarations)
+        merge_budget = AnyOfMergeBudget(  # rebind-ok: the request's tools share one merge budget
+            may_copy_enums=may_copy_enums
+        )
         for index, parameters_json_schema in enumerate(parameters_json_schemas):
             tool = cast(list[dict], inlined_tools)[index]  # cast-ok: a deep copy keeps the caller's tool shape
-            openai_function_object = self._openai_function_for_vertex(
-                tool, parameters_json_schema is not None, send_integer_enums, pin_consts
-            )
+            openai_function_object: ChatCompletionToolParamFunctionChunk | None = None
+            if "function" in tool:  # tools list
+                _openai_function_object = ChatCompletionToolParamFunctionChunk(**tool["function"])
 
-            tool = self._vertex_tool_shape(tool)
-            tool_name: Final[str] = next(iter(tool)) if len(tool) == 1 else ""
-            if tool_name in ("codeExecution", VertexToolName.CODE_EXECUTION.value):
+                _openai_parameters = _openai_function_object.get("parameters")
+                if parameters_json_schema is None and isinstance(_openai_parameters, dict):
+                    built_parameters, merge_budget = build_vertex_schema_within(
+                        _openai_parameters,
+                        merge_budget,
+                        send_integer_enums=send_integer_enums,
+                        pin_consts=pin_consts,
+                    )
+                    _openai_function_object["parameters"] = built_parameters
+
+                openai_function_object = _openai_function_object
+
+            elif "name" in tool:  # functions list
+                openai_function_object = ChatCompletionToolParamFunctionChunk(**tool)
+
+            if "type" in tool and tool["type"] == "computer_use":
+                computer_use_config = {k: v for k, v in tool.items() if k != "type"}
+                tool = {VertexToolName.COMPUTER_USE.value: computer_use_config}
+            # Handle OpenAI-style web_search and web_search_preview tools
+            # Transform them to Gemini's googleSearch tool
+            elif "type" in tool and tool["type"] in (
+                "web_search",
+                "web_search_preview",
+            ):
+                verbose_logger.info("Gemini: Transforming OpenAI-style '%s' tool to googleSearch", tool["type"])
+                tool = {VertexToolName.GOOGLE_SEARCH.value: {}}
+            # Handle tools with 'type' field (OpenAI spec compliance) Ignore this field -> https://github.com/BerriAI/litellm/issues/14644#issuecomment-3342061838
+            elif "type" in tool:
+                tool = {k: tool[k] for k in tool if k != "type"}
+            tool_name = next(iter(tool)) if len(tool) == 1 else None
+            if tool_name and (
+                tool_name in {"codeExecution", VertexToolName.CODE_EXECUTION.value}
+            ):  # code_execution maintained for backwards compatibility
                 code_execution = self.get_tool_value(tool, "codeExecution")
-            elif tool_name in (VertexToolName.GOOGLE_SEARCH.value, "google_search"):
+            elif tool_name and (tool_name in {VertexToolName.GOOGLE_SEARCH.value, "google_search"}):
                 googleSearch = self.get_tool_value(tool, tool_name)
-            elif tool_name in (VertexToolName.GOOGLE_SEARCH_RETRIEVAL.value, "google_search_retrieval"):
+            elif tool_name and (tool_name in {VertexToolName.GOOGLE_SEARCH_RETRIEVAL.value, "google_search_retrieval"}):
                 googleSearchRetrieval = self.get_tool_value(tool, tool_name)
-            elif tool_name in (VertexToolName.ENTERPRISE_WEB_SEARCH.value, "enterprise_web_search"):
+            elif tool_name and (tool_name in {VertexToolName.ENTERPRISE_WEB_SEARCH.value, "enterprise_web_search"}):
                 enterpriseWebSearch = self.get_tool_value(tool, tool_name)
-            elif tool_name in (VertexToolName.URL_CONTEXT.value, "urlContext"):
+            elif tool_name and (tool_name in {VertexToolName.URL_CONTEXT.value, "urlContext"}):
                 urlContext = self.get_tool_value(tool, tool_name)
-            elif tool_name in (VertexToolName.GOOGLE_MAPS.value, "google_maps"):
+            elif tool_name and (tool_name in {VertexToolName.GOOGLE_MAPS.value, "google_maps"}):
                 google_maps_value = self.get_tool_value(tool, VertexToolName.GOOGLE_MAPS.value)
 
                 # Extract and transform location configuration for toolConfig
@@ -1810,7 +1832,7 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
                         googleMaps,
                         google_maps_retrieval_config,
                     ) = self._extract_google_maps_retrieval_config(google_maps_config=google_maps_value)
-            elif tool_name in (VertexToolName.COMPUTER_USE.value, "computer_use"):
+            elif tool_name and (tool_name in {VertexToolName.COMPUTER_USE.value, "computer_use"}):
                 computer_use_value = self.get_tool_value(tool, VertexToolName.COMPUTER_USE.value)
 
                 # Transform Computer Use configuration to Gemini API format
@@ -1820,9 +1842,24 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
                     # Empty config - Gemini will use defaults
                     computerUse = {}
             elif openai_function_object is not None:
-                gtool_func_declarations.append(
-                    self._vertex_function_declaration(openai_function_object, parameters_json_schema)
+                gtool_func_declaration = (
+                    FunctionDeclaration(name=openai_function_object["name"])
+                    if parameters_json_schema is None
+                    else FunctionDeclaration(
+                        name=openai_function_object["name"], parametersJsonSchema=parameters_json_schema
+                    )
                 )
+                _description = openai_function_object.get("description", None)
+                _parameters = openai_function_object.get("parameters", None)
+                if isinstance(_parameters, str) and len(_parameters) == 0:
+                    _parameters = {
+                        "type": "object",
+                    }
+                if _description is not None:
+                    gtool_func_declaration["description"] = _description
+                if _parameters is not None and parameters_json_schema is None:
+                    gtool_func_declaration["parameters"] = _parameters
+                gtool_func_declarations.append(gtool_func_declaration)
             else:
                 # assume it's a provider-specific param
                 verbose_logger.warning(
@@ -1855,17 +1892,34 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
             _tools_list.append(func_tool)
 
         # Each special tool type must be in its own Tool object
-        _tools_list.extend(
-            self._special_vertex_tools(
-                googleSearch,
-                googleSearchRetrieval,
-                enterpriseWebSearch,
-                code_execution,
-                urlContext,
-                googleMaps,
-                computerUse,
-            )
-        )
+        if googleSearch is not None:
+            search_tool: Final = Tools()
+            search_tool[VertexToolName.GOOGLE_SEARCH.value] = googleSearch
+            _tools_list.append(search_tool)
+        if googleSearchRetrieval is not None:
+            retrieval_tool: Final = Tools()
+            retrieval_tool[VertexToolName.GOOGLE_SEARCH_RETRIEVAL.value] = googleSearchRetrieval
+            _tools_list.append(retrieval_tool)
+        if enterpriseWebSearch is not None:
+            enterprise_tool: Final = Tools()
+            enterprise_tool[VertexToolName.ENTERPRISE_WEB_SEARCH.value] = enterpriseWebSearch
+            _tools_list.append(enterprise_tool)
+        if code_execution is not None:
+            code_tool: Final = Tools()
+            code_tool[VertexToolName.CODE_EXECUTION.value] = code_execution
+            _tools_list.append(code_tool)
+        if urlContext is not None:
+            url_tool: Final = Tools()
+            url_tool[VertexToolName.URL_CONTEXT.value] = urlContext
+            _tools_list.append(url_tool)
+        if googleMaps is not None:
+            maps_tool: Final = Tools()
+            maps_tool[VertexToolName.GOOGLE_MAPS.value] = googleMaps
+            _tools_list.append(maps_tool)
+        if computerUse is not None:
+            computer_tool: Final = Tools()
+            computer_tool[VertexToolName.COMPUTER_USE.value] = computerUse
+            _tools_list.append(computer_tool)
 
         # Add retrieval config to toolConfig if googleMaps has location data
         if google_maps_retrieval_config is not None:
@@ -1873,32 +1927,7 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
                 optional_params["toolConfig"] = {}
             optional_params["toolConfig"]["retrievalConfig"] = google_maps_retrieval_config
 
-        return _tools_list
-
-    @staticmethod
-    def _special_vertex_tools(
-        google_search: Mapping[str, object] | None,
-        google_search_retrieval: Mapping[str, object] | None,
-        enterprise_web_search: Mapping[str, object] | None,
-        code_execution: Mapping[str, object] | None,
-        url_context: Mapping[str, object] | None,
-        google_maps: Mapping[str, object] | None,
-        computer_use: Mapping[str, object] | None,
-    ) -> tuple[Tools, ...]:
-        entries: Final = (
-            (VertexToolName.GOOGLE_SEARCH.value, google_search),
-            (VertexToolName.GOOGLE_SEARCH_RETRIEVAL.value, google_search_retrieval),
-            (VertexToolName.ENTERPRISE_WEB_SEARCH.value, enterprise_web_search),
-            (VertexToolName.CODE_EXECUTION.value, code_execution),
-            (VertexToolName.URL_CONTEXT.value, url_context),
-            (VertexToolName.GOOGLE_MAPS.value, google_maps),
-            (VertexToolName.COMPUTER_USE.value, computer_use),
-        )
-        return tuple(
-            cast(Tools, {name: config})  # cast-ok: names are Vertex tool keys
-            for name, config in entries
-            if config is not None
-        )
+        return _tools_list, merge_budget
 
     def map_function(
         self,
@@ -1915,25 +1944,12 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
         send_integer_enums: bool = False,
         pin_consts: bool = True,
     ) -> Mapping[str, object]:
-        old_schema = deepcopy(value)
-        if isinstance(old_schema, list):
-            for item in old_schema:
-                if isinstance(item, dict):
-                    item = build_vertex_schema(
-                        parameters=item,
-                        add_property_ordering=True,
-                        send_integer_enums=send_integer_enums,
-                        pin_consts=pin_consts,
-                    )
-
-        elif isinstance(old_schema, dict):
-            old_schema = build_vertex_schema(
-                parameters=old_schema,
-                add_property_ordering=True,
-                send_integer_enums=send_integer_enums,
-                pin_consts=pin_consts,
-            )
-        return old_schema
+        return build_vertex_schema(
+            parameters=value,
+            add_property_ordering=True,
+            send_integer_enums=send_integer_enums,
+            pin_consts=pin_consts,
+        )
 
     def apply_response_schema_transformation(
         self,
@@ -1950,7 +1966,7 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
         # Automatically use responseJsonSchema for Gemini 2.0+ models
         # responseJsonSchema uses standard JSON Schema format and supports additionalProperties
         # For older models (Gemini 1.5), fall back to responseSchema (OpenAPI format)
-        use_json_schema: Final = supports_response_json_schema(model)
+        use_json_schema: Final = supports_response_json_schema(model, self._route)
 
         if not use_json_schema:
             # For responseSchema, remove 'additionalProperties' (not supported)
@@ -1990,7 +2006,8 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
                 # - Requires propertyOrdering
                 optional_params["response_schema"] = with_enums_that_fit(
                     partial(self._map_response_schema, schema),
-                    allow_integer_enums and self._is_gemini_3_or_newer(model),
+                    allow_integer_enums
+                    and gemini_row_flag(model, "gemini_supports_integer_enums", custom_llm_provider=self._route),
                     pin_consts and has_const(cast(JsonValue, schema)),  # cast-ok: response schemas are JSON
                 )
 
@@ -2015,9 +2032,11 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
                 return None
 
     @staticmethod
-    def _map_reasoning_effort(effort: str, model: str, reasoning_effort: object) -> GeminiThinkingConfig:
+    def _map_reasoning_effort(
+        effort: str, model: str, reasoning_effort: object, custom_llm_provider: str | None = None
+    ) -> GeminiThinkingConfig:
         include_thoughts: Final = VertexGeminiConfig._include_thoughts_requested_by_reasoning_effort(reasoning_effort)
-        if VertexGeminiConfig._is_gemini_3_or_newer(model):
+        if gemini_row_flag(model, "gemini_uses_thinking_level", custom_llm_provider=custom_llm_provider):
             return VertexGeminiConfig._map_reasoning_effort_to_thinking_level(effort, model, include_thoughts)
         return VertexGeminiConfig._map_reasoning_effort_to_thinking_budget(effort, model, include_thoughts)
 
@@ -2085,9 +2104,9 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
         )
 
     @staticmethod
-    def _supports_xhigh_thinking_level(model: str) -> bool:
-        return any(
-            supports_factory(model=model, custom_llm_provider=provider, key="supports_xhigh_reasoning_effort")
+    def _supports_opt_in_thinking_level(model: str | None, level: Literal["xhigh", "max"]) -> bool:
+        return bool(model) and any(
+            supports_factory(model=model, custom_llm_provider=provider, key=f"supports_{level}_reasoning_effort")
             for provider in ("gemini", "vertex_ai")
         )
 
@@ -2119,8 +2138,10 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
             return {"thinkingLevel": "medium", "includeThoughts": sends_thoughts}
         elif reasoning_effort == "high":
             return {"thinkingLevel": "high", "includeThoughts": sends_thoughts}
-        elif reasoning_effort == "xhigh" and model and VertexGeminiConfig._supports_xhigh_thinking_level(model):
+        elif reasoning_effort == "xhigh" and VertexGeminiConfig._supports_opt_in_thinking_level(model, "xhigh"):
             return {"thinkingLevel": "xhigh", "includeThoughts": sends_thoughts}
+        elif reasoning_effort == "max" and VertexGeminiConfig._supports_opt_in_thinking_level(model, "max"):
+            return {"thinkingLevel": "max", "includeThoughts": sends_thoughts}
         elif reasoning_effort in ("disable", "none"):
             return {
                 "thinkingLevel": "minimal" if supports_minimal else "low",
@@ -2182,6 +2203,7 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
     def _map_thinking_param(
         thinking_param: AnthropicThinkingParam,
         model: str | None = None,
+        custom_llm_provider: str | None = None,
     ) -> GeminiThinkingConfig:
         thinking_enabled: Final = thinking_param.get("type") == "enabled"
         thinking_budget: Final = thinking_param.get("budget_tokens")
@@ -2191,7 +2213,7 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
         params: Final[GeminiThinkingConfig] = {}
 
         # For Gemini 3+ models, use thinkingLevel instead of thinkingBudget
-        if model and VertexGeminiConfig._is_gemini_3_or_newer(model):
+        if model and gemini_row_flag(model, "gemini_uses_thinking_level", custom_llm_provider=custom_llm_provider):
             if thinking_enabled:
                 if thinking_budget == 0:
                     params["includeThoughts"] = False
@@ -2403,7 +2425,7 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
         keep_search_tools_with_functions: bool,
     ) -> Callable[[bool, bool], Sequence[Tools]]:
         return partial(
-            self._build_function_tools,
+            self._build_function_tools_that_fit,
             cast(list[dict], request_params[param]),  # cast-ok: the caller checked it is a non-empty tools list
             optional_params,
             allow_parameters_json_schema=allow_parameters_json_schema,
@@ -2444,7 +2466,8 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
                     allow_parameters_json_schema,
                     keep_search_tools_with_functions=keep_search_tools_with_functions,
                 ),
-                allow_integer_enums and self._is_gemini_3_or_newer(model),
+                allow_integer_enums
+                and gemini_row_flag(model, "gemini_supports_integer_enums", custom_llm_provider=self._route),
                 has_const(cast(JsonValue, request_params[param])),  # cast-ok: tools are JSON request data
             )
             for param in tool_params
@@ -2568,7 +2591,8 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
                         allow_parameters_json_schema,
                         keep_search_tools_with_functions=keeps_search_tools_with_functions,
                     ),
-                    allow_integer_enums and self._is_gemini_3_or_newer(model),
+                    allow_integer_enums
+                    and gemini_row_flag(model, "gemini_supports_integer_enums", custom_llm_provider=self._route),
                     pins_fit and has_const(cast(JsonValue, value)),  # cast-ok: tools are JSON request data
                 )
                 optional_params = self._add_tools_to_optional_params(optional_params, list(mapped_tools))
@@ -2609,7 +2633,10 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
                     )
                     optional_params["thinkingConfig"] = self._without_undeclared_thinking_level(
                         VertexGeminiConfig._map_reasoning_effort(
-                            effort=effort_value, model=model, reasoning_effort=value
+                            effort=effort_value,
+                            model=model,
+                            reasoning_effort=value,
+                            custom_llm_provider=self._route,
                         ),
                         model=model,
                         drop_params=drop_params,
@@ -2625,6 +2652,7 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
                 optional_params["thinkingConfig"] = VertexGeminiConfig._map_thinking_param(
                     cast(AnthropicThinkingParam, value),
                     model=model,
+                    custom_llm_provider=self._route,
                 )
             elif param == "modalities" and isinstance(value, list):
                 response_modalities = self.map_response_modalities(value)
@@ -2907,10 +2935,12 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
                     merged["response_thought_signature"] = resp["thought_signature"]
             invocations.append(merged)
 
-        # Any orphan responses (shouldn't happen, but be safe)
-        for resp_id, resp_entry in tool_responses_by_id.items():
-            if "thought_signature" in resp_entry:
-                resp_entry["response_thought_signature"] = resp_entry["thought_signature"]
+        # A streamed toolResponse arrives in a later chunk than its toolCall, and its signature
+        # must not overwrite the call's when the chunks are joined by id.
+        for resp_entry in tool_responses_by_id.values():
+            signature = resp_entry.pop("thought_signature", None)
+            if signature is not None:
+                resp_entry["response_thought_signature"] = signature
             invocations.append(resp_entry)
 
         return invocations if invocations else None
@@ -5232,6 +5262,18 @@ class ModelResponseIterator:
         if "usageMetadata" not in processed_chunk:
             return None
 
+        usage_metadata: Final = processed_chunk["usageMetadata"]
+        traffic_type: Final = usage_metadata.get("trafficType")
+        if traffic_type:
+            model_response.hidden_params.setdefault("provider_specific_fields", {})["traffic_type"] = traffic_type
+
+        service_tier: Final = _response_service_tier(self.response_headers.get("x-gemini-service-tier"), traffic_type)
+        if service_tier:
+            setattr(model_response, "service_tier", service_tier)
+
+        if usage_metadata.keys().isdisjoint(UsageMetadata.__optional_keys__):
+            return None
+
         usage: Final = VertexGeminiConfig.calculate_usage(
             completion_response=processed_chunk,
             cache_creation_tokens=_cache_creation_tokens(self.logging_obj),
@@ -5240,14 +5282,6 @@ class ModelResponseIterator:
         VertexGeminiConfig.set_grounding_usage_counters(
             usage, self._grounding_through_this_hop(grounding_metadata), self._search_tool_call_queries
         )
-
-        traffic_type: Final = processed_chunk.get("usageMetadata", {}).get("trafficType")
-        if traffic_type:
-            model_response.hidden_params.setdefault("provider_specific_fields", {})["traffic_type"] = traffic_type
-
-        service_tier: Final = _response_service_tier(self.response_headers.get("x-gemini-service-tier"), traffic_type)
-        if service_tier:
-            setattr(model_response, "service_tier", service_tier)
 
         return usage
 
@@ -5610,6 +5644,8 @@ class ModelResponseIterator:
                 return self.chunk_parser(chunk=decoded)
 
     def _common_chunk_parsing_logic(self, chunk: str) -> Optional["ModelResponseStream"]:
+        if chunk.startswith(":") and not self._json_buffer:
+            return None
         try:
             chunk = litellm.CustomStreamWrapper.strip_sse_data_from_chunk(chunk) or ""
             if len(chunk) > 0:
