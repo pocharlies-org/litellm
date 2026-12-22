@@ -164,12 +164,12 @@ def _drive_success(reader, callback_settings_attributes=None, **call_overrides):
     logger = _logger(reader, enable_metrics=True)
     previous = litellm.callback_settings
     if callback_settings_attributes is not None:
-        litellm.callback_settings = {"otel": {"attributes": callback_settings_attributes}}
+        litellm.callback_settings = {"otel": {"attributes": callback_settings_attributes}}  # test-quality-ok: helper restores process-wide setting
     try:
         kwargs, response_obj, start, end = _build_call(**call_overrides)
         asyncio.run(logger.async_log_success_event(kwargs, response_obj, start, end))
     finally:
-        litellm.callback_settings = previous
+        litellm.callback_settings = previous  # test-quality-ok: restore process-wide setting
     return _metrics_by_name(reader)
 
 

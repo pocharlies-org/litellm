@@ -313,9 +313,9 @@ class SQSLogger(CustomBatchLogger, BaseAWSLLM):
         if self.app_crypto:
             aad_bytes: Final = self.sqs_app_encryption_aad.encode("utf-8") if self.sqs_app_encryption_aad else None
             encrypted: Final = self.app_crypto.encrypt_json(json_data, aad=aad_bytes)
-            json_string = json.dumps({"__encrypted__": True, "payload": encrypted})
+            json_string = json.dumps({"__encrypted__": True, "payload": encrypted})  # rebind-ok: encryption changes the serialized payload branch
         else:
-            json_string = safe_dumps(payload)
+            json_string = safe_dumps(payload)  # rebind-ok: encryption changes the serialized payload branch
 
         body: Final = f"Action={SQS_SEND_MESSAGE_ACTION}&Version={SQS_API_VERSION}&MessageBody=" + quote(
             json_string, safe=""
