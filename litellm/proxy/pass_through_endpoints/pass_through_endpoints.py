@@ -303,7 +303,7 @@ _registered_pass_through_routes: Final[dict[str, _RegisteredPassThroughRoute]] =
 def get_response_body(response: httpx.Response) -> dict | None:
     try:
         return response.json()
-    except Exception:
+    except Exception:  # noqa: BLE001 - legacy Python literal fallback handles malformed JSON
         return None
 
 

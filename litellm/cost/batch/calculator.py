@@ -100,7 +100,7 @@ def batch_cost_calculator(
     if model_info is None:
         try:
             model_info = litellm.get_model_info(model=model, custom_llm_provider=custom_llm_provider)
-        except Exception:
+        except Exception:  # noqa: BLE001 - optional model metadata lookup must not fail billing
             model_info = None
     elif not any(
         model_info.get(k) is not None
@@ -116,7 +116,7 @@ def batch_cost_calculator(
             global_info: Final = litellm.get_model_info(model=model, custom_llm_provider=custom_llm_provider)
             if global_info:
                 model_info = effective_deployment_pricing(global_info, deployment_info)
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - optional pricing enrichment is best effort
             pass
 
     if not model_info:

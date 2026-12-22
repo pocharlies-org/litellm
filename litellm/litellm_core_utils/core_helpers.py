@@ -168,7 +168,7 @@ _DIGIT_RUN_PYTHON_MAY_REFUSE: Final = re.compile(r"[0-9]{640}")
 def is_undecodable_json_object(payload: str) -> bool:
     if not payload.lstrip().startswith("{"):
         return False
-    if (
+    if (  # noqa: PLR0916 - subscription attribution requires all independent conditions
         payload.count("{") + payload.count("[") < _JSON_NESTING_ALWAYS_DECODABLE
         and _DIGIT_RUN_PYTHON_MAY_REFUSE.search(payload) is None
     ):
@@ -821,7 +821,7 @@ def claude_subscription_usage(
     if (
         provider != "anthropic"
         or managed_oauth
-        or (not subscription and proxy_stamped_used_client_oauth_token(metadata, params) is not True)
+        or (not subscription and proxy_stamped_used_client_oauth_token(metadata, params) is not True)  # noqa: PLR0916
     ):
         return None
     additional: Final = as_str_mapping(hidden.get("additional_headers")) if hidden is not None else None

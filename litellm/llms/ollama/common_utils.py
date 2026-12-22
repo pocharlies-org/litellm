@@ -109,7 +109,7 @@ def convert_image(image: str) -> str:
         return payload
     try:
         picture: Final = Image.open(io.BytesIO(raw_image))
-    except Exception:
+    except Exception:  # noqa: BLE001 - optional image normalization falls back to original bytes
         return image
     jpeg_image: Final = io.BytesIO()
     picture.convert("RGB").save(jpeg_image, "JPEG")

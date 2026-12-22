@@ -2874,7 +2874,7 @@ class MCPServerManager:
                 server, needed_endpoint=needed_endpoint, _retry_stale=False
             )
         current: Final = self._registered_server(server)
-        if (
+        if (  # noqa: PLR0916, PLR1714 - auth preconditions are intentionally explicit
             not oauth_endpoints_unresolved(current, include_client_metadata=False)
             or current.is_client_forwarded_token
             or (needed_endpoint is not None and needed_endpoint(current))
@@ -2916,8 +2916,7 @@ class MCPServerManager:
             return
         if (
             server.auth_type
-            and server.auth_type != MCPAuth.none
-            and server.auth_type != MCPAuth.aws_sigv4
+            and server.auth_type not in {MCPAuth.none, MCPAuth.aws_sigv4}
             and not server.authentication_token
         ):
             return

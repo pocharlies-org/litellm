@@ -94,7 +94,7 @@ def _plain_datetime(value: datetime.datetime) -> object:
         return value
     try:
         offset: Final = value.utcoffset()
-    except Exception:
+    except Exception:  # noqa: BLE001 - custom datetime objects may reject utc offset probing
         return _NON_PLAIN
     if type(offset) is not datetime.timedelta:
         return _NON_PLAIN

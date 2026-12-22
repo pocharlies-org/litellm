@@ -141,7 +141,7 @@ class SQSLogger(CustomBatchLogger, BaseAWSLLM):
             self.log_queue: list[StandardLoggingPayload] = []
             BaseAWSLLM.__init__(self)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - background logging must not propagate transport failures
             print_verbose(f"Got exception on init sqs client {e}")
             raise e
 

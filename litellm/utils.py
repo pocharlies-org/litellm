@@ -423,7 +423,7 @@ if TYPE_CHECKING:
         get_litellm_params,
     )
     from litellm.litellm_core_utils.get_llm_provider_logic import (
-        is_non_openai_azure_model,
+        is_non_openai_azure_model,  # noqa: F401 - lazy import typing stub
     )
     from litellm.litellm_core_utils.get_retry_from_policy import (
         get_num_retries_from_retry_policy,
