@@ -162,14 +162,14 @@ def _drive_success(reader, callback_settings_attributes=None, **call_overrides):
     """Construct a metrics-on logger, optionally populate callback_settings AFTER
     construction (mirroring the proxy ordering), run the real success hook."""
     logger = _logger(reader, enable_metrics=True)
-    previous = litellm.callback_settings
+    monkeypatch = pytest.MonkeyPatch()
     if callback_settings_attributes is not None:
-        litellm.callback_settings = {"otel": {"attributes": callback_settings_attributes}}  # test-quality-ok: helper restores process-wide setting
+        monkeypatch.setattr(litellm, "callback_settings", {"otel": {"attributes": callback_settings_attributes}})
     try:
         kwargs, response_obj, start, end = _build_call(**call_overrides)
         asyncio.run(logger.async_log_success_event(kwargs, response_obj, start, end))
     finally:
-        litellm.callback_settings = previous  # test-quality-ok: restore process-wide setting
+        monkeypatch.undo()
     return _metrics_by_name(reader)
 
 
@@ -868,14 +868,14 @@ def _build_failure(
 
 def _drive_failure(reader, callback_settings_attributes=None, **failure_kwargs):
     logger = _logger(reader, enable_metrics=True)
-    previous = litellm.callback_settings
+    monkeypatch = pytest.MonkeyPatch()
     if callback_settings_attributes is not None:
-        litellm.callback_settings = {"otel": {"attributes": callback_settings_attributes}}
+        monkeypatch.setattr(litellm, "callback_settings", {"otel": {"attributes": callback_settings_attributes}})
     try:
         kwargs, start, end = _build_failure(**failure_kwargs)
         asyncio.run(logger.async_log_failure_event(kwargs, None, start, end))
     finally:
-        litellm.callback_settings = previous
+        monkeypatch.undo()
     return _metrics_by_name(reader)
 
 
