@@ -63,6 +63,7 @@ class GateAdapter:
     base_counts: Callable[[str], Counts]
     caps: Counts = NO_CAPS
     preflight: Callable[[], None] = lambda: None
+    byte_anchored: bool = False
 
 
 def _relative(raw: str, root: Path) -> str | None:
@@ -150,18 +151,24 @@ def basedpyright_diagnostics(payload: str, root: Path, uncoded: str) -> tuple[Ra
 def basedpyright() -> GateAdapter:
     import type_check_gate as gate
 
+    def checker() -> Checker:
+        # Snapshot fingerprints changed from line anchors to file-byte anchors.
+        identity: Final = gate.checker_identity()
+        return Checker(identity.name, (*identity.fingerprints, "attribution-bytes-v1"))
+
     def tree(root: Path) -> tuple[RawDiagnostic, ...]:
         _copied(root, (gate.PYRIGHT_CONFIG,))
         return basedpyright_diagnostics(gate.run_basedpyright(root), root, gate.UNCODED)
 
     return GateAdapter(
         name="basedpyright",
-        checker=gate.checker_identity,
+        checker=checker,
         head=lambda: basedpyright_diagnostics(gate.run_basedpyright(), REPO_ROOT, gate.UNCODED),
         tree=tree,
         base_counts=gate.base_counts,
         caps=gate.ANY_CAPS,
         preflight=gate.ensure_typecheck_env,
+        byte_anchored=True,
     )
 
 
@@ -198,7 +205,8 @@ def detached_worktree(repo: Path, point: str) -> Iterator[Path]:
 def tree_snapshot(repo: Path, adapter: GateAdapter) -> Callable[[str], Snapshot]:
     def compute(point: str) -> Snapshot:
         with detached_worktree(repo, point) as worktree:
-            return anchored(adapter.tree(worktree), file_lines(worktree))
+            raw = adapter.tree(worktree)
+            return byte_anchored(raw, worktree) if adapter.byte_anchored else anchored(raw, file_lines(worktree))
 
     return compute
 
@@ -282,7 +290,9 @@ def run(
     adapter.preflight()
     git: Final = git_in(repo)
     head_raw: Final = adapter.head()
-    head_snapshot: Final = anchored(head_raw, file_lines(repo))
+    head_snapshot: Final = (
+        byte_anchored(head_raw, repo) if adapter.byte_anchored else anchored(head_raw, file_lines(repo))
+    )
     head_counts: Final = counts(head_snapshot)
     if not head_counts and adapter.name == "basedpyright":
         sys.stdout.write("FAIL: basedpyright produced no errors; refusing to certify a vacuous run\n")

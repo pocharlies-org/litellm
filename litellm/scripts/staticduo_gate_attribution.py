@@ -11,6 +11,7 @@ caller gets `Strict` and keeps the plain merge-base ceiling.
 from __future__ import annotations
 
 import json
+import hashlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -71,6 +72,23 @@ def anchored(raw: Iterable[RawDiagnostic], read_lines: Callable[[str], Sequence[
         )
 
     return MappingProxyType(Counter(Diagnostic(d.rule, d.path, anchor(d)) for d in raw))
+
+
+def byte_anchored(raw: Iterable[RawDiagnostic], root: Path) -> Snapshot:
+    """Anchor diagnostics to the bytes of their file, independent of line numbers.
+
+    basedpyright can move a diagnostic when its import/type graph changes even though
+    the source file is byte-identical.  A file digest lets attribution recognize that
+    case while still keeping diagnostics in modified files fork-owned.
+    """
+
+    def digest(path: str) -> str:
+        try:
+            return hashlib.sha256((root / path).read_bytes()).hexdigest()
+        except OSError:
+            return ""
+
+    return MappingProxyType(Counter(Diagnostic(d.rule, d.path, (digest(d.path), "", "")) for d in raw))
 
 
 def file_lines(root: Path) -> Callable[[str], Sequence[str]]:
