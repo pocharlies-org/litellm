@@ -14,6 +14,7 @@ from litellm._logging import verbose_logger
 from litellm.exceptions import AuthenticationError
 from litellm.litellm_core_utils.asyncify import asyncify
 from litellm.litellm_core_utils.core_helpers import drops_unsupported_params
+from litellm.litellm_core_utils.call_kwargs import optional_str
 from litellm.llms.anthropic import oauth_policy
 from litellm.llms.anthropic.count_tokens.handler import AnthropicCountTokensHandler
 from litellm.llms.anthropic.count_tokens.transformation import (
@@ -32,12 +33,6 @@ from litellm.types.utils import CountContextManagement, LlmProviders, TokenCount
 
 # Global handler instance - reuse across all token counting requests
 anthropic_count_tokens_handler: Final = AnthropicCountTokensHandler()
-
-
-def optional_str(value: object) -> str | None:
-    return value if isinstance(value, str) else None
-
-
 _COUNT_PARAMS: Final = TypeAdapter(Mapping[str, object])
 _COUNT_MESSAGES: Final = TypeAdapter(list[dict[str, JsonValue]])
 _COUNT_STRING: Final[TypeAdapter[str | None]] = TypeAdapter(str | None)
