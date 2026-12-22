@@ -1716,7 +1716,7 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
             )
         )
 
-    def _build_function_tools(
+    def _build_function_tools(  # noqa: C901 - Vertex supports several independent tool forms
         self,
         value: Sequence[Mapping[str, object]],
         optional_params: dict,
@@ -1778,14 +1778,12 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
             if "function" in tool:  # tools list
                 _openai_function_object = ChatCompletionToolParamFunctionChunk(**tool["function"])
 
-                if (
-                    parameters_json_schema is None
-                    and "parameters" in _openai_function_object
-                    and _openai_function_object["parameters"] is not None
-                    and isinstance(_openai_function_object["parameters"], dict)
-                ):  # OPENAI accepts JSON Schema, Google accepts OpenAPI schema.
+                _openai_parameters = _openai_function_object.get("parameters")
+                if parameters_json_schema is None and isinstance(  # noqa: PLR0916 - schema checks are independent
+                    _openai_parameters, dict
+                ):
                     built_parameters, merge_budget = build_vertex_schema_within(
-                        _openai_function_object["parameters"],
+                        _openai_parameters,
                         merge_budget,
                         send_integer_enums=send_integer_enums,
                         pin_consts=pin_consts,

@@ -121,7 +121,7 @@ from litellm.proxy.mcp_server.artifact_tools import (
     configured_artifacts_server,
     dispatch_artifact_tool,
 )
-from litellm.proxy.mcp_server.auth.user_api_key_auth_mcp import (  # noqa: F401  # legacy module exports
+from litellm.proxy.mcp_server.auth.user_api_key_auth_mcp import (  # legacy module exports
     MCPRequestHandler,
     MCPServerAccess,
     _is_mcp_admitted_user_subject,  # pyright: ignore[reportPrivateUsage,reportUnusedImport]  # backwards-compatible package export
@@ -165,7 +165,7 @@ from litellm.proxy.mcp_server.oauth2_token_cache import (
     MCPPerUserTokenCache,
     mcp_per_user_token_cache,
 )
-from litellm.proxy.mcp_server.oauth_utils import (  # noqa: F401  # legacy module exports
+from litellm.proxy.mcp_server.oauth_utils import (  # legacy module exports
     _redact_mcp_resource_url,  # pyright: ignore[reportPrivateUsage,reportUnusedImport]  # backwards-compatible package export
     admin_trusted_oauth_urls_from_info,
     canonicalize_url_identity,
@@ -2874,7 +2874,7 @@ class MCPServerManager:
                 server, needed_endpoint=needed_endpoint, _retry_stale=False
             )
         current: Final = self._registered_server(server)
-        if (  # noqa: PLR0916, PLR1714 - auth preconditions are intentionally explicit
+        if (
             not oauth_endpoints_unresolved(current, include_client_metadata=False)
             or current.is_client_forwarded_token
             or (needed_endpoint is not None and needed_endpoint(current))
