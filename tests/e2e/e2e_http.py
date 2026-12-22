@@ -20,6 +20,7 @@ from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from http.cookiejar import CookieJar
 from typing import Final, Generic, Literal, NewType, Protocol, TypeVar, cast
 
 import pytest
@@ -222,6 +223,74 @@ class SseResponse(Protocol):
     def text(self) -> str: ...
 
     def iter_lines(self) -> Iterator[bytes]: ...
+
+
+class MaintenanceResponse(Protocol):
+    @property
+    def status_code(self) -> int: ...
+
+    @property
+    def headers(self) -> Mapping[str, str]: ...
+
+    @property
+    def text(self) -> str: ...
+
+    def json(self) -> object: ...
+
+
+class MaintenanceSession(Protocol):
+    @property
+    def cookies(self) -> CookieJar: ...
+
+    def post(self, path: str, *, headers: Mapping[str, str] | None = None, json: Mapping[str, object] | None = None,
+             data: Mapping[str, str] | None = None, follow_redirects: bool = False, timeout: float) -> MaintenanceResponse: ...
+
+    def get(self, path: str, *, headers: Mapping[str, str] | None = None, params: Mapping[str, str] | None = None,
+            follow_redirects: bool = False, timeout: float) -> MaintenanceResponse: ...
+
+    def delete(self, path: str, *, headers: Mapping[str, str] | None = None, timeout: float) -> MaintenanceResponse: ...
+
+    def close(self) -> None: ...
+
+
+class RequestsMaintenanceSession:
+    def __init__(self, base_url: str) -> None:
+        self._client = requests.Session()
+        self._base_url = base_url.rstrip("/")
+
+    @property
+    def cookies(self) -> CookieJar:
+        return cast(CookieJar, self._client.cookies)
+
+    def _url(self, path: str) -> str:
+        return path if path.startswith("http") else f"{self._base_url}/{path.lstrip('/') }"
+
+    def post(self, path: str, *, headers: Mapping[str, str] | None = None, json: Mapping[str, object] | None = None,
+             data: Mapping[str, str] | None = None, follow_redirects: bool = False, timeout: float) -> MaintenanceResponse:
+        return self._client.post(self._url(path), headers=headers, json=json, data=data,
+                                 allow_redirects=follow_redirects, timeout=timeout)
+
+    def get(self, path: str, *, headers: Mapping[str, str] | None = None, params: Mapping[str, str] | None = None,
+            follow_redirects: bool = False, timeout: float) -> MaintenanceResponse:
+        return self._client.get(self._url(path), headers=headers, params=params,
+                                allow_redirects=follow_redirects, timeout=timeout)
+
+    def delete(self, path: str, *, headers: Mapping[str, str] | None = None, timeout: float) -> MaintenanceResponse:
+        return self._client.delete(self._url(path), headers=headers, timeout=timeout)
+
+    def close(self) -> None:
+        self._client.close()
+
+
+def maintenance_session_factory(base_url: str) -> Callable[[], MaintenanceSession]:
+    return lambda: RequestsMaintenanceSession(base_url)
+
+
+def get_status(url: str, timeout: float = 2.0) -> int | None:
+    try:
+        return requests.get(url, timeout=timeout).status_code
+    except requests.RequestException:
+        return None
 
 
 def _hdr(resp: SseResponse, name: str) -> str | None:

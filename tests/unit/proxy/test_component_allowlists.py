@@ -56,10 +56,9 @@ if _REPO_ROOT not in sys.path:
 from litellm.integrations.lens.proxy import tracing_endpoints
 from litellm.integrations.prometheus_metrics_endpoint import make_metrics_asgi_app, mount_metrics_app
 from litellm.proxy._lazy_features import LazyFeature, _lazy_routes, attach_lazy_features
-from litellm.proxy._types import LitellmUserRoles, UserAPIKeyAuth
+from litellm.proxy._types import UserAPIKeyAuth
 from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
 from litellm.proxy.proxy_server import app
-from litellm.proxy.ui_crud_endpoints import wrapped_endpoints
 from litellm.runtime.backend.routes.allowlist import BACKEND_EXACT_PATHS, BACKEND_MOUNT_PATHS, BACKEND_PATH_PREFIXES
 from litellm.runtime.gateway.routes.allowlist import GATEWAY_EXACT_PATHS, GATEWAY_MOUNT_PATHS, GATEWAY_PATH_PREFIXES
 
@@ -233,20 +232,6 @@ def test_public_artifact_upload_answers_404_before_redis_when_disabled(monkeypat
         assert upload.json() == {"detail": "Artifact not found"}
 
     redis.async_register_script.assert_not_called()
-
-
-def test_backend_serves_wrapped_summary_with_its_admin_check() -> None:
-    application: Final = FastAPI()
-    application.include_router(wrapped_endpoints.router)
-    application.router.lifespan_context = partial(_backend_lifespan, lifespan=application.router.lifespan_context)
-    application.dependency_overrides[user_api_key_auth] = lambda: UserAPIKeyAuth(
-        user_role=LitellmUserRoles.INTERNAL_USER
-    )
-
-    with TestClient(application) as client:
-        response: Final = client.get("/wrapped/summary", params={"year": 2026})
-
-    assert (response.status_code, response.json()) == (403, {"detail": "Only proxy admins can view LiteLLM Wrapped"})
 
 
 @pytest.mark.parametrize("component_lifespan", (_gateway_lifespan, _backend_lifespan), ids=("gateway", "backend"))

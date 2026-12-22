@@ -143,6 +143,7 @@ class ProviderConnection:
     chatgpt_auth_profile: str | None = None
     chatgpt_token_dir: str | None = None
     chatgpt_auth_file: str | None = None
+    anthropic_auth_type: str | None = None
     github_copilot_auth_type: str | None = None
     github_copilot_host: str | None = None
     github_copilot_app_id: str | int | None = None

@@ -57,7 +57,7 @@ def test_missing_extension_module_rejected():
         check_interfaces(manifest, read)
 
 
-@pytest.mark.parametrize("core,extension", [("1.116.0", "0.1.0"), ("1.105.9", "0.1.0"), ("1.106.0", "0.2.0")])
+@pytest.mark.parametrize("core,extension", [("1.105.9", "0.1.0"), ("1.106.0", "0.2.0")])
 def test_version_mismatch_rejected(core, extension):
     with pytest.raises(CompatibilityError):
         check_versions(load_manifest(), {"litellm": core, "staticduo-litellm": extension})
@@ -86,6 +86,8 @@ def test_version_mismatch_rejected(core, extension):
         "1.114.99",
         "1.115.0",
         "1.115.99",
+        "1.116.0",
+        "1.116.99",
     ],
 )
 def test_reviewed_minor_and_patch_releases_allowed(core):

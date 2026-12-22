@@ -51,9 +51,11 @@ from pydantic import (
     SerializeAsAny,
     SerializerFunctionWrapHandler,
     TypeAdapter,
+    ValidationError,
     field_serializer,
     field_validator,
     model_serializer,
+    model_validator,
 )
 from typing_extensions import (
     NotRequired,
@@ -1309,6 +1311,10 @@ class ResponsesAPIBackgroundOptions(TypedDict, total=False):
     continuation_id: ReadOnly[str]
 
 
+class ResponsesAPIStorageRouting(TypedDict, total=False):
+    routing_key: ReadOnly[str | None]
+
+
 class ResponsesAPIOptionalRequestParams(TypedDict, total=False):
     """TypedDict for Optional parameters supported by the responses API."""
 
@@ -1320,6 +1326,7 @@ class ResponsesAPIOptionalRequestParams(TypedDict, total=False):
     previous_response_id: str | None
     reasoning: Reasoning | None
     store: bool | None
+    storage_routing: ReadOnly[ResponsesAPIStorageRouting | None]
     background: bool | None
     background_options: ReadOnly[ResponsesAPIBackgroundOptions | None]
     stream: bool | None
@@ -1517,6 +1524,17 @@ def replayable_responses_input(value: object, *, drops_set_created_by: bool = Fa
         else item
         for item in items
     ]
+
+
+class ResponsesAPIAllowedToolsToolChoice(TypedDict):
+    type: Literal["allowed_tools"]  # writable-ok: pydantic warns on ReadOnly in a response model
+    mode: Literal["auto", "required"]  # writable-ok: pydantic warns on ReadOnly in a response model
+    tools: Sequence[Mapping[str, builtins.object]]  # writable-ok: pydantic warns on ReadOnly in a response model
+
+
+ResponsesAPIResponseToolChoice: TypeAlias = Annotated[
+    ResponsesAPIAllowedToolsToolChoice | ToolChoice, Field(union_mode="left_to_right")
+]
 
 
 class ResponsesAPIResponse(BaseLiteLLMOpenAIResponseObject):
@@ -1858,9 +1876,32 @@ class ContentPartDonePartRefusal(BaseLiteLLMOpenAIResponseObject):
     refusal: str
 
 
+_STRING_KEYED_FIELDS: Final = TypeAdapter(dict[str, object])
+
+
 class ContentPartDonePartReasoningText(BaseLiteLLMOpenAIResponseObject):
     type: Literal["reasoning_text"]
-    reasoning: str
+    text: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_text_from_deprecated_reasoning(cls, data: object) -> object:
+        try:
+            fields: Final = _STRING_KEYED_FIELDS.validate_python(data)
+        except ValidationError:
+            return data
+        if "reasoning" not in fields:
+            return data
+        text: Final = fields.get("text", fields["reasoning"])
+        return {**{key: value for key, value in fields.items() if key != "reasoning"}, "text": text}
+
+    @property
+    def reasoning(self) -> str:
+        return self.text
+
+    @reasoning.setter
+    def reasoning(self, value: str) -> None:
+        self.text = value
 
 
 PART_UNION_TYPES = ContentPartDonePartOutputText | ContentPartDonePartRefusal | ContentPartDonePartReasoningText
