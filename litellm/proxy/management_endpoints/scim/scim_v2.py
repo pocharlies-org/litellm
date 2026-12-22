@@ -11,7 +11,7 @@ from functools import partial, reduce
 from http import HTTPStatus
 from itertools import chain, groupby
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Final, NamedTuple, NoReturn, Protocol, TypeAlias, overload
+from typing import TYPE_CHECKING, Annotated, Final, NamedTuple, NoReturn, Protocol, TypeAlias, Union, overload
 
 from fastapi import (
     APIRouter,
