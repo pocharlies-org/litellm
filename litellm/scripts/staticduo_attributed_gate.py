@@ -155,7 +155,7 @@ def basedpyright() -> GateAdapter:
     def checker() -> Checker:
         # Snapshot fingerprints changed from line anchors to file-byte anchors.
         identity: Final = gate.checker_identity()
-        return Checker(identity.name, (*identity.fingerprints, "attribution-bytes-v1"))
+        return Checker(identity.name, (*identity.fingerprints, "attribution-bytes-v2"))
 
     def tree(root: Path) -> tuple[RawDiagnostic, ...]:
         _copied(root, (gate.PYRIGHT_CONFIG,))
