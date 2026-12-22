@@ -669,7 +669,7 @@ def print_verbose(
             verbose_logger.error(print_statement)
         if litellm.set_verbose is True and logger_only is False:
             print(print_statement)  # noqa: T201
-    except Exception:
+    except Exception:  # noqa: TRY203  # preserve callback traceback while propagating validation failure
         pass
 
 
@@ -1253,7 +1253,7 @@ def _target_provider(model: str, declared: object) -> str | None:
 
     try:
         return resolve_model_and_provider_for_metadata(model=model)[1]
-    except Exception:
+    except Exception:  # noqa: TRY203  # preserve optional dependency traceback
         return None
 
 
@@ -2583,7 +2583,7 @@ def post_call_processing(
                                     response=model_response,
                                 )
 
-    except Exception:
+    except Exception:  # noqa: TRY203  # preserve configuration traceback
         raise
 
 
