@@ -288,7 +288,7 @@ class LangsmithLogger(CustomBatchLogger):
             self._ensure_required_ids(data, fields["run_id"])
             verbose_logger.debug("Langsmith Logging data on langsmith: %s", data)
             return data
-        except Exception:  # noqa: BLE001  # tracing failure must not reach the caller
+        except Exception:
             raise
 
     def log_success_event(

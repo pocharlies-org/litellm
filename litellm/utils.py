@@ -669,7 +669,7 @@ def print_verbose(
             verbose_logger.error(print_statement)
         if litellm.set_verbose is True and logger_only is False:
             print(print_statement)  # noqa: T201
-    except Exception:
+    except Exception:  # noqa: TRY203  # preserve callback traceback while propagating validation failure
         pass
 
 
@@ -3229,11 +3229,11 @@ def client(original_function):
                     logging_obj.failure_handler(
                         e, traceback_exception, start_time, end_time, for_async_request=True
                     )  # DO NOT MAKE THREADED - router retry fallback relies on this!
-                except Exception:
+                except Exception:  # noqa: TRY203  # preserve failure callback traceback
                     raise
                 try:
                     await logging_obj.async_failure_handler(e, traceback_exception, start_time, end_time)
-                except Exception:
+                except Exception:  # noqa: TRY203  # preserve async failure callback traceback
                     raise
 
             retry_call_type: Final = _get_call_type_from_public_name(original_function.__name__)
@@ -4856,7 +4856,7 @@ def _lookup_mapped_model_info(lookup: Callable[[], _ModelInfoT]) -> _ModelInfoT 
         info: Final = lookup()
     except ModelNotMappedError:
         return ModelInfoLookupMiss(tripped=False)
-    except Exception:
+    except Exception:  # noqa: TRY203  # preserve optional dependency traceback
         return ModelInfoLookupMiss(tripped=True)
     return ModelInfoLookupMiss(tripped=False) if is_generalized_model_info(info) else info
 
@@ -7705,7 +7705,7 @@ def get_max_tokens(model: str) -> int | None:
         else:
             raise Exception()
         return None
-    except Exception:
+    except Exception:  # noqa: TRY203  # preserve configuration traceback
         raise Exception(
             f"Model {model} isn't mapped yet. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json"
         )
