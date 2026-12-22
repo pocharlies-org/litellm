@@ -11,7 +11,7 @@ from openai._legacy_response import (
     HttpxBinaryResponseContent as _HttpxBinaryResponseContent,
 )
 from openai._types import Response as SDKResponse
-from openai.types import Batch as Batch  # noqa: PLC0414  # public compatibility re-export
+from openai.types import Batch as Batch  # noqa: PLC0414, TID251  # public compatibility re-export
 from openai.types import (
     EmbeddingCreateParams as EmbeddingCreateParams,  # noqa: PLC0414  # public compatibility re-export
 )
