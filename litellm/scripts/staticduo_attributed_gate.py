@@ -44,6 +44,7 @@ from staticduo_gate_attribution import (
     SnapshotCache,
     Strict,
     anchored,
+    byte_anchored,
     attribute,
     cached_snapshot,
     counts,
