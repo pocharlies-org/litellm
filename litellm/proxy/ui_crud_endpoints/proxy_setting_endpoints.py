@@ -506,7 +506,7 @@ class UISettings(LiteLLMBaseModel):
 class UISettingsResponse(SettingsResponse):
     """Response model for UI settings"""
 
-    source: dict[str, FieldSource]
+    source: dict[str, FieldSource]  # mutable-ok: response serialization builds this mapping
     supports_similarity_threshold: bool = Field(
         default=False, description="Whether the active response cache supports similarity thresholds"
     )

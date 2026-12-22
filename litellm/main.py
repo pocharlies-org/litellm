@@ -31,7 +31,6 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from concurrent import futures
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import partial

@@ -530,9 +530,9 @@ class TestAimlImageGeneration:
                 litellm.turn_on_debug()
                 custom_logger = TestCustomLogger()
                 litellm.logging_callback_manager._reset_all_callbacks()
-                litellm.callbacks = [custom_logger]
+                litellm.callbacks = [custom_logger]  # test-quality-ok: test configures callbacks for the mocked request
                 base_image_generation_call_args = self.get_base_image_generation_call_args()
-                litellm.set_verbose = True
+                litellm.set_verbose = True  # test-quality-ok: test enables verbose logging for the mocked request
                 # Pass dummy api_key so validate_environment passes; HTTP is mocked
                 response = await litellm.aimage_generation(
                     **base_image_generation_call_args,

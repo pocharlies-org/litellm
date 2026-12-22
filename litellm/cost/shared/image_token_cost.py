@@ -162,7 +162,7 @@ def calculate_image_response_cost_from_usage(
     input_tokens_details: Final[object] = getattr(usage, "input_tokens_details", None) or getattr(
         usage, "prompt_tokens_details", None
     )
-    prompt_tokens_details: PromptTokensDetailsWrapper | None = None
+    prompt_tokens_details: PromptTokensDetailsWrapper | None = None  # rebind-ok: populated from provider usage details
     if input_tokens_details is not None:
         # input_tokens_details may be a dict (e.g. OpenAI image edit responses)
         # or an object; read it tolerantly like the output side below, so image

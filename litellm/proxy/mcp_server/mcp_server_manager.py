@@ -124,7 +124,7 @@ from litellm.proxy.mcp_server.artifact_tools import (
 from litellm.proxy.mcp_server.auth.user_api_key_auth_mcp import (  # legacy module exports
     MCPRequestHandler,
     MCPServerAccess,
-    _is_mcp_admitted_user_subject,  # pyright: ignore[reportPrivateUsage,reportUnusedImport]  # backwards-compatible package export
+    _is_mcp_admitted_user_subject,  # noqa: F401  # backwards-compatible package export
     is_mcp_admitted_user_subject,
 )
 from litellm.proxy.mcp_server.auth_profile_selection import resolve_usable_server, verify_profile_token
@@ -166,7 +166,7 @@ from litellm.proxy.mcp_server.oauth2_token_cache import (
     mcp_per_user_token_cache,
 )
 from litellm.proxy.mcp_server.oauth_utils import (  # legacy module exports
-    _redact_mcp_resource_url,  # pyright: ignore[reportPrivateUsage,reportUnusedImport]  # backwards-compatible package export
+    _redact_mcp_resource_url,  # noqa: F401  # backwards-compatible package export
     admin_trusted_oauth_urls_from_info,
     canonicalize_url_identity,
     get_byok_www_authenticate,
@@ -2440,11 +2440,11 @@ class MCPServerManager:
         """
         self._listed_tools_by_server_id: dict[str, _ListedToolsByCaller] = {}  # mutable-ok: refreshed per tools/list
         self._listed_tools_generations: dict[str, int] = {}  # mutable-ok: bumped per server save
-        self._upstream_initialize_instructions_by_server_id: dict[str, str] = {}
+        self._upstream_initialize_instructions_by_server_id: dict[str, str] = {}  # mutable-ok: per-server cache
         # Per-server monotonic timestamp of last upstream prefetch attempt (success,
         # empty result, or failure). Used to throttle re-probes for servers that do
         # not return instructions, and to apply a short cooldown after failures.
-        self._upstream_initialize_instructions_probed_at: dict[str, float] = {}
+        self._upstream_initialize_instructions_probed_at: dict[str, float] = {}  # mutable-ok: per-server cache
         # Last set of config server ids found shadowed by database rows. reload_servers_from_database
         # runs on the config-reload timer, so this keeps a standing misconfiguration from re-logging
         # the same warning every interval; a change in the set logs again.

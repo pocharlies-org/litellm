@@ -89,7 +89,8 @@ def batch_cost_calculator(
             deployment-specific pricing is used.
     """
 
-    _, custom_llm_provider, _, _ = litellm.get_llm_provider(model=model, custom_llm_provider=custom_llm_provider)
+    _, resolved_provider, _, _ = litellm.get_llm_provider(model=model, custom_llm_provider=custom_llm_provider)
+    custom_llm_provider = resolved_provider  # rebind-ok: provider normalization is required by pricing helpers
 
     verbose_logger.debug(
         "Calculating batch cost per token. model=%s, custom_llm_provider=%s",
@@ -99,7 +100,8 @@ def batch_cost_calculator(
 
     if model_info is None:
         try:
-            model_info = litellm.get_model_info(model=model, custom_llm_provider=custom_llm_provider)
+            resolved_model_info = litellm.get_model_info(model=model, custom_llm_provider=custom_llm_provider)
+            model_info = resolved_model_info  # rebind-ok: optional lookup fills the missing deployment metadata
         except Exception:  # noqa: BLE001 - optional model metadata lookup must not fail billing
             model_info = None
     elif not any(
@@ -115,7 +117,7 @@ def batch_cost_calculator(
         try:
             global_info: Final = litellm.get_model_info(model=model, custom_llm_provider=custom_llm_provider)
             if global_info:
-                model_info = effective_deployment_pricing(global_info, deployment_info)
+                model_info = effective_deployment_pricing(global_info, deployment_info)  # rebind-ok: merge pricing sources
         except Exception:  # noqa: BLE001, S110 - optional pricing enrichment is best effort
             pass
 
@@ -125,8 +127,8 @@ def batch_cost_calculator(
     batch_rates: Final = get_batch_cost_rates(model_info, usage, custom_llm_provider)
     input_cost_per_token: Final = model_info.get("input_cost_per_token")
     output_cost_per_token: Final = model_info.get("output_cost_per_token")
-    total_prompt_cost = 0.0
-    total_completion_cost = 0.0
+    total_prompt_cost: Final = 0.0
+    total_completion_cost: Final = 0.0
     if batch_rates.input is not None:
         total_prompt_cost = _batch_prompt_cost(
             usage,

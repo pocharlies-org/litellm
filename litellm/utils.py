@@ -532,7 +532,6 @@ if TYPE_CHECKING:
         ChatCompletionToolCallChunk,
         ChatCompletionToolCallFunctionChunk,
     )
-    from litellm.types.rerank import RerankResponse
     from litellm.types.router import GenericLiteLLMParams, LiteLLM_Params
 
     executor: BoundedLoggingThreadPoolExecutor

@@ -18881,7 +18881,7 @@ def test_router_context_window_pre_call_check(model, base_model, llm_provider):
             num_retries=0,
         )
 
-        litellm.token_counter = MagicMock()
+        litellm.token_counter = MagicMock()  # test-quality-ok: test injects a token counter dependency
 
         def token_counter_side_effect(*args, **kwargs):
             # Process args and kwargs if needed

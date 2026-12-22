@@ -3436,7 +3436,7 @@ class Logging(LiteLLMLoggingBaseClass):
         additional_cost: Final[object] = self.model_call_details.get("additional_response_cost")
         return additional_cost if isinstance(additional_cost, (int, float)) and additional_cost > 0 else 0.0
 
-    def response_cost_calculator(
+    def response_cost_calculator(  # noqa: C901  # pricing pipeline keeps provider/cache/PTU branches together
         self,
         result: object,
         cache_hit: bool | None = None,
