@@ -669,7 +669,7 @@ def print_verbose(
             verbose_logger.error(print_statement)
         if litellm.set_verbose is True and logger_only is False:
             print(print_statement)  # noqa: T201
-    except Exception:  # noqa: TRY203  # preserve callback traceback while propagating validation failure
+    except Exception:
         pass
 
 
@@ -1253,7 +1253,7 @@ def _target_provider(model: str, declared: object) -> str | None:
 
     try:
         return resolve_model_and_provider_for_metadata(model=model)[1]
-    except Exception:  # noqa: TRY203  # preserve optional dependency traceback
+    except Exception:
         return None
 
 
@@ -8980,7 +8980,7 @@ def function_to_dict(input_function: Callable[..., object]) -> dict:
         from ast import literal_eval
 
         from numpydoc.docscrape import NumpyDocString
-    except Exception:
+    except Exception:  # noqa: TRY203  # preserve optional import traceback
         raise
 
     name: Final = input_function.__name__
@@ -9893,7 +9893,7 @@ def read_config_args(config_path) -> object:
 
         # read keys/ values from config file and return them
         return config
-    except Exception:
+    except Exception:  # noqa: TRY203  # preserve configuration traceback
         raise
 
 
