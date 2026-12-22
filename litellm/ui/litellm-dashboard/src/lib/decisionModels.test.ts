@@ -54,10 +54,7 @@ describe("buildDecisionGarden", () => {
       "typesafe/jev-preview": { litellm_provider: "typesafe", mode: "decisions" },
       "zzz/decider": { litellm_provider: "zzz", mode: "decisions", supported_endpoints: ["/v1/decisions"] },
     };
-    const rows = buildDecisionGarden(
-      gardenModels,
-      null,
-    );
+    const rows = buildDecisionGarden(gardenModels, null);
     expect(rows.map((row) => [row.model, row.route])).toEqual([
       ["typesafe/jev-latest", "decisions"],
       ["zzz/decider", "decisions"],
