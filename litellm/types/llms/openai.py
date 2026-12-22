@@ -12,7 +12,9 @@ from openai._legacy_response import (
 )
 from openai._types import Response as SDKResponse
 from openai.types import Batch as Batch  # noqa: PLC0414  # public compatibility re-export
-from openai.types import EmbeddingCreateParams as EmbeddingCreateParams  # noqa: PLC0414  # public compatibility re-export
+from openai.types import (
+    EmbeddingCreateParams as EmbeddingCreateParams,  # noqa: PLC0414  # public compatibility re-export
+)
 from openai.types import FileObject as FileObject  # noqa: PLC0414  # public compatibility re-export
 from openai.types.chat import ChatCompletionChunk
 from openai.types.chat.chat_completion_audio_param import (
