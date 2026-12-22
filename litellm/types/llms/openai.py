@@ -11,7 +11,7 @@ from openai._legacy_response import (
     HttpxBinaryResponseContent as _HttpxBinaryResponseContent,
 )
 from openai._types import Response as SDKResponse
-from openai.types import Batch
+from openai.types import Batch, EmbeddingCreateParams, FileObject
 from openai.types.fine_tuning.fine_tuning_job import FineTuningJob
 from openai.types.chat import ChatCompletionChunk
 from openai.types.responses import ResponseReasoningItem
