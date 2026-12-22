@@ -82,7 +82,7 @@ class VideoGenerationRequestUtils:
             **cleaned_kwargs,
         }
 
-        merged_extra_body: dict[str, object] = {}
+        merged_extra_body: dict[str, object] = {}  # rebind-ok: normalize and filter merged provider body
         for extra_body_candidate in (top_level_extra_body, kwargs_extra_body):
             if isinstance(extra_body_candidate, dict):
                 for key, value in extra_body_candidate.items():
@@ -90,7 +90,7 @@ class VideoGenerationRequestUtils:
                         merged_extra_body[key] = value
 
         if merged_extra_body:
-            merged_extra_body = filter_out_litellm_params(kwargs=merged_extra_body)
+            merged_extra_body = filter_out_litellm_params(kwargs=merged_extra_body)  # rebind-ok: filter merged provider body
             if merged_extra_body:
                 optional_params["extra_body"] = merged_extra_body
                 optional_params.update(

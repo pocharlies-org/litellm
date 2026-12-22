@@ -126,9 +126,9 @@ async def avideo_generation(
         init_response: Final = await loop.run_in_executor(None, func_with_context)
 
         if asyncio.iscoroutine(init_response):
-            response = await init_response
+            response = await init_response  # rebind-ok: normalize sync and async provider responses
         else:
-            response = init_response
+            response = init_response  # rebind-ok: normalize sync and async provider responses
 
         return response
     except Exception as e:
@@ -215,10 +215,10 @@ def video_generation(
         _is_async: Final = kwargs.pop("async_call", False) is True
 
         # Check for mock response first
-        mock_response = kwargs.get("mock_response", None)
+        mock_response = kwargs.get("mock_response", None)  # rebind-ok: decode mock payload before validation
         if mock_response is not None:
             if isinstance(mock_response, str):
-                mock_response = _DECODED_JSON.validate_python(json.loads(mock_response))
+                mock_response = _DECODED_JSON.validate_python(json.loads(mock_response))  # rebind-ok: decoded mock payload
 
             response: Final = VideoObject.model_validate(
                 _VideoObjectFields(**keyword_arguments(mock_response, VideoObject))
@@ -607,10 +607,10 @@ def video_remix(
         _is_async: Final = kwargs.pop("async_call", False) is True
 
         # Check for mock response first
-        mock_response = kwargs.get("mock_response", None)
+        mock_response = kwargs.get("mock_response", None)  # rebind-ok: decode mock payload before validation
         if mock_response is not None:
             if isinstance(mock_response, str):
-                mock_response = _DECODED_JSON.validate_python(json.loads(mock_response))
+                mock_response = _DECODED_JSON.validate_python(json.loads(mock_response))  # rebind-ok: decoded mock payload
 
             response: Final = VideoObject.model_validate(
                 _VideoObjectFields(**keyword_arguments(mock_response, VideoObject))
