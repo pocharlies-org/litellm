@@ -730,7 +730,7 @@ async def read_request_body(request: Request | None, *, uncapped_form_fields: bo
                 dict(_transcription_form_tags(dict(form), form)) if _is_transcription_form(request) else dict(form)
             )
             raw_metadata: Final = form_body.get("metadata")
-            parsed_body = (
+            parsed_body = (  # rebind-ok: normalize form metadata after parsing
                 {**form_body, "metadata": parse_form_metadata(raw_metadata)}
                 if isinstance(raw_metadata, str)
                 else form_body

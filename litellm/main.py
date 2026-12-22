@@ -5286,7 +5286,7 @@ def completion(
         logging.set_per_call_pricing(
             per_call_model_info(model, custom_llm_provider, kwargs, "chat"), request_set_prices(kwargs)
         )
-        custom_prompt_dict = _custom_prompt_template(
+        custom_prompt_dict = _custom_prompt_template(  # rebind-ok: select the deployment's prompt template
             model, initial_prompt_value, roles, final_prompt_value, bos_token, eos_token
         )
 

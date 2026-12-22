@@ -575,7 +575,7 @@ class _AmbiguousMember(NamedTuple):
     value: str
 
 
-_ClassifiedGroupMember = _ResolvedUserMember | _SkippedGroupMember | _UnknownMember | _AmbiguousMember
+_ClassifiedGroupMember: TypeAlias = _ResolvedUserMember | _SkippedGroupMember | _UnknownMember | _AmbiguousMember
 
 
 class _PartitionedMembers(NamedTuple):

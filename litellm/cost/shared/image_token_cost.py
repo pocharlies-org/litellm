@@ -186,7 +186,7 @@ def calculate_image_response_cost_from_usage(
         ):
             raise ValueError("Image cached token counts exceed their input modality counts")
         cached_tokens: Final = input_cached_tokens or cached_text + cached_image
-        prompt_tokens_details = PromptTokensDetailsWrapper(
+        prompt_tokens_details = PromptTokensDetailsWrapper(  # rebind-ok: normalize input token details
             text_tokens=input_text_tokens,
             image_tokens=input_image_tokens,
             cached_tokens=cached_tokens,

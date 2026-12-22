@@ -4847,7 +4847,9 @@ class ProxyBaseLLMRequestProcessing:
                             or general_settings.get("cancel_on_disconnect", False)
                             or (route_type == "aresponses" and CodexCapacityRetry.configured() is not None)
                         ):
-                            responses = await await_llm_call_cancelling_on_disconnect(request, llm_responses)
+                            responses = await await_llm_call_cancelling_on_disconnect(  # rebind-ok: select disconnect-aware await path
+                                request, llm_responses
+                            )
                         else:
                             responses = await llm_responses
                     except BaseException as error:

@@ -2766,7 +2766,7 @@ if MCP_AVAILABLE:
             )
             return JSONResponse(
                 status_code=status.HTTP_202_ACCEPTED,
-                content={  # mutable-ok: response payload
+                content={
                     "message": message,
                     "server_id": server_id,
                     "deleted": False,
