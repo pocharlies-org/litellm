@@ -368,7 +368,7 @@ async def _adapter_request_fields(request: Request, litellm_call_id: str) -> Map
             **_request_body_fields(_DECODED_JSON.validate_python(ast.literal_eval(body_str))),
             "litellm_call_id": litellm_call_id,
         }
-    except Exception:
+    except Exception:  # noqa: BLE001  # fall back to JSON when Python literal parsing fails
         return {
             **_request_body_fields(_DECODED_JSON.validate_python(json.loads(body_str))),
             "litellm_call_id": litellm_call_id,

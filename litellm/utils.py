@@ -2583,8 +2583,8 @@ def post_call_processing(
                                     response=model_response,
                                 )
 
-    except Exception as e:
-        raise e
+    except Exception:
+        raise
 
 
 def _get_call_type_from_public_name(function_name: str) -> str:
@@ -3229,12 +3229,12 @@ def client(original_function):
                     logging_obj.failure_handler(
                         e, traceback_exception, start_time, end_time, for_async_request=True
                     )  # DO NOT MAKE THREADED - router retry fallback relies on this!
-                except Exception as e:
-                    raise e
+                except Exception:
+                    raise
                 try:
                     await logging_obj.async_failure_handler(e, traceback_exception, start_time, end_time)
-                except Exception as e:
-                    raise e
+                except Exception:
+                    raise
 
             retry_call_type: Final = _get_call_type_from_public_name(original_function.__name__)
 
@@ -7981,7 +7981,7 @@ def get_potential_model_names(model: str, custom_llm_provider: str | None) -> Po
 
         try:
             split_model, custom_llm_provider = resolve_model_and_provider_for_metadata(model=model)
-        except Exception:
+        except Exception:  # noqa: BLE001  # provider resolution is optional for model metadata
             split_model = model
         combined_model_name = model
         stripped_model_name = _strip_model_name(model=model, custom_llm_provider=custom_llm_provider)
@@ -8980,8 +8980,8 @@ def function_to_dict(input_function: Callable[..., object]) -> dict:
         from ast import literal_eval
 
         from numpydoc.docscrape import NumpyDocString
-    except Exception as e:
-        raise e
+    except Exception:
+        raise
 
     name: Final = input_function.__name__
     docstring: Final = inspect.getdoc(input_function)
@@ -9180,7 +9180,7 @@ def validate_environment(
 
     try:
         _, custom_llm_provider = resolve_model_and_provider_for_metadata(model=model)
-    except Exception:
+    except Exception:  # noqa: BLE001  # provider resolution is optional for model metadata
         custom_llm_provider = None
 
     if custom_llm_provider:
@@ -9893,8 +9893,8 @@ def read_config_args(config_path) -> object:
 
         # read keys/ values from config file and return them
         return config
-    except Exception as e:
-        raise e
+    except Exception:
+        raise
 
 
 ########## experimental completion variants ############################

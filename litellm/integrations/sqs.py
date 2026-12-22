@@ -245,7 +245,7 @@ class SQSLogger(CustomBatchLogger, BaseAWSLLM):
                 len(self.log_queue),
                 self.batch_size,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # SQS logging failure must not escape the callback
             verbose_logger.exception("sqs Layer Error - %s", e)
 
     async def async_log_failure_event(
@@ -281,7 +281,7 @@ class SQSLogger(CustomBatchLogger, BaseAWSLLM):
     async def async_send_message(self, payload: StandardLoggingPayload) -> None:
         try:
             await self._send_message_or_raise(payload)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # SQS logging failure must not escape the callback
             verbose_logger.exception("Error sending to SQS: %s", e)
 
     async def _send_message_or_raise(self, payload: StandardLoggingPayload) -> None:

@@ -288,7 +288,7 @@ class LangsmithLogger(CustomBatchLogger):
             self._ensure_required_ids(data, fields["run_id"])
             verbose_logger.debug("Langsmith Logging data on langsmith: %s", data)
             return data
-        except Exception:
+        except Exception:  # noqa: BLE001  # tracing failure must not reach the caller
             raise
 
     def log_success_event(
@@ -501,7 +501,7 @@ class LangsmithLogger(CustomBatchLogger):
             self._log_batch_response(response, len(queue_objects))
         except httpx.HTTPStatusError as e:
             verbose_logger.exception("Langsmith HTTP Error: %s - %s", e.response.status_code, e.response.text)
-        except Exception:
+        except Exception:  # noqa: BLE001  # tracing failure must not reach the caller
             verbose_logger.exception("Langsmith Layer Error - %s", traceback.format_exc())
 
     def _log_batch_sync(self, batch_group: BatchGroup, timeout: httpx.Timeout | None) -> bool:

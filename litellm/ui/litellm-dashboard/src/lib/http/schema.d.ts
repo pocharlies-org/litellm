@@ -237,6 +237,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/.well-known/oauth-protected-resource/lazymcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Oauth Protected Resource Lazymcp */
+        get: operations["oauth_protected_resource_lazymcp__well_known_oauth_protected_resource_lazymcp_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/oauth-protected-resource/lazymcp/{scope}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Oauth Protected Resource Lazymcp Scope */
+        get: operations["oauth_protected_resource_lazymcp_scope__well_known_oauth_protected_resource_lazymcp__scope__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/.well-known/oauth-protected-resource/mcp": {
         parameters: {
             query?: never;
@@ -279,6 +313,23 @@ export interface paths {
          *     MCP clients like mcp-inspector and VSCode Copilot.
          */
         get: operations["oauth_protected_resource_mcp_standard__well_known_oauth_protected_resource_mcp__mcp_server_name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/oauth-protected-resource/toolset/{name}/lazymcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Oauth Protected Resource Lazymcp Toolset */
+        get: operations["oauth_protected_resource_lazymcp_toolset__well_known_oauth_protected_resource_toolset__name__lazymcp_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9807,6 +9858,132 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/lazymcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Root Lazymcp Route */
+        get: operations["root_lazymcp_route_lazymcp_get"];
+        /** Root Lazymcp Route */
+        put: operations["root_lazymcp_route_lazymcp_put"];
+        /** Root Lazymcp Route */
+        post: operations["root_lazymcp_route_lazymcp_post"];
+        /** Root Lazymcp Route */
+        delete: operations["root_lazymcp_route_lazymcp_delete"];
+        /** Root Lazymcp Route */
+        options: operations["root_lazymcp_route_lazymcp_options"];
+        /** Root Lazymcp Route */
+        head: operations["root_lazymcp_route_lazymcp_head"];
+        /** Root Lazymcp Route */
+        patch: operations["root_lazymcp_route_lazymcp_patch"];
+        trace?: never;
+    };
+    "/lazymcp/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Root Lazymcp Route */
+        get: operations["root_lazymcp_route_lazymcp__get"];
+        /** Root Lazymcp Route */
+        put: operations["root_lazymcp_route_lazymcp__put"];
+        /** Root Lazymcp Route */
+        post: operations["root_lazymcp_route_lazymcp__post"];
+        /** Root Lazymcp Route */
+        delete: operations["root_lazymcp_route_lazymcp__delete"];
+        /** Root Lazymcp Route */
+        options: operations["root_lazymcp_route_lazymcp__options"];
+        /** Root Lazymcp Route */
+        head: operations["root_lazymcp_route_lazymcp__head"];
+        /** Root Lazymcp Route */
+        patch: operations["root_lazymcp_route_lazymcp__patch"];
+        trace?: never;
+    };
+    "/lazymcp/.well-known/oauth-protected-resource": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Oauth Protected Resource Lazymcp */
+        get: operations["oauth_protected_resource_lazymcp_lazymcp__well_known_oauth_protected_resource_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/lazymcp/{scope_name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Scoped Lazymcp Route */
+        get: operations["scoped_lazymcp_route_lazymcp__scope_name__get"];
+        /** Scoped Lazymcp Route */
+        put: operations["scoped_lazymcp_route_lazymcp__scope_name__put"];
+        /** Scoped Lazymcp Route */
+        post: operations["scoped_lazymcp_route_lazymcp__scope_name__post"];
+        /** Scoped Lazymcp Route */
+        delete: operations["scoped_lazymcp_route_lazymcp__scope_name__delete"];
+        /** Scoped Lazymcp Route */
+        options: operations["scoped_lazymcp_route_lazymcp__scope_name__options"];
+        /** Scoped Lazymcp Route */
+        head: operations["scoped_lazymcp_route_lazymcp__scope_name__head"];
+        /** Scoped Lazymcp Route */
+        patch: operations["scoped_lazymcp_route_lazymcp__scope_name__patch"];
+        trace?: never;
+    };
+    "/lazymcp/{scope_name}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Scoped Lazymcp Route */
+        get: operations["scoped_lazymcp_route_lazymcp__scope_name___get"];
+        /** Scoped Lazymcp Route */
+        put: operations["scoped_lazymcp_route_lazymcp__scope_name___put"];
+        /** Scoped Lazymcp Route */
+        post: operations["scoped_lazymcp_route_lazymcp__scope_name___post"];
+        /** Scoped Lazymcp Route */
+        delete: operations["scoped_lazymcp_route_lazymcp__scope_name___delete"];
+        /** Scoped Lazymcp Route */
+        options: operations["scoped_lazymcp_route_lazymcp__scope_name___options"];
+        /** Scoped Lazymcp Route */
+        head: operations["scoped_lazymcp_route_lazymcp__scope_name___head"];
+        /** Scoped Lazymcp Route */
+        patch: operations["scoped_lazymcp_route_lazymcp__scope_name___patch"];
+        trace?: never;
+    };
+    "/lazymcp/{scope}/.well-known/oauth-protected-resource": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Oauth Protected Resource Lazymcp Scope */
+        get: operations["oauth_protected_resource_lazymcp_scope_lazymcp__scope___well_known_oauth_protected_resource_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/lens": {
         parameters: {
             query?: never;
@@ -10166,6 +10343,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * WebSocket: realtime_websocket_endpoint
+         * @description WebSocket connection endpoint
+         */
+        get: operations["websocket_realtime_websocket_endpoint_get_2"];
+        put?: never;
+        /** Proxy Live Calls */
+        post: operations["proxy_live_calls_live_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/live/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * WebSocket: codex_live_sideband_endpoint
+         * @description WebSocket connection endpoint
+         */
+        get: operations["websocket_codex_live_sideband_endpoint_get_2"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/live/sessions": {
         parameters: {
             query?: never;
@@ -10177,9 +10395,115 @@ export interface paths {
          * WebSocket: live_sessions_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_live_sessions_websocket_endpoint_get"];
+        get: operations["websocket_live_sessions_websocket_endpoint_get_2"];
+        put?: never;
+        /**
+         * Create Live Session
+         * @description Create a Live session from a session configuration and optional transport settings.
+         */
+        post: operations["create_live_session_live_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/live/sessions/{session_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Control Live Session */
+        post: operations["control_live_session_live_sessions__session_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/live/sessions/{session_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Control Live Session */
+        get: operations["control_live_session_live_sessions__session_id__content_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/live/sessions/{session_id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fork Live Session */
+        post: operations["fork_live_session_live_sessions__session_id__fork_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/live/sessions/{session_id}/hangup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Control Live Session */
+        post: operations["control_live_session_live_sessions__session_id__hangup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/live/sessions/{session_id}/refer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Control Live Session */
+        post: operations["control_live_session_live_sessions__session_id__refer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/live/sessions/{session_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Control Live Session */
+        post: operations["control_live_session_live_sessions__session_id__reject_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12786,6 +13110,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/openai/v1/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * WebSocket: realtime_websocket_endpoint
+         * @description WebSocket connection endpoint
+         */
+        get: operations["websocket_realtime_websocket_endpoint_get"];
+        put?: never;
+        /** Proxy Live Calls */
+        post: operations["proxy_live_calls_openai_v1_live_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/openai/v1/live/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * WebSocket: codex_live_sideband_endpoint
+         * @description WebSocket connection endpoint
+         */
+        get: operations["websocket_codex_live_sideband_endpoint_get_3"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/openai/v1/live/sessions": {
         parameters: {
             query?: never;
@@ -12797,9 +13162,115 @@ export interface paths {
          * WebSocket: live_sessions_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_live_sessions_websocket_endpoint_get_3"];
+        get: operations["websocket_live_sessions_websocket_endpoint_get"];
+        put?: never;
+        /**
+         * Create Live Session
+         * @description Create a Live session from a session configuration and optional transport settings.
+         */
+        post: operations["create_live_session_openai_v1_live_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/openai/v1/live/sessions/{session_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Control Live Session */
+        post: operations["control_live_session_openai_v1_live_sessions__session_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/openai/v1/live/sessions/{session_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Control Live Session */
+        get: operations["control_live_session_openai_v1_live_sessions__session_id__content_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/openai/v1/live/sessions/{session_id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fork Live Session */
+        post: operations["fork_live_session_openai_v1_live_sessions__session_id__fork_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/openai/v1/live/sessions/{session_id}/hangup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Control Live Session */
+        post: operations["control_live_session_openai_v1_live_sessions__session_id__hangup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/openai/v1/live/sessions/{session_id}/refer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Control Live Session */
+        post: operations["control_live_session_openai_v1_live_sessions__session_id__refer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/openai/v1/live/sessions/{session_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Control Live Session */
+        post: operations["control_live_session_openai_v1_live_sessions__session_id__reject_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12817,7 +13288,7 @@ export interface paths {
          * WebSocket: realtime_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_realtime_websocket_endpoint_get_5"];
+        get: operations["websocket_realtime_websocket_endpoint_get_8"];
         put?: never;
         post?: never;
         delete?: never;
@@ -12837,7 +13308,7 @@ export interface paths {
         put?: never;
         /**
          * Proxy Realtime Calls
-         * @description Exchange a WebRTC SDP offer for an answer using the ephemeral token from client_secrets
+         * @description Exchange a WebRTC SDP offer or a JSON/multipart call offer for an answer.
          */
         post: operations["proxy_realtime_calls_openai_v1_realtime_calls_post"];
         delete?: never;
@@ -15900,7 +16371,7 @@ export interface paths {
          * WebSocket: realtime_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_realtime_websocket_endpoint_get_3"];
+        get: operations["websocket_realtime_websocket_endpoint_get_6"];
         put?: never;
         post?: never;
         delete?: never;
@@ -15920,7 +16391,7 @@ export interface paths {
         put?: never;
         /**
          * Proxy Realtime Calls
-         * @description Exchange a WebRTC SDP offer for an answer using the ephemeral token from client_secrets
+         * @description Exchange a WebRTC SDP offer or a JSON/multipart call offer for an answer.
          */
         post: operations["proxy_realtime_calls_realtime_calls_post"];
         delete?: never;
@@ -15984,7 +16455,7 @@ export interface paths {
          * WebSocket: realtime_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_realtime_websocket_endpoint_get"];
+        get: operations["websocket_realtime_websocket_endpoint_get_4"];
         put?: never;
         post?: never;
         delete?: never;
@@ -16004,7 +16475,7 @@ export interface paths {
         put?: never;
         /**
          * Proxy Realtime Calls
-         * @description Exchange a WebRTC SDP offer for an answer using the ephemeral token from client_secrets
+         * @description Exchange a WebRTC SDP offer or a JSON/multipart call offer for an answer.
          */
         post: operations["proxy_realtime_calls_realtime_translations_calls_post"];
         delete?: never;
@@ -18097,10 +18568,10 @@ export interface paths {
         };
         /**
          * View Spend Logs
-         * @description [DEPRECATED] This endpoint is not paginated and can cause performance issues.
-         *     Please use `/spend/logs/v2` instead for paginated access to spend logs.
+         * @description [DEPRECATED] Please use `/spend/logs/v2` for additional filters and pagination.
          *
-         *     Row results are capped at 10,000 most recent entries per response.
+         *     Legacy list results are capped at 100 most recent entries per response. Set
+         *     page and page_size to retrieve a bounded page, with page_size at most 100.
          *
          *     View all spend logs, if request_id is provided, only logs for that request_id will be returned
          *
@@ -20525,6 +20996,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/toolset/{name}/lazymcp/.well-known/oauth-protected-resource": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Oauth Protected Resource Lazymcp Toolset */
+        get: operations["oauth_protected_resource_lazymcp_toolset_toolset__name__lazymcp__well_known_oauth_protected_resource_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/toolset/{toolset_name}/lazymcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Toolset Lazymcp Route */
+        get: operations["toolset_lazymcp_route_toolset__toolset_name__lazymcp_get"];
+        /** Toolset Lazymcp Route */
+        put: operations["toolset_lazymcp_route_toolset__toolset_name__lazymcp_put"];
+        /** Toolset Lazymcp Route */
+        post: operations["toolset_lazymcp_route_toolset__toolset_name__lazymcp_post"];
+        /** Toolset Lazymcp Route */
+        delete: operations["toolset_lazymcp_route_toolset__toolset_name__lazymcp_delete"];
+        /** Toolset Lazymcp Route */
+        options: operations["toolset_lazymcp_route_toolset__toolset_name__lazymcp_options"];
+        /** Toolset Lazymcp Route */
+        head: operations["toolset_lazymcp_route_toolset__toolset_name__lazymcp_head"];
+        /** Toolset Lazymcp Route */
+        patch: operations["toolset_lazymcp_route_toolset__toolset_name__lazymcp_patch"];
+        trace?: never;
+    };
+    "/toolset/{toolset_name}/lazymcp/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Toolset Lazymcp Route */
+        get: operations["toolset_lazymcp_route_toolset__toolset_name__lazymcp__get"];
+        /** Toolset Lazymcp Route */
+        put: operations["toolset_lazymcp_route_toolset__toolset_name__lazymcp__put"];
+        /** Toolset Lazymcp Route */
+        post: operations["toolset_lazymcp_route_toolset__toolset_name__lazymcp__post"];
+        /** Toolset Lazymcp Route */
+        delete: operations["toolset_lazymcp_route_toolset__toolset_name__lazymcp__delete"];
+        /** Toolset Lazymcp Route */
+        options: operations["toolset_lazymcp_route_toolset__toolset_name__lazymcp__options"];
+        /** Toolset Lazymcp Route */
+        head: operations["toolset_lazymcp_route_toolset__toolset_name__lazymcp__head"];
+        /** Toolset Lazymcp Route */
+        patch: operations["toolset_lazymcp_route_toolset__toolset_name__lazymcp__patch"];
+        trace?: never;
+    };
     "/toolset/{toolset_name}/mcp": {
         parameters: {
             query?: never;
@@ -20907,6 +21441,27 @@ export interface paths {
          *     Requires the enable_ui_theme_image_uploads UI setting and the s3_v2 logging callback.
          */
         post: operations["upload_ui_theme_asset_upload_ui_theme_asset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/ai/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Usage Ai Chat
+         * @description AI chat about usage data. Streams SSE events with the AI response.
+         *     The AI agent has access to tools that query aggregated daily activity data.
+         */
+        post: operations["usage_ai_chat_usage_ai_chat_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -23325,6 +23880,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * WebSocket: realtime_websocket_endpoint
+         * @description WebSocket connection endpoint
+         */
+        get: operations["websocket_realtime_websocket_endpoint_get_3"];
+        put?: never;
+        /** Proxy Live Calls */
+        post: operations["proxy_live_calls_v1_live_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/live/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * WebSocket: codex_live_sideband_endpoint
+         * @description WebSocket connection endpoint
+         */
+        get: operations["websocket_codex_live_sideband_endpoint_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/live/sessions": {
         parameters: {
             query?: never;
@@ -23336,9 +23932,144 @@ export interface paths {
          * WebSocket: live_sessions_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_live_sessions_websocket_endpoint_get_2"];
+        get: operations["websocket_live_sessions_websocket_endpoint_get_3"];
+        put?: never;
+        /**
+         * Create Live Session
+         * @description Create a Live session from a session configuration and optional transport settings.
+         */
+        post: operations["create_live_session_v1_live_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/live/sessions/webrtc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Live Session
+         * @description Create a GPT-Live session over WebRTC. The body carries the session and the browser's SDP offer,
+         *     and the response carries the SDP answer. Attach a sideband with the returned `session.id` at
+         *     `/v1/live/sessions/webrtc/{session_id}/attach`.
+         *
+         *     Clients using the upstream WebRTC API must use these paths on this proxy. The existing
+         *     `/v1/live/sessions` path serves the fork's owned Live sessions and uses a different handle.
+         *
+         *     Media and data channel events travel directly to the provider. Sessions that require
+         *     guardrails are refused. Restricted keys must explicitly exclude session updates from
+         *     the allowed data channel events, and sessions with configured limits require metering.
+         */
+        post: operations["create_live_session_v1_live_sessions_webrtc_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/live/sessions/{session_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Control Live Session */
+        post: operations["control_live_session_v1_live_sessions__session_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/live/sessions/{session_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Control Live Session */
+        get: operations["control_live_session_v1_live_sessions__session_id__content_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/live/sessions/{session_id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fork Live Session */
+        post: operations["fork_live_session_v1_live_sessions__session_id__fork_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/live/sessions/{session_id}/hangup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Control Live Session */
+        post: operations["control_live_session_v1_live_sessions__session_id__hangup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/live/sessions/{session_id}/refer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Control Live Session */
+        post: operations["control_live_session_v1_live_sessions__session_id__refer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/live/sessions/{session_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Control Live Session */
+        post: operations["control_live_session_v1_live_sessions__session_id__reject_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -24515,7 +25246,7 @@ export interface paths {
          * WebSocket: realtime_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_realtime_websocket_endpoint_get_4"];
+        get: operations["websocket_realtime_websocket_endpoint_get_7"];
         put?: never;
         post?: never;
         delete?: never;
@@ -24535,7 +25266,7 @@ export interface paths {
         put?: never;
         /**
          * Proxy Realtime Calls
-         * @description Exchange a WebRTC SDP offer for an answer using the ephemeral token from client_secrets
+         * @description Exchange a WebRTC SDP offer or a JSON/multipart call offer for an answer.
          */
         post: operations["proxy_realtime_calls_v1_realtime_calls_post"];
         delete?: never;
@@ -24599,7 +25330,7 @@ export interface paths {
          * WebSocket: realtime_websocket_endpoint
          * @description WebSocket connection endpoint
          */
-        get: operations["websocket_realtime_websocket_endpoint_get_2"];
+        get: operations["websocket_realtime_websocket_endpoint_get_5"];
         put?: never;
         post?: never;
         delete?: never;
@@ -24619,7 +25350,7 @@ export interface paths {
         put?: never;
         /**
          * Proxy Realtime Calls
-         * @description Exchange a WebRTC SDP offer for an answer using the ephemeral token from client_secrets
+         * @description Exchange a WebRTC SDP offer or a JSON/multipart call offer for an answer.
          */
         post: operations["proxy_realtime_calls_v1_realtime_translations_calls_post"];
         delete?: never;
@@ -28581,6 +29312,8 @@ export interface components {
             delegate_auth_to_upstream: boolean;
             /** Description */
             description?: string | null;
+            /** Disallowed Tools */
+            disallowed_tools?: string[] | null;
             /** Env */
             env?: {
                 [key: string]: string;
@@ -33508,6 +34241,16 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** ChatMessage */
+        ChatMessage: {
+            /** Content */
+            content: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+        };
         /** ChatPatch */
         ChatPatch: {
             /** Archived */
@@ -33768,6 +34511,16 @@ export interface components {
             x: number;
             /** Y */
             y: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ClientToolSearchChoice */
+        ClientToolSearchChoice: {
+            /**
+             * Type
+             * @constant
+             */
+            type: "tool_search";
         } & {
             [key: string]: unknown;
         };
@@ -35931,6 +36684,8 @@ export interface components {
             input: string;
             /** Name */
             name: string;
+            /** Namespace */
+            namespace?: string | null;
             /** Status */
             status?: ("in_progress" | "completed" | "incomplete") | null;
             /**
@@ -38385,7 +39140,10 @@ export interface components {
             } | null;
             /** Guardrail Name */
             guardrail_name: string;
-            litellm_params: components["schemas"]["LitellmParams"];
+            /** Litellm Params */
+            litellm_params: {
+                [key: string]: unknown;
+            } | components["schemas"]["LitellmParams"];
             /** Policy Template */
             policy_template?: string | null;
             /** Team Id */
@@ -40252,6 +41010,8 @@ export interface components {
             delegate_auth_to_upstream: boolean;
             /** Description */
             description?: string | null;
+            /** Disallowed Tools */
+            disallowed_tools?: string[];
             /** Env */
             env?: {
                 [key: string]: string;
@@ -40745,10 +41505,16 @@ export interface components {
             annotation_cost_per_page?: number | null;
             /** Annotation Cost Per Page Batches */
             annotation_cost_per_page_batches?: number | null;
+            /** Anthropic Auth Profile */
+            anthropic_auth_profile?: string | null;
             /** Anthropic Auth Type */
             anthropic_auth_type?: ("api_key" | "claude_subscription") | null;
+            /** Anthropic Credential Mode */
+            anthropic_credential_mode?: string | null;
             /** Anthropic Disable Workload Identity Federation */
             anthropic_disable_workload_identity_federation?: boolean | null;
+            /** Anthropic Execution Mode */
+            anthropic_execution_mode?: string | null;
             /** Anthropic Federation Rule Id */
             anthropic_federation_rule_id?: string | null;
             /** Anthropic Federation Workspace Id */
@@ -40779,10 +41545,18 @@ export interface components {
             anthropic_keycloak_scope?: string | null;
             /** Anthropic Keycloak Token Url */
             anthropic_keycloak_token_url?: string | null;
+            /** Anthropic Native Request Body */
+            anthropic_native_request_body?: {
+                [key: string]: components["schemas"]["JsonValue"];
+            } | null;
+            /** Anthropic Oauth Compatibility */
+            anthropic_oauth_compatibility?: string | null;
             /** Anthropic Organization Id */
             anthropic_organization_id?: string | null;
             /** Anthropic Service Account Id */
             anthropic_service_account_id?: string | null;
+            /** Anthropic Token Dir */
+            anthropic_token_dir?: string | null;
             /** Api Base */
             api_base?: string | null;
             /** Api Key */
@@ -40954,6 +41728,10 @@ export interface components {
              * @description Path to a ChatGPT OAuth auth.json for this deployment.
              */
             chatgpt_auth_file?: string | null;
+            /** Chatgpt Auth Profile */
+            chatgpt_auth_profile?: string | null;
+            /** Chatgpt Token Dir */
+            chatgpt_token_dir?: string | null;
             /** Check Provider Endpoint */
             check_provider_endpoint?: boolean | null;
             /** Citation Cost Per Token */
@@ -40991,6 +41769,8 @@ export interface components {
              * @description Send the LiteLLM user id of the calling key as the `user` field on Fireworks AI chat, responses and messages requests.
              */
             fireworks_forward_user_id?: boolean | null;
+            /** Forward Reasoning Content */
+            forward_reasoning_content?: boolean | null;
             /** Gcs Bucket Name */
             gcs_bucket_name?: string | null;
             /** Github Copilot App Id */
@@ -41270,6 +42050,11 @@ export interface components {
             } | null;
             /** Quality Router Default Model */
             quality_router_default_model?: string | null;
+            /**
+             * Reasoning Content Field
+             * @description Historical assistant reasoning field: reasoning_content (default) or reasoning.
+             */
+            reasoning_content_field?: string | null;
             /** Region Name */
             region_name?: string | null;
             /** Regional Endpoint Uplift Multiplier */
@@ -41350,6 +42135,8 @@ export interface components {
             tpm?: number | null;
             /** Tpm Counts Cached Tokens */
             tpm_counts_cached_tokens?: boolean | null;
+            /** Use Anthropic Oauth */
+            use_anthropic_oauth?: boolean | null;
             /** Use Chat Completions Api */
             use_chat_completions_api?: boolean | null;
             /**
@@ -43095,6 +43882,20 @@ export interface components {
          * @enum {string}
          */
         LitellmUserRoles: "proxy_admin" | "proxy_admin_viewer" | "org_admin" | "internal_user" | "internal_user_viewer" | "team" | "customer";
+        /**
+         * LiveSessionCreateResponse
+         * @description Provider Live session response, forwarded with session metadata.
+         */
+        LiveSessionCreateResponse: {
+            /** Session */
+            session: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /** Transport */
+            transport?: {
+                [key: string]: components["schemas"]["JsonValue"];
+            } | null;
+        };
         /** LocalEnvironment */
         LocalEnvironment: {
             /** Skills */
@@ -45066,6 +45867,8 @@ export interface components {
             delegate_auth_to_upstream: boolean;
             /** Description */
             description?: string | null;
+            /** Disallowed Tools */
+            disallowed_tools?: string[] | null;
             /** Env */
             env?: {
                 [key: string]: string;
@@ -51022,25 +51825,6 @@ export interface components {
              */
             type: "tool_search_output";
         };
-        /** ResponsesAPIAllowedToolsToolChoice */
-        ResponsesAPIAllowedToolsToolChoice: {
-            /**
-             * Mode
-             * @enum {string}
-             */
-            mode: "auto" | "required";
-            /** Tools */
-            tools: {
-                [key: string]: unknown;
-            }[];
-            /**
-             * Type
-             * @constant
-             */
-            type: "allowed_tools";
-        } & {
-            [key: string]: unknown;
-        };
         /** ResponsesAPIBackgroundOptions */
         ResponsesAPIBackgroundOptions: {
             /**
@@ -51246,7 +52030,7 @@ export interface components {
             /** Output */
             output: (components["schemas"]["ResponseOutputMessage"] | components["schemas"]["ResponseFileSearchToolCall"] | components["schemas"]["ResponseFunctionToolCall"] | components["schemas"]["ResponseFunctionToolCallOutputItem"] | components["schemas"]["ResponseFunctionWebSearch"] | components["schemas"]["ResponseComputerToolCall"] | components["schemas"]["ResponseComputerToolCallOutputItem"] | components["schemas"]["ResponseReasoningItem"] | components["schemas"]["ResponseToolSearchCall"] | components["schemas"]["ResponseToolSearchOutputItem"] | components["schemas"]["ResponseCompactionItem"] | components["schemas"]["ImageGenerationCall"] | components["schemas"]["ResponseCodeInterpreterToolCall"] | components["schemas"]["LocalShellCall"] | components["schemas"]["LocalShellCallOutput"] | components["schemas"]["ResponseFunctionShellToolCall"] | components["schemas"]["ResponseFunctionShellToolCallOutput"] | components["schemas"]["ResponseApplyPatchToolCall"] | components["schemas"]["ResponseApplyPatchToolCallOutput"] | components["schemas"]["McpCall"] | components["schemas"]["McpListTools"] | components["schemas"]["McpApprovalRequest"] | components["schemas"]["McpApprovalResponse"] | components["schemas"]["ResponseCustomToolCall"] | components["schemas"]["ResponseCustomToolCallOutputItem"] | {
                 [key: string]: unknown;
-            })[] | (components["schemas"]["GenericResponseOutputItem"] | components["schemas"]["OutputCodeInterpreterCall"] | components["schemas"]["OutputFunctionToolCall"] | components["schemas"]["OutputImageGenerationCall"] | components["schemas"]["ResponseFunctionToolCall"] | components["schemas"]["ResponseFunctionWebSearch"] | components["schemas"]["CustomToolCallOutputItem"] | components["schemas"]["OutputToolSearchCall"] | components["schemas"]["OutputToolSearchOutput"] | components["schemas"]["ResponseCompactionItem"])[];
+            })[] | (components["schemas"]["GenericResponseOutputItem"] | components["schemas"]["ResponseReasoningItem"] | components["schemas"]["OutputCodeInterpreterCall"] | components["schemas"]["OutputFunctionToolCall"] | components["schemas"]["OutputImageGenerationCall"] | components["schemas"]["ResponseFunctionToolCall"] | components["schemas"]["ResponseFunctionWebSearch"] | components["schemas"]["CustomToolCallOutputItem"] | components["schemas"]["ResponseToolSearchCall"] | components["schemas"]["OutputToolSearchCall"] | components["schemas"]["OutputToolSearchOutput"] | components["schemas"]["ResponseCompactionItem"])[];
             /** Parallel Tool Calls */
             parallel_tool_calls?: boolean | null;
             /** Previous Response Id */
@@ -51266,7 +52050,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             /** Tool Choice */
-            tool_choice?: components["schemas"]["ResponsesAPIAllowedToolsToolChoice"] | ("none" | "auto" | "required") | components["schemas"]["ToolChoiceAllowedParam"] | components["schemas"]["ToolChoiceTypesParam"] | components["schemas"]["ToolChoiceFunctionParam"] | components["schemas"]["ToolChoiceMcpParam"] | components["schemas"]["ToolChoiceCustomParam"] | components["schemas"]["ToolChoiceApplyPatchParam"] | components["schemas"]["ToolChoiceShellParam"] | null;
+            tool_choice?: ("none" | "auto" | "required") | components["schemas"]["ToolChoiceAllowedParam"] | components["schemas"]["ToolChoiceTypesParam"] | components["schemas"]["ToolChoiceFunctionParam"] | components["schemas"]["ToolChoiceMcpParam"] | components["schemas"]["ToolChoiceCustomParam"] | components["schemas"]["ToolChoiceApplyPatchParam"] | components["schemas"]["ToolChoiceShellParam"] | components["schemas"]["ClientToolSearchChoice"] | null;
             /** Tools */
             tools?: (components["schemas"]["FunctionTool"] | components["schemas"]["FileSearchTool"] | components["schemas"]["ComputerTool"] | components["schemas"]["ComputerUsePreviewTool"] | components["schemas"]["WebSearchTool"] | components["schemas"]["Mcp"] | components["schemas"]["CodeInterpreter"] | components["schemas"]["ImageGeneration"] | components["schemas"]["LocalShell"] | components["schemas"]["FunctionShellTool"] | components["schemas"]["CustomTool"] | components["schemas"]["NamespaceTool"] | components["schemas"]["ToolSearchTool"] | components["schemas"]["WebSearchPreviewTool"] | components["schemas"]["ApplyPatchTool"])[] | components["schemas"]["ResponseFunctionToolCall"][] | {
                 [key: string]: unknown;
@@ -56755,6 +57539,8 @@ export interface components {
             delegate_auth_to_upstream: boolean;
             /** Description */
             description?: string | null;
+            /** Disallowed Tools */
+            disallowed_tools?: string[] | null;
             /** Env */
             env?: {
                 [key: string]: string;
@@ -57026,6 +57812,8 @@ export interface components {
         UpdateRouterConfig: {
             /** Allowed Fails */
             allowed_fails?: number | null;
+            /** Chatgpt Profile Pool Model Groups */
+            chatgpt_profile_pool_model_groups?: string[] | null;
             /** Content Policy Fallbacks */
             content_policy_fallbacks?: {
                 [key: string]: (string | {
@@ -57544,6 +58332,19 @@ export interface components {
             retrievedUrl?: string;
             /** Urlretrievalstatus */
             urlRetrievalStatus?: string;
+        };
+        /** UsageAIChatRequest */
+        UsageAIChatRequest: {
+            /**
+             * Messages
+             * @description Chat messages (user/assistant history)
+             */
+            messages: components["schemas"]["ChatMessage"][];
+            /**
+             * Model
+             * @description Model to use for AI chat
+             */
+            model?: string | null;
         };
         /** UsageChartPoint */
         UsageChartPoint: {
@@ -58823,6 +59624,28 @@ export interface components {
              */
             role: "user";
         };
+        /** _LiveWebRTCResponse */
+        _LiveWebRTCResponse: {
+            session: components["schemas"]["_LiveWebRTCSessionHandle"];
+            transport: components["schemas"]["_LiveWebRTCTransport"];
+        };
+        /** _LiveWebRTCSessionHandle */
+        _LiveWebRTCSessionHandle: {
+            /** Id */
+            id: string;
+            /** Model */
+            model: string;
+        };
+        /** _LiveWebRTCTransport */
+        _LiveWebRTCTransport: {
+            /** Sdp */
+            sdp: string;
+            /**
+             * Type
+             * @constant
+             */
+            type: "webrtc";
+        };
         /** _NewChat */
         _NewChat: {
             /** A2A Agent Id */
@@ -59118,10 +59941,16 @@ export interface components {
             annotation_cost_per_page?: number | null;
             /** Annotation Cost Per Page Batches */
             annotation_cost_per_page_batches?: number | null;
+            /** Anthropic Auth Profile */
+            anthropic_auth_profile?: string | null;
             /** Anthropic Auth Type */
             anthropic_auth_type?: ("api_key" | "claude_subscription") | null;
+            /** Anthropic Credential Mode */
+            anthropic_credential_mode?: string | null;
             /** Anthropic Disable Workload Identity Federation */
             anthropic_disable_workload_identity_federation?: boolean | null;
+            /** Anthropic Execution Mode */
+            anthropic_execution_mode?: string | null;
             /** Anthropic Federation Rule Id */
             anthropic_federation_rule_id?: string | null;
             /** Anthropic Federation Workspace Id */
@@ -59152,10 +59981,18 @@ export interface components {
             anthropic_keycloak_scope?: string | null;
             /** Anthropic Keycloak Token Url */
             anthropic_keycloak_token_url?: string | null;
+            /** Anthropic Native Request Body */
+            anthropic_native_request_body?: {
+                [key: string]: components["schemas"]["JsonValue"];
+            } | null;
+            /** Anthropic Oauth Compatibility */
+            anthropic_oauth_compatibility?: string | null;
             /** Anthropic Organization Id */
             anthropic_organization_id?: string | null;
             /** Anthropic Service Account Id */
             anthropic_service_account_id?: string | null;
+            /** Anthropic Token Dir */
+            anthropic_token_dir?: string | null;
             /** Api Base */
             api_base?: string | null;
             /** Api Key */
@@ -59327,6 +60164,10 @@ export interface components {
              * @description Path to a ChatGPT OAuth auth.json for this deployment.
              */
             chatgpt_auth_file?: string | null;
+            /** Chatgpt Auth Profile */
+            chatgpt_auth_profile?: string | null;
+            /** Chatgpt Token Dir */
+            chatgpt_token_dir?: string | null;
             /** Check Provider Endpoint */
             check_provider_endpoint?: boolean | null;
             /** Citation Cost Per Token */
@@ -59364,6 +60205,8 @@ export interface components {
              * @description Send the LiteLLM user id of the calling key as the `user` field on Fireworks AI chat, responses and messages requests.
              */
             fireworks_forward_user_id?: boolean | null;
+            /** Forward Reasoning Content */
+            forward_reasoning_content?: boolean | null;
             /** Gcs Bucket Name */
             gcs_bucket_name?: string | null;
             /** Github Copilot App Id */
@@ -59643,6 +60486,11 @@ export interface components {
             } | null;
             /** Quality Router Default Model */
             quality_router_default_model?: string | null;
+            /**
+             * Reasoning Content Field
+             * @description Historical assistant reasoning field: reasoning_content (default) or reasoning.
+             */
+            reasoning_content_field?: string | null;
             /** Region Name */
             region_name?: string | null;
             /** Regional Endpoint Uplift Multiplier */
@@ -59723,6 +60571,8 @@ export interface components {
             tpm?: number | null;
             /** Tpm Counts Cached Tokens */
             tpm_counts_cached_tokens?: boolean | null;
+            /** Use Anthropic Oauth */
+            use_anthropic_oauth?: boolean | null;
             /** Use Chat Completions Api */
             use_chat_completions_api?: boolean | null;
             /**
@@ -60045,6 +60895,61 @@ export interface operations {
             };
         };
     };
+    oauth_protected_resource_lazymcp__well_known_oauth_protected_resource_lazymcp_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    oauth_protected_resource_lazymcp_scope__well_known_oauth_protected_resource_lazymcp__scope__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     oauth_protected_resource_aggregate__well_known_oauth_protected_resource_mcp_get: {
         parameters: {
             query?: never;
@@ -60083,6 +60988,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    oauth_protected_resource_lazymcp_toolset__well_known_oauth_protected_resource_toolset__name__lazymcp_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -68186,7 +69124,13 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description No request parameters are needed to restore the default email settings. */
+        requestBody?: {
+            content: {
+                /** @example {} */
+                "application/json": Record<string, never>;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -68194,7 +69138,9 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
         };
@@ -73932,6 +74878,775 @@ export interface operations {
             };
         };
     };
+    root_lazymcp_route_lazymcp_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_lazymcp_route_lazymcp_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_lazymcp_route_lazymcp_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_lazymcp_route_lazymcp_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_lazymcp_route_lazymcp_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_lazymcp_route_lazymcp_head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_lazymcp_route_lazymcp_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_lazymcp_route_lazymcp__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_lazymcp_route_lazymcp__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_lazymcp_route_lazymcp__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_lazymcp_route_lazymcp__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_lazymcp_route_lazymcp__options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_lazymcp_route_lazymcp__head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_lazymcp_route_lazymcp__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    oauth_protected_resource_lazymcp_lazymcp__well_known_oauth_protected_resource_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    scoped_lazymcp_route_lazymcp__scope_name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scoped_lazymcp_route_lazymcp__scope_name__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scoped_lazymcp_route_lazymcp__scope_name__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scoped_lazymcp_route_lazymcp__scope_name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scoped_lazymcp_route_lazymcp__scope_name__options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scoped_lazymcp_route_lazymcp__scope_name__head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scoped_lazymcp_route_lazymcp__scope_name__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scoped_lazymcp_route_lazymcp__scope_name___get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scoped_lazymcp_route_lazymcp__scope_name___put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scoped_lazymcp_route_lazymcp__scope_name___post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scoped_lazymcp_route_lazymcp__scope_name___delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scoped_lazymcp_route_lazymcp__scope_name___options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scoped_lazymcp_route_lazymcp__scope_name___head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scoped_lazymcp_route_lazymcp__scope_name___patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    oauth_protected_resource_lazymcp_scope_lazymcp__scope___well_known_oauth_protected_resource_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     lens_request_lens_get: {
         parameters: {
             query?: {
@@ -74791,7 +76506,7 @@ export interface operations {
             };
         };
     };
-    websocket_live_sessions_websocket_endpoint_get: {
+    websocket_realtime_websocket_endpoint_get_2: {
         parameters: {
             query?: never;
             header?: never;
@@ -74806,6 +76521,302 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    proxy_live_calls_live_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    websocket_codex_live_sideband_endpoint_get_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket Protocol Switched */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    websocket_live_sessions_websocket_endpoint_get_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket Protocol Switched */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_live_session_live_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "session": {
+                 *         "model": "gpt-live-1-codex",
+                 *         "type": "live"
+                 *       }
+                 *     }
+                 */
+                "application/json": {
+                    /** Api Base */
+                    api_base?: string | null;
+                    /** Model */
+                    model?: string | null;
+                    /** Session */
+                    session: {
+                        [key: string]: unknown;
+                    };
+                    /** Transport */
+                    transport?: {
+                        [key: string]: unknown;
+                    } | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveSessionCreateResponse"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveSessionCreateResponse"];
+                };
+            };
+        };
+    };
+    control_live_session_live_sessions__session_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    control_live_session_live_sessions__session_id__content_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fork_live_session_live_sessions__session_id__fork_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    control_live_session_live_sessions__session_id__hangup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    control_live_session_live_sessions__session_id__refer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    control_live_session_live_sessions__session_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };
@@ -79659,7 +81670,7 @@ export interface operations {
             };
         };
     };
-    websocket_live_sessions_websocket_endpoint_get_3: {
+    websocket_realtime_websocket_endpoint_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -79677,7 +81688,303 @@ export interface operations {
             };
         };
     };
-    websocket_realtime_websocket_endpoint_get_5: {
+    proxy_live_calls_openai_v1_live_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    websocket_codex_live_sideband_endpoint_get_3: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket Protocol Switched */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    websocket_live_sessions_websocket_endpoint_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket Protocol Switched */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_live_session_openai_v1_live_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "session": {
+                 *         "model": "gpt-live-1-codex",
+                 *         "type": "live"
+                 *       }
+                 *     }
+                 */
+                "application/json": {
+                    /** Api Base */
+                    api_base?: string | null;
+                    /** Model */
+                    model?: string | null;
+                    /** Session */
+                    session: {
+                        [key: string]: unknown;
+                    };
+                    /** Transport */
+                    transport?: {
+                        [key: string]: unknown;
+                    } | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveSessionCreateResponse"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveSessionCreateResponse"];
+                };
+            };
+        };
+    };
+    control_live_session_openai_v1_live_sessions__session_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    control_live_session_openai_v1_live_sessions__session_id__content_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fork_live_session_openai_v1_live_sessions__session_id__fork_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    control_live_session_openai_v1_live_sessions__session_id__hangup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    control_live_session_openai_v1_live_sessions__session_id__refer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    control_live_session_openai_v1_live_sessions__session_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    websocket_realtime_websocket_endpoint_get_8: {
         parameters: {
             query?: never;
             header?: never;
@@ -83373,7 +85680,7 @@ export interface operations {
             };
         };
     };
-    websocket_realtime_websocket_endpoint_get_3: {
+    websocket_realtime_websocket_endpoint_get_6: {
         parameters: {
             query?: never;
             header?: never;
@@ -83451,7 +85758,7 @@ export interface operations {
             };
         };
     };
-    websocket_realtime_websocket_endpoint_get: {
+    websocket_realtime_websocket_endpoint_get_4: {
         parameters: {
             query?: never;
             header?: never;
@@ -86408,6 +88715,9 @@ export interface operations {
                 end_date?: string | null;
                 /** @description When start_date and end_date are provided, summarize=true returns aggregated data by date (legacy behavior), summarize=false returns filtered individual logs */
                 summarize?: boolean;
+                session_id?: string | null;
+                page?: number | null;
+                page_size?: number | null;
             };
             header?: never;
             path?: never;
@@ -89791,6 +92101,473 @@ export interface operations {
             };
         };
     };
+    oauth_protected_resource_lazymcp_toolset_toolset__name__lazymcp__well_known_oauth_protected_resource_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toolset_lazymcp_route_toolset__toolset_name__lazymcp_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                toolset_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toolset_lazymcp_route_toolset__toolset_name__lazymcp_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                toolset_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toolset_lazymcp_route_toolset__toolset_name__lazymcp_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                toolset_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toolset_lazymcp_route_toolset__toolset_name__lazymcp_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                toolset_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toolset_lazymcp_route_toolset__toolset_name__lazymcp_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                toolset_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toolset_lazymcp_route_toolset__toolset_name__lazymcp_head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                toolset_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toolset_lazymcp_route_toolset__toolset_name__lazymcp_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                toolset_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toolset_lazymcp_route_toolset__toolset_name__lazymcp__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                toolset_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toolset_lazymcp_route_toolset__toolset_name__lazymcp__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                toolset_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toolset_lazymcp_route_toolset__toolset_name__lazymcp__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                toolset_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toolset_lazymcp_route_toolset__toolset_name__lazymcp__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                toolset_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toolset_lazymcp_route_toolset__toolset_name__lazymcp__options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                toolset_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toolset_lazymcp_route_toolset__toolset_name__lazymcp__head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                toolset_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toolset_lazymcp_route_toolset__toolset_name__lazymcp__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                toolset_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     toolset_mcp_route_toolset__toolset_name__mcp_get: {
         parameters: {
             query?: never;
@@ -90446,6 +93223,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UIThemeAssetUploadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    usage_ai_chat_usage_ai_chat_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UsageAIChatRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -94506,7 +97316,7 @@ export interface operations {
             };
         };
     };
-    websocket_live_sessions_websocket_endpoint_get_2: {
+    websocket_realtime_websocket_endpoint_get_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -94521,6 +97331,375 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    proxy_live_calls_v1_live_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    websocket_codex_live_sideband_endpoint_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket Protocol Switched */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    websocket_live_sessions_websocket_endpoint_get_3: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket Protocol Switched */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_live_session_v1_live_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "session": {
+                 *         "model": "gpt-live-1-codex",
+                 *         "type": "live"
+                 *       }
+                 *     }
+                 */
+                "application/json": {
+                    /** Api Base */
+                    api_base?: string | null;
+                    /** Model */
+                    model?: string | null;
+                    /** Session */
+                    session: {
+                        [key: string]: unknown;
+                    };
+                    /** Transport */
+                    transport?: {
+                        [key: string]: unknown;
+                    } | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveSessionCreateResponse"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveSessionCreateResponse"];
+                };
+            };
+        };
+    };
+    create_live_session_v1_live_sessions_webrtc_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "session": {
+                 *         "client": {
+                 *           "data_channel": {
+                 *             "allowed_client_events": [
+                 *               "session.close"
+                 *             ]
+                 *           }
+                 *         },
+                 *         "model": "gpt-live-1"
+                 *       },
+                 *       "transport": {
+                 *         "sdp": "v=0",
+                 *         "type": "webrtc"
+                 *       }
+                 *     }
+                 */
+                "application/json": {
+                    /** _LiveWebRTCSessionConfig */
+                    session: {
+                        client?: {
+                            data_channel?: {
+                                /** Allowed Client Events */
+                                allowed_client_events?: string[] | null;
+                            } | null;
+                        } | null;
+                        /** Model */
+                        model: string;
+                    };
+                    /** _LiveWebRTCTransport */
+                    transport: {
+                        /** Sdp */
+                        sdp: string;
+                        /**
+                         * Type
+                         * @constant
+                         */
+                        type: "webrtc";
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["_LiveWebRTCResponse"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["_LiveWebRTCResponse"];
+                };
+            };
+        };
+    };
+    control_live_session_v1_live_sessions__session_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    control_live_session_v1_live_sessions__session_id__content_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fork_live_session_v1_live_sessions__session_id__fork_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    control_live_session_v1_live_sessions__session_id__hangup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    control_live_session_v1_live_sessions__session_id__refer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    control_live_session_v1_live_sessions__session_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };
@@ -96400,7 +99579,7 @@ export interface operations {
             };
         };
     };
-    websocket_realtime_websocket_endpoint_get_4: {
+    websocket_realtime_websocket_endpoint_get_7: {
         parameters: {
             query?: never;
             header?: never;
@@ -96478,7 +99657,7 @@ export interface operations {
             };
         };
     };
-    websocket_realtime_websocket_endpoint_get_2: {
+    websocket_realtime_websocket_endpoint_get_5: {
         parameters: {
             query?: never;
             header?: never;

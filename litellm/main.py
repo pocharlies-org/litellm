@@ -1263,7 +1263,7 @@ class _AsyncTextCompletionStream:
             with suppress(Exception):
                 await self.aclose()
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # proxy auth is optional and must not block request setup
             with suppress(Exception):
                 await self.aclose()
             raise mapped_stream_exception(

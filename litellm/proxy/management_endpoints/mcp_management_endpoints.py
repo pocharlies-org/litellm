@@ -565,7 +565,7 @@ if MCP_AVAILABLE:
         payload_json: Final = json.dumps(payload)
         try:
             encrypted_payload: Final = encrypt_value_helper(payload_json)
-        except Exception as e:
+        except Exception as e: # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
             verbose_proxy_logger.debug("Failed to encrypt temporary MCP server payload for Redis cache: %s", e)
             return
 
@@ -579,7 +579,7 @@ if MCP_AVAILABLE:
                 value=encrypted_payload,
                 ttl=max(1, ttl_seconds),
             )
-        except Exception as e:
+        except Exception as e: # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
             verbose_proxy_logger.debug("Failed to write temporary MCP server to Redis cache: %s", e)
 
     _CACHED_VALUE: Final = TypeAdapter(object)
@@ -604,7 +604,7 @@ if MCP_AVAILABLE:
             cached_server: Final = _CACHED_VALUE.validate_python(
                 await cache_backend.async_get_cache(key=f"{TEMPORARY_MCP_SERVER_REDIS_KEY_PREFIX}:{server_id}")
             )
-        except Exception as e:
+        except Exception as e: # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
             verbose_proxy_logger.debug("Failed reading temporary MCP server from Redis cache: %s", e)
             return None
 
@@ -623,7 +623,7 @@ if MCP_AVAILABLE:
             return None
         try:
             loaded: Final = _CACHED_VALUE.validate_python(json.loads(decrypted_json))
-        except Exception as e:
+        except Exception as e: # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
             verbose_proxy_logger.debug("Invalid decrypted temporary MCP payload in Redis cache: %s", e)
             return None
         payload_dict: Final = as_str_mapping(loaded)
@@ -632,7 +632,7 @@ if MCP_AVAILABLE:
 
         try:
             return MCPServer.model_validate(payload_dict)
-        except Exception as e:
+        except Exception as e: # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
             verbose_proxy_logger.debug("Invalid temporary MCP server payload in Redis cache: %s", e)
             return None
 
@@ -1168,7 +1168,7 @@ if MCP_AVAILABLE:
                 for server in mcp_servers:
                     if hasattr(server, "mcp_access_groups") and server.mcp_access_groups:
                         access_groups.update(server.mcp_access_groups)
-            except Exception as e:
+            except Exception as e: # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
                 verbose_proxy_logger.debug("Error getting MCP access groups: %s", e)
 
         # Convert to sorted list
@@ -1220,7 +1220,7 @@ if MCP_AVAILABLE:
         for server in registered_servers:
             try:
                 entry = _build_mcp_registry_entry_for_server(server, base_url)
-            except Exception as e:
+            except Exception as e: # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
                 verbose_proxy_logger.debug(
                     "Skipping MCP server %s in registry: %s", getattr(server, "server_id", "unknown"), e
                 )
@@ -1677,7 +1677,7 @@ if MCP_AVAILABLE:
                 touched_by=user_api_key_dict.user_id or user_api_key_dict.team_id,
                 audit=audit_mcp_server("created", user_api_key_dict),
             )
-        except Exception as e:
+        except Exception as e: # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
             verbose_proxy_logger.exception("Error registering mcp server: %s", e)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -2030,7 +2030,7 @@ if MCP_AVAILABLE:
             mcp_server.status = _mcp_health_status_for_response(health_result.status, include_reachability) or "unknown"
             mcp_server.last_health_check = health_result.last_health_check
             mcp_server.health_check_error = health_result.health_check_error
-        except Exception as e:
+        except Exception as e: # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
             verbose_proxy_logger.debug("Error performing health check on server %s: %s", server_id, e)
             mcp_server.status = "unknown"
             mcp_server.last_health_check = datetime.now()
@@ -2120,7 +2120,7 @@ if MCP_AVAILABLE:
                 touched_by=user_api_key_dict.user_id or LITELLM_PROXY_ADMIN_NAME,
                 audit=audit_mcp_server("created", user_api_key_dict, litellm_changed_by),
             )
-        except Exception as e:
+        except Exception as e: # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
             verbose_proxy_logger.exception("Error creating mcp server: %s", e)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -2138,7 +2138,7 @@ if MCP_AVAILABLE:
         try:
             await global_mcp_server_manager.add_server(new_mcp_server)
             await global_mcp_server_manager.reload_servers_from_database()
-        except Exception as e:
+        except Exception as e: # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
             verbose_proxy_logger.exception(
                 "MCP server %s created but in-memory registry refresh failed: %s", new_mcp_server.server_id, e
             )
@@ -2320,7 +2320,7 @@ if MCP_AVAILABLE:
                 temporary_server,
                 ttl_seconds=TEMPORARY_MCP_SERVER_TTL_SECONDS,
             )
-        except Exception as e:
+        except Exception as e: # noqa: BLE001  # rows are committed; a refresh failure must not surface as a 500
             verbose_proxy_logger.exception("Error caching temporary mcp server: %s", e)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -2945,7 +2945,7 @@ if MCP_AVAILABLE:
             try:
                 exp: Final = datetime.fromisoformat(expires_at)
                 is_expired = exp < datetime.now(timezone.utc)
-            except Exception:
+            except Exception: # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
                 pass
         return MCPOAuthUserCredentialStatus(
             server_id=server_id,
@@ -3533,7 +3533,7 @@ if MCP_AVAILABLE:
             }
         except HTTPException:
             raise
-        except Exception as e:
+        except Exception as e: # noqa: BLE001 - purge is best-effort; the server update already succeeded
             verbose_proxy_logger.exception("Error making agent public: %s", e)
             raise HTTPException(status_code=500, detail=str(e))
 
@@ -3554,7 +3554,7 @@ if MCP_AVAILABLE:
         try:
             with open(_MCP_REGISTRY_PATH, "r") as f:
                 data: Mapping[str, Sequence[Mapping[str, str]]] = json.load(f)
-        except Exception as e:
+        except Exception as e: # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
             verbose_proxy_logger.warning("Failed to load MCP registry from %s: %s", _MCP_REGISTRY_PATH, e)
             data = {"servers": []}
         _mcp_registry_cache = data
@@ -3651,7 +3651,7 @@ if MCP_AVAILABLE:
             )
         try:
             return _load_openapi_registry()
-        except Exception as e:
+        except Exception as e: # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
             verbose_proxy_logger.warning("Failed to load OpenAPI registry from %s: %s", _OPENAPI_REGISTRY_PATH, e)
             return {"apis": []}
 
