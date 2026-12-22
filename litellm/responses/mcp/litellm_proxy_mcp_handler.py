@@ -122,7 +122,7 @@ async def read_saved_toolset(name: str) -> bool | Exception:
         if prisma_client is None:
             return False
         return await global_mcp_server_manager.get_toolset_by_name_cached(prisma_client, name) is not None
-    except Exception as e: # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+    except Exception as e:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
         return e
 
 
@@ -402,7 +402,7 @@ class LiteLLM_Proxy_MCP_Handler:
                     **({"access_group_ids": []} if not group_servers else {}),
                 }
             )
-        except Exception as _e: # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+        except Exception as _e:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
             verbose_logger.debug("Could not apply toolset permissions: %s", _e)
             return user_api_key_auth
 
@@ -438,7 +438,7 @@ class LiteLLM_Proxy_MCP_Handler:
                 and not has_team_unbound_mcp_admin_view(user_api_key_auth)
                 and toolset.toolset_id not in await (granted_toolsets or granted_toolset_ids)(user_api_key_auth)
             )
-        except Exception as _e: # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+        except Exception as _e:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
             verbose_logger.debug("Could not resolve '%s' as toolset: %s", name, _e)
             return ("server", name)
         if not denied:
@@ -1162,7 +1162,7 @@ class LiteLLM_Proxy_MCP_Handler:
                         start_time=start_time,
                         **logging_request_data,
                     )
-                except Exception as logging_error: # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+                except Exception as logging_error:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
                     verbose_logger.debug(
                         "Failed to initialize logging for MCP tool call %s: %s",
                         tool_name,
@@ -1179,7 +1179,7 @@ class LiteLLM_Proxy_MCP_Handler:
                             input=logging_input,
                             api_key="",
                         )
-                    except Exception: # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+                    except Exception:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
                         verbose_logger.exception("Failed to run pre_call for MCP tool logging")
 
                 standard_logging_mcp_tool_call: StandardLoggingMCPToolCall = {
@@ -1255,7 +1255,7 @@ class LiteLLM_Proxy_MCP_Handler:
                             start_time=start_time,
                             end_time=datetime.now(),
                         )
-                    except Exception: # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+                    except Exception:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
                         verbose_logger.exception("Failed to run post-call logging for MCP tool call %s", tool_name)
                     try:
                         from mcp.types import InputRequiredResult
@@ -1280,7 +1280,7 @@ class LiteLLM_Proxy_MCP_Handler:
                                     redact_result=isinstance(request_logging_obj, LiteLLMLoggingObj)
                                     and should_redact_message_logging(request_logging_obj.model_call_details),
                                 )
-                    except Exception: # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+                    except Exception:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
                         verbose_logger.exception("Failed to log MCP tool call result for %s", tool_name)
 
                 # Format result for inclusion in response
@@ -1349,7 +1349,7 @@ class LiteLLM_Proxy_MCP_Handler:
                         "name": tool_name,
                     }
                 )
-            except Exception as e: # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+            except Exception as e:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
                 await LiteLLM_Proxy_MCP_Handler._log_mcp_tool_failure(
                     proxy_logging_obj=proxy_logging_obj,
                     user_api_key_auth=typed_user_api_key_auth,
@@ -1400,7 +1400,7 @@ class LiteLLM_Proxy_MCP_Handler:
                         if isinstance(tool_call, dict) and "function" in tool_call:
                             if "arguments" not in tool_call["function"]:
                                 tool_call["function"]["arguments"] = "{}"
-        except Exception: # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+        except Exception:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
             verbose_logger.exception("Failed to convert assistant message for MCP flow")
 
         if message_to_append:
@@ -1550,7 +1550,7 @@ class LiteLLM_Proxy_MCP_Handler:
                     route="/responses/mcp/call_tool",
                     traceback_str=traceback_str,
                 )
-        except Exception: # noqa: BLE001  # logging failure must preserve the original tool exception
+        except Exception:  # noqa: BLE001  # logging failure must preserve the original tool exception
             verbose_logger.exception("Failed to log MCP tool call failure")
 
     @staticmethod

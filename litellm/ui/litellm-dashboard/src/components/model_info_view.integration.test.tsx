@@ -2000,7 +2000,7 @@ describe("ModelInfoView", () => {
       const user = userEvent.setup();
       await enterEditMode(user);
 
-      fireEvent.change(screen.getByRole("textbox", { name: "Model Info" }), {
+      const modelInfoChange = {
         target: {
           value: JSON.stringify({
             id: "123",
@@ -2009,7 +2009,8 @@ describe("ModelInfoView", () => {
             output_cost_per_token: 0.000026,
           }),
         },
-      });
+      };
+      fireEvent.change(screen.getByRole("textbox", { name: "Model Info" }), modelInfoChange);
       const payload = await save(user);
 
       expect(payload.model_info).toMatchObject({ id: "123", output_cost_per_token: 0.000026 });
