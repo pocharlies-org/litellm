@@ -157,8 +157,10 @@ def test_byte_anchor_matches_diagnostics_after_line_moves_in_an_identical_file(t
 
 
 def test_byte_identical_file_diagnostics_are_not_fork_owned():
-    upstream = byte_anchored((RawDiagnostic("f.py", 3, "R1"),), Path("/tmp"))
-    tree = byte_anchored((RawDiagnostic("f.py", 3, "R1"), RawDiagnostic("f.py", 4, "R2")), Path("/tmp"))
+    root = Path("/tmp")
+    (root / "f.py").write_text("x = 1\n")
+    upstream = byte_anchored((RawDiagnostic("f.py", 3, "R1"),), root)
+    tree = byte_anchored((RawDiagnostic("f.py", 3, "R1"), RawDiagnostic("f.py", 4, "R2")), root)
 
     assert fork_owned(tree, upstream) == {}
 
