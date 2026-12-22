@@ -487,7 +487,7 @@ async def avideo_remix(
     extra_headers: dict[str, object] | None = None,  # mutable-ok: forwarded provider headers
     extra_query: dict[str, object] | None = None,  # mutable-ok: forwarded provider query
     extra_body: dict[str, object] | None = None,  # mutable-ok: forwarded provider body
-    **kwargs: object,
+    **kwargs: object,  # kwargs-ok: forward provider-specific video options
 ) -> VideoObject:
     """
     Asynchronously calls the `video_remix` function with the given arguments and keyword arguments.
