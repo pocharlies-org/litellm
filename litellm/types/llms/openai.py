@@ -7,28 +7,13 @@ from types import MappingProxyType
 from typing import IO, TYPE_CHECKING, Annotated, Any, Final, Generic, Literal, Optional, Protocol, TypeAlias, Union
 
 import httpx
-from openai import Omit
 from openai._legacy_response import (
     HttpxBinaryResponseContent as _HttpxBinaryResponseContent,
 )
 from openai._types import Response as SDKResponse
-from openai.pagination import AsyncCursorPage, SyncCursorPage
-from openai.types import Batch, EmbeddingCreateParams, FileObject
 from openai.types.chat import ChatCompletionChunk
-from openai.types.chat.chat_completion_audio_param import ChatCompletionAudioParam
-from openai.types.chat.chat_completion_modality import ChatCompletionModality
-from openai.types.chat.chat_completion_prediction_content_param import (
-    ChatCompletionPredictionContentParam,
-)
-from openai.types.embedding import Embedding as OpenAIEmbedding
-from openai.types.fine_tuning.fine_tuning_job import FineTuningJob
 from openai.types.responses import ResponseReasoningItem
-from openai.types.responses.response import (
-    IncompleteDetails,
-    Response,
-    ResponseOutputItem,
-    Tool,
-)
+from openai.types.responses.response import IncompleteDetails, ResponseOutputItem, Tool
 from openai.types.responses.response_compaction_item import ResponseCompactionItem
 from openai.types.responses.response_create_params import (
     Reasoning,

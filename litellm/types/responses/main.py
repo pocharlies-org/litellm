@@ -1,9 +1,8 @@
 import builtins
 import json
 from collections.abc import Mapping, Sequence
-from typing import Final, Literal, Optional, Union
+from typing import Final, Literal
 
-from openai.types.responses.response_function_tool_call import ResponseFunctionToolCall
 from openai.types.responses.response_function_web_search import (
     Action,
     ActionOpenPage,

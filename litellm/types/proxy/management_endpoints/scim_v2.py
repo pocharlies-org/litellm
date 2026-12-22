@@ -1,7 +1,6 @@
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Final, Literal, Optional, TypeAlias, Union
+from typing import TYPE_CHECKING, Final, Literal, TypeAlias
 
-from fastapi import HTTPException
 from pydantic import (
     ConfigDict,
     EmailStr,
