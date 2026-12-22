@@ -155,6 +155,13 @@ def test_byte_anchor_matches_diagnostics_after_line_moves_in_an_identical_file(t
     assert old == moved
 
 
+def test_byte_identical_file_diagnostics_are_not_fork_owned():
+    upstream = byte_anchored((RawDiagnostic("f.py", 3, "R1"),), Path("/tmp"))
+    tree = byte_anchored((RawDiagnostic("f.py", 3, "R1"), RawDiagnostic("f.py", 4, "R2")), Path("/tmp"))
+
+    assert fork_owned(tree, upstream) == {}
+
+
 def test_snapshot_cache_round_trips_and_rejects_garbage():
     snapshot: Final = _snap("a", "a", "b")
 

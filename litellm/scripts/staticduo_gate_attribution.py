@@ -108,11 +108,20 @@ def counts(snapshot: Snapshot) -> Counts:
 
 
 def fork_owned(tree: Snapshot, upstream: Snapshot) -> Counts:
+    # A byte-identical file can gain type diagnostics when an imported module
+    # changes. Those diagnostics are upstream graph effects, so exclude the
+    # whole file before applying multiset subtraction.
+    unchanged_byte_files: Final = {
+        (diagnostic.path, diagnostic.anchor[0])
+        for diagnostic in upstream
+        if len(diagnostic.anchor) == 3 and diagnostic.anchor[1:] == ("", "")
+    }
     return counts(
         MappingProxyType(
             {
                 diagnostic: count - upstream.get(diagnostic, 0)
                 for diagnostic, count in tree.items()
+                if (diagnostic.path, diagnostic.anchor[0]) not in unchanged_byte_files
                 if count > upstream.get(diagnostic, 0)
             }
         )
