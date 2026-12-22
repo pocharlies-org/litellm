@@ -669,7 +669,7 @@ def print_verbose(
             verbose_logger.error(print_statement)
         if litellm.set_verbose is True and logger_only is False:
             print(print_statement)  # noqa: T201
-    except Exception:  # noqa: TRY203  # preserve callback traceback while propagating validation failure
+    except Exception:
         pass
 
 
@@ -4856,7 +4856,7 @@ def _lookup_mapped_model_info(lookup: Callable[[], _ModelInfoT]) -> _ModelInfoT 
         info: Final = lookup()
     except ModelNotMappedError:
         return ModelInfoLookupMiss(tripped=False)
-    except Exception:  # noqa: TRY203  # preserve optional dependency traceback
+    except Exception:
         return ModelInfoLookupMiss(tripped=True)
     return ModelInfoLookupMiss(tripped=False) if is_generalized_model_info(info) else info
 
@@ -7705,7 +7705,7 @@ def get_max_tokens(model: str) -> int | None:
         else:
             raise Exception()
         return None
-    except Exception:  # noqa: TRY203  # preserve configuration traceback
+    except Exception:
         raise Exception(
             f"Model {model} isn't mapped yet. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json"
         )
