@@ -16,6 +16,7 @@ import pytest
 from fastapi import HTTPException, Request
 
 import litellm
+from litellm.litellm_core_utils.api_route_to_call_types import get_call_types_for_route
 from litellm.proxy._types import (
     LiteLLM_UserTable,
     LitellmUserRoles,
@@ -28,14 +29,16 @@ from litellm.proxy.auth.auth_utils import (
     is_authentication_failure,
     refusals_fail_authentication,
     _allow_model_level_clientside_configurable_parameters,
+    _check_valid_ip,
     _get_customer_id_from_standard_headers,
     abbreviate_api_key,
     check_complete_credentials,
     check_if_request_size_is_safe,
     custom_auth_common_checks_warning,
     enforce_key_ip_allowlist,
-    enforce_team_s3_bucket_allowlist,
     get_customer_user_header_from_mapping,
+    log_once_if_budget_reservation_disabled,
+    warn_once_if_custom_auth_skips_common_checks,
     get_end_user_id_from_request_body,
     get_key_mcp_rpm_limit,
     get_key_model_rpm_limit,
@@ -46,11 +49,12 @@ from litellm.proxy.auth.auth_utils import (
     get_project_model_rpm_limit,
     get_project_model_tpm_limit,
     get_request_route_template,
+    enforce_team_s3_bucket_allowlist,
     is_request_body_safe,
-    log_once_if_budget_reservation_disabled,
+    normalize_request_route,
     pre_db_read_auth_checks,
-    warn_once_if_custom_auth_skips_common_checks,
 )
+from litellm.proxy.auth.route_checks import RouteChecks
 from litellm.proxy.common_utils.http_parsing_utils import populate_request_with_path_params, read_request_body
 from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
 from litellm.proxy.utils import ProxyLogging
@@ -99,6 +103,55 @@ def test_key_ip_allowlist_enforces_the_resolved_address(
         with pytest.raises(HTTPException) as denial:
             enforce_key_ip_allowlist(allowlist, request, use_xff)
         assert denial.value.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "allowlist,peer,forwarded,use_xff,permitted",
+    [
+        (["192.0.2.7"], "192.0.2.7", None, False, True),
+        (["192.0.2.7"], "::ffff:192.0.2.7", None, False, True),
+        (["::ffff:192.0.2.7"], "192.0.2.7", None, False, True),
+        (["192.0.2.7"], "::ffff:192.0.2.8", None, False, False),
+        (["192.0.2.0/24"], "192.0.2.255", None, False, True),
+        (["192.0.2.0/24"], "::ffff:192.0.2.7", None, False, True),
+        (["192.0.2.0/24"], "192.0.3.0", None, False, False),
+        (["2001:db8::/32"], "2001:db8::7", None, False, True),
+        (["2001:db8::/32"], "2001:db9::7", None, False, False),
+        (["2001:db8::7"], "2001:0db8:0:0:0:0:0:7", None, False, True),
+        (["::/0"], "::ffff:192.0.2.7", None, False, False),
+        (["not-an-address", "192.0.2.0/24"], "192.0.2.7", None, False, True),
+        (["not-an-address", "192.0.2.0/33"], "192.0.2.7", None, False, False),
+        ([3221225991], "192.0.2.7", None, False, False),
+        (["192.0.2.0/255.255.255.0"], "192.0.2.7", None, False, False),
+        (["192.0.2.7/0.0.0.0"], "198.51.100.1", None, False, False),
+        (["192.0.2.0/0.0.0.255"], "192.0.2.7", None, False, False),
+        (["fe80::1%3"], "fe80::1%3", None, False, True),
+        (["fe80::1%3"], "fe80::1%4", None, False, False),
+        (["fe80::1%3"], "fe80::1", None, False, False),
+        (["fe80::/10"], "fe80::1%3", None, False, False),
+        (["192.0.2.7"], "198.51.100.1", "::ffff:192.0.2.7%3", True, False),
+        (["192.0.2.0/24"], "198.51.100.1", "::ffff:192.0.2.7%3", True, False),
+        (["192.0.2.0/24"], "198.51.100.1", "192.0.2.7", True, True),
+        (["192.0.2.0/24"], "192.0.2.7", "198.51.100.1", True, False),
+        (["192.0.2.0/24"], "192.0.2.7", "192.0.2.7, 192.0.2.8", True, False),
+        (["192.0.2.7, 192.0.2.8"], "198.51.100.1", "192.0.2.7, 192.0.2.8", True, True),
+        (["0.0.0.0/0"], "192.0.2.7", "", True, False),
+        (["0.0.0.0/0"], None, None, False, False),
+        ([], "192.0.2.7", None, False, False),
+    ],
+)
+def test_general_allowed_ips_matches_addresses_and_ranges(
+    allowlist: list[object], peer: str | None, forwarded: str | None, use_xff: bool, permitted: bool
+) -> None:
+    request: Final = Request(
+        {
+            "type": "http",
+            "client": (peer, 8000) if peer is not None else None,
+            "headers": [(b"x-forwarded-for", forwarded.encode())] if forwarded is not None else [],
+        }
+    )
+
+    assert _check_valid_ip(allowlist, request, use_xff)[0] is permitted
 
 
 @pytest.mark.parametrize(
@@ -1792,6 +1845,9 @@ _URL_SELECTED_MODEL_ROUTES: Final = (
     ("/v1beta/models/premium-model:generateContent", "premium-model"),
     ("/models/premium-model:generateContent", "premium-model"),
     ("/v1beta/models/premium-model:streamGenerateContent", "premium-model"),
+    ("/v1/models/premium-model:generateContent", "premium-model"),
+    ("/v1/models/provider/premium-model:streamGenerateContent", "provider/premium-model"),
+    ("/v1/models/premium-model:7b:countTokens", "premium-model:7b"),
     ("/models/provider/premium-model:7b:streamGenerateContent", "provider/premium-model:7b"),
     ("/v1beta/models/premium-model:countTokens", "premium-model"),
     ("/v1beta/models/premium-model:7b:countTokens", "premium-model:7b"),
@@ -1824,11 +1880,42 @@ def test_get_model_from_request_checks_the_url_model_on_routes_served_from_the_u
     assert get_model_from_request(request_data=request_data, route=route) == url_model
 
 
+@pytest.mark.parametrize("route", ["/v1/models/llama3:8b", "/openai/v1/models/ft:gpt-4o-mini:my-org::abc123"])
+def test_get_model_from_request_reads_no_model_from_an_openai_model_info_route_with_a_colon_id(route: str) -> None:
+    assert get_model_from_request(request_data={}, route=route) is None
+
+
+@pytest.mark.usefixtures("no_inference_model_override")
+@pytest.mark.parametrize("route", ["/v1/models/:generateContent", "/v1beta/models/:generateContent"])
+def test_get_model_from_request_checks_the_body_model_when_the_url_model_is_empty(route: str) -> None:
+    assert get_model_from_request(request_data={"model": "premium-model"}, route=route) == "premium-model"
+
+
+@pytest.mark.parametrize("action", ["generateContent", "streamGenerateContent"])
+def test_v1_gemini_request_route_is_tracked_and_guarded_like_v1beta(action: str) -> None:
+    v1_route: Final = normalize_request_route(f"/v1/models/gemini-text:{action}")
+    v1beta_route: Final = normalize_request_route(f"/v1beta/models/gemini-text:{action}")
+
+    assert RouteChecks.is_llm_api_route(v1_route) is True
+    assert get_call_types_for_route(v1_route) is not None
+    assert get_call_types_for_route(v1_route) == get_call_types_for_route(v1beta_route)
+
+
+def test_v1_count_tokens_request_route_is_an_llm_api_route() -> None:
+    assert RouteChecks.is_llm_api_route(normalize_request_route("/v1/models/gemini-text:countTokens")) is True
+
+
+@pytest.mark.parametrize("route", ["/v1/models/gpt-4o", "/v1/models/llama3:8b"])
+def test_openai_model_info_request_route_still_collapses_the_model_id(route: str) -> None:
+    assert normalize_request_route(route) == "/v1/models/{model}"
+
+
 @pytest.mark.parametrize(
     "route, url_model",
     [
         ("/v1beta/models/premium-model:countTokens", "premium-model"),
         ("/models/premium-model:7b:countTokens", "premium-model:7b"),
+        ("/v1/models/premium-model:7b:countTokens", "premium-model:7b"),
     ],
 )
 def test_get_model_from_request_checks_count_tokens_on_the_url_model_over_proxy_wide_models(
@@ -2816,8 +2903,7 @@ def test_get_model_from_request_handles_managed_id_decoder_failures():
         "/openai/v1/live/sessions",
     ],
 )
-@pytest.mark.parametrize("encoded", [False, True])
-def test_get_model_from_request_extracts_realtime_session_model(route, encoded):
+def test_get_model_from_request_extracts_realtime_session_model(route):
     """The effective realtime model lives in ``session.model`` (not the
     top-level ``model``). It must be surfaced so can_key_call_model() can
     validate the model a restricted key is actually requesting.
@@ -2827,47 +2913,11 @@ def test_get_model_from_request_extracts_realtime_session_model(route, encoded):
     """
     assert (
         get_model_from_request(
-            request_data={"session": '{"model":"gpt-realtime"}' if encoded else {"model": "gpt-realtime"}},
+            request_data={"session": {"type": "realtime", "model": "gpt-realtime"}},
             route=route,
         )
         == "gpt-realtime"
     )
-
-
-@pytest.mark.parametrize("session", ['{"model":"actual-voice"}', {"model": "actual-voice"}])
-@pytest.mark.parametrize(
-    "route",
-    [
-        "/v1/realtime/calls",
-        "/v1/live",
-        "/live",
-        "/openai/v1/live",
-        "/v1/live/sessions",
-        "/live/sessions",
-        "/openai/v1/live/sessions",
-        "/v1/live/sessions/incoming/accept",
-    ],
-)
-def test_realtime_calls_auth_uses_executed_session_model_despite_decoys(session, route):
-    assert (
-        get_model_from_request(
-            request_data={"model": "body-decoy", "session": session},
-            route=route,
-            request_query_params={"model": "query-decoy"},
-            request_headers={"x-litellm-model": "header-decoy"},
-        )
-        == "actual-voice"
-    )
-
-
-@pytest.mark.parametrize("model", ["voice,alias", " voice "])
-def test_realtime_calls_auth_preserves_exact_session_model(model):
-    assert get_model_from_request(request_data={"session": {"model": model}}, route="/v1/realtime/calls") == model
-
-
-@pytest.mark.parametrize("session", ["invalid", "null", "[]", "12", '"text"', "{}"])
-def test_realtime_model_extraction_ignores_invalid_serialized_session(session):
-    assert get_model_from_request(request_data={"session": session}, route="/v1/realtime/calls") is None
 
 
 def test_get_model_from_request_realtime_includes_top_level_and_session_model():
@@ -5263,17 +5313,6 @@ def test_observability_ban_covers_canonical_supported_callback_params():
 # ── pricing injection (global model cost registry poisoning) ──────────────────
 
 
-@pytest.mark.parametrize("field", ["chatgpt_auth_profile", "chatgpt_token_dir", "chatgpt_auth_file"])
-def test_chatgpt_auth_selection_fields_rejected_from_request_body_by_default(field):
-    with pytest.raises(ValueError, match=field):
-        is_request_body_safe(
-            request_body={"model": "chatgpt/gpt-5.4", field: "account2"},
-            general_settings={},
-            llm_router=None,
-            model="chatgpt/gpt-5.4",
-        )
-
-
 class TestPricingInjectionBlocked:
     """Authenticated clients must not be able to mutate the global
     litellm.model_cost registry by supplying pricing fields in the request
@@ -6355,6 +6394,7 @@ class TestIsRequestBodySafeBlocksVertexTargetOverrides:
         [
             "/openai/deployments/gemini-pinned/chat/completions",
             "/v1beta/models/gemini-pinned:generateContent",
+            "/v1/models/gemini-pinned:generateContent",
         ],
     )
     def test_model_named_in_the_route_needs_the_opt_in_too(self, route: str) -> None:

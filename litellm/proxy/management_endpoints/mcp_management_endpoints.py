@@ -33,6 +33,7 @@ from typing import (
     Protocol,
     cast,  # noqa: TID251  # validated JSON values need explicit narrowing
 )
+from urllib.parse import urlparse
 
 from fastapi import (
     APIRouter,
@@ -214,14 +215,13 @@ if MCP_AVAILABLE:
     from litellm.proxy.management_helpers.access_group_model_sync import RawExecutor
     from litellm.proxy.management_helpers.access_group_team_sync import invalidate_access_group_caches
     from litellm.proxy.management_helpers.utils import management_endpoint_wrapper
-    from litellm.proxy.mcp_server.audit import audit_mcp_toolset_change
+    from litellm.proxy.mcp_server.audit import audit_mcp_server, audit_mcp_toolset_change
     from litellm.proxy.mcp_server.contracts import TargetCatalog
     from litellm.proxy.mcp_server.db import (
         McpIdentifierConflict,
         McpInvalidIdentityBinding,
         McpServerWriteFailure,
         approve_mcp_server,
-        cleanup_mcp_server_references,
         create_draft_mcp_server,
         create_mcp_server_if_identifier_free,
         credential_satisfies_binding,
@@ -262,21 +262,6 @@ if MCP_AVAILABLE:
         redeem_passthrough_authorization_code,
         register_client_with_server,
         resolve_ephemeral_dcr_client,
-    )
-    from litellm.proxy.mcp_server.loopback_oauth import (
-        LoopbackOAuthCompletionRequest,
-        LoopbackOAuthCompletionResponse,
-        LoopbackOAuthReadyRequest,
-        LoopbackOAuthStartResponse,
-        LoopbackOAuthStatusResponse,
-        authenticate_loopback_oauth_relay,
-        complete_loopback_oauth,
-        get_loopback_oauth_http_client,
-        get_loopback_oauth_redis,
-        get_loopback_oauth_status,
-        is_loopback_oauth_server_candidate,
-        mark_loopback_oauth_ready,
-        start_loopback_oauth,
     )
     from litellm.proxy.mcp_server.mcp_server_manager import (
         global_mcp_server_manager,
@@ -580,7 +565,7 @@ if MCP_AVAILABLE:
         payload_json: Final = json.dumps(payload)
         try:
             encrypted_payload: Final = encrypt_value_helper(payload_json)
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_proxy_logger.debug("Failed to encrypt temporary MCP server payload for Redis cache: %s", e)
             return
 
@@ -594,7 +579,7 @@ if MCP_AVAILABLE:
                 value=encrypted_payload,
                 ttl=max(1, ttl_seconds),
             )
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_proxy_logger.debug("Failed to write temporary MCP server to Redis cache: %s", e)
 
     _CACHED_VALUE: Final = TypeAdapter(object)
@@ -619,7 +604,7 @@ if MCP_AVAILABLE:
             cached_server: Final = _CACHED_VALUE.validate_python(
                 await cache_backend.async_get_cache(key=f"{TEMPORARY_MCP_SERVER_REDIS_KEY_PREFIX}:{server_id}")
             )
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_proxy_logger.debug("Failed reading temporary MCP server from Redis cache: %s", e)
             return None
 
@@ -638,7 +623,7 @@ if MCP_AVAILABLE:
             return None
         try:
             loaded: Final = _CACHED_VALUE.validate_python(json.loads(decrypted_json))
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_proxy_logger.debug("Invalid decrypted temporary MCP payload in Redis cache: %s", e)
             return None
         payload_dict: Final = as_str_mapping(loaded)
@@ -647,7 +632,7 @@ if MCP_AVAILABLE:
 
         try:
             return MCPServer.model_validate(payload_dict)
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_proxy_logger.debug("Invalid temporary MCP server payload in Redis cache: %s", e)
             return None
 
@@ -900,7 +885,6 @@ if MCP_AVAILABLE:
         sanitized.args = []
         sanitized.extra_headers = []
         sanitized.allowed_tools = []
-        sanitized.disallowed_tools = []
         sanitized.mcp_access_groups = []
         sanitized.teams = []
         sanitized.env_vars = None
@@ -1097,7 +1081,6 @@ if MCP_AVAILABLE:
             teams=[],
             mcp_access_groups=payload.mcp_access_groups,
             allowed_tools=payload.allowed_tools or [],
-            disallowed_tools=payload.disallowed_tools or [],
             extra_headers=payload.extra_headers or [],
             mcp_info=payload.mcp_info,
             static_headers=payload.static_headers,
@@ -1185,7 +1168,7 @@ if MCP_AVAILABLE:
                 for server in mcp_servers:
                     if hasattr(server, "mcp_access_groups") and server.mcp_access_groups:
                         access_groups.update(server.mcp_access_groups)
-            except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+            except Exception as e:
                 verbose_proxy_logger.debug("Error getting MCP access groups: %s", e)
 
         # Convert to sorted list
@@ -1237,7 +1220,7 @@ if MCP_AVAILABLE:
         for server in registered_servers:
             try:
                 entry = _build_mcp_registry_entry_for_server(server, base_url)
-            except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+            except Exception as e:
                 verbose_proxy_logger.debug(
                     "Skipping MCP server %s in registry: %s", getattr(server, "server_id", "unknown"), e
                 )
@@ -1556,9 +1539,9 @@ if MCP_AVAILABLE:
         return redacted_mcp_servers
 
     def _mcp_health_status_for_response(
-        health_status: Literal["healthy", "reachable", "unhealthy", "unknown", "auth_required"] | None,
+        health_status: Literal["healthy", "reachable", "unhealthy", "unknown"] | None,
         include_reachability: bool,
-    ) -> Literal["healthy", "reachable", "unhealthy", "unknown", "auth_required"] | None:
+    ) -> Literal["healthy", "reachable", "unhealthy", "unknown"] | None:
         return "unknown" if health_status == "reachable" and not include_reachability else health_status
 
     @router.get(
@@ -1599,41 +1582,19 @@ if MCP_AVAILABLE:
         """
         user_mcp_management_mode: Final = _get_user_mcp_management_mode()
 
-        async def principal_health(
-            server_record: LiteLLM_MCPServerTable, auth_context: UserAPIKeyAuth
-        ) -> Literal["healthy", "unhealthy", "unknown", "auth_required"] | None:
-            server = global_mcp_server_manager.get_mcp_server_by_id(  # rebind-ok: framework flow intentionally updates request or lifecycle state
-                server_record.server_id
-            )  # rebind-ok: framework flow intentionally updates request or lifecycle state
-            if server is None or not server.needs_user_oauth_token:
-                return server_record.status
-            if not await global_mcp_server_manager.has_user_oauth_token(server, auth_context):
-                return "auth_required"
-            try:
-                await global_mcp_server_manager._get_tools_from_server(  # pyright: ignore[reportPrivateUsage]  # health endpoint probes the manager transport
-                    server=server, user_api_key_auth=auth_context
-                )
-                return "healthy"
-            except Exception:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
-                return "unhealthy"
-
         if user_mcp_management_mode == "view_all" and not _is_restricted_virtual_key_request(user_api_key_dict):
             servers = await global_mcp_server_manager.get_all_mcp_servers_with_health_unfiltered(server_ids=server_ids)
-            return [  # mutable-ok: framework contract requires mutable request or response containers
-                {  # mutable-ok: framework contract requires mutable request or response containers
+            return [
+                {
                     "server_id": server.server_id,
-                    "status": _mcp_health_status_for_response(
-                        await principal_health(server, user_api_key_dict), include_reachability
-                    ),
-                }  # mutable-ok: framework contract requires mutable request or response containers
+                    "status": _mcp_health_status_for_response(server.status, include_reachability),
+                }
                 for server in servers
             ]
 
         auth_contexts: Final = await build_effective_auth_contexts(user_api_key_dict)
 
-        server_status_map: Final[
-            dict[str, Literal["healthy", "reachable", "unhealthy", "unknown", "auth_required"] | None]
-        ] = {}
+        server_status_map: Final[dict[str, Literal["healthy", "reachable", "unhealthy", "unknown"] | None]] = {}
         for auth_context in auth_contexts:
             servers = await global_mcp_server_manager.get_all_mcp_servers_with_health_and_teams(
                 user_api_key_auth=auth_context,
@@ -1642,7 +1603,7 @@ if MCP_AVAILABLE:
             )
             for server in servers:
                 if server.server_id not in server_status_map:
-                    server_status_map[server.server_id] = await principal_health(server, auth_context)
+                    server_status_map[server.server_id] = server.status
 
         return [
             {"server_id": server_id, "status": _mcp_health_status_for_response(status, include_reachability)}
@@ -1714,8 +1675,9 @@ if MCP_AVAILABLE:
                 prisma_client,
                 payload,
                 touched_by=user_api_key_dict.user_id or user_api_key_dict.team_id,
+                audit=audit_mcp_server("created", user_api_key_dict),
             )
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_proxy_logger.exception("Error registering mcp server: %s", e)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1890,6 +1852,7 @@ if MCP_AVAILABLE:
             server_id,
             pinned_tools,
             touched_by=user_api_key_dict.user_id or LITELLM_PROXY_ADMIN_NAME,
+            audit=audit_mcp_server("updated", user_api_key_dict),
         )
         if record is None:
             raise HTTPException(
@@ -1937,6 +1900,7 @@ if MCP_AVAILABLE:
             prisma_client,
             server_id,
             touched_by=user_api_key_dict.user_id or LITELLM_PROXY_ADMIN_NAME,
+            audit=audit_mcp_server("updated", user_api_key_dict),
         )
         await global_mcp_server_manager.invalidate_byom_submitted_servers_cache(approved.submitted_by)
         await global_mcp_server_manager.reload_servers_from_database()
@@ -1984,6 +1948,7 @@ if MCP_AVAILABLE:
             server_id,
             touched_by=user_api_key_dict.user_id or LITELLM_PROXY_ADMIN_NAME,
             review_notes=payload.review_notes,
+            audit=audit_mcp_server("updated", user_api_key_dict),
         )
         # Only evict from the runtime registry if the server was previously active
         if was_active:
@@ -2065,7 +2030,7 @@ if MCP_AVAILABLE:
             mcp_server.status = _mcp_health_status_for_response(health_result.status, include_reachability) or "unknown"
             mcp_server.last_health_check = health_result.last_health_check
             mcp_server.health_check_error = health_result.health_check_error
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_proxy_logger.debug("Error performing health check on server %s: %s", server_id, e)
             mcp_server.status = "unknown"
             mcp_server.last_health_check = datetime.now()
@@ -2136,8 +2101,6 @@ if MCP_AVAILABLE:
                     detail={"error": f"MCP Server with id {payload.server_id} already exists. Cannot create another."},
                 )
 
-        # TODO: audit log for create
-
         # Admin-created servers are always active — clear any submission lifecycle
         # fields the caller may have provided to prevent fake entries appearing in
         # the submissions queue.
@@ -2155,8 +2118,9 @@ if MCP_AVAILABLE:
                 prisma_client,
                 payload,
                 touched_by=user_api_key_dict.user_id or LITELLM_PROXY_ADMIN_NAME,
+                audit=audit_mcp_server("created", user_api_key_dict, litellm_changed_by),
             )
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_proxy_logger.exception("Error creating mcp server: %s", e)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -2174,7 +2138,7 @@ if MCP_AVAILABLE:
         try:
             await global_mcp_server_manager.add_server(new_mcp_server)
             await global_mcp_server_manager.reload_servers_from_database()
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_proxy_logger.exception(
                 "MCP server %s created but in-memory registry refresh failed: %s", new_mcp_server.server_id, e
             )
@@ -2251,6 +2215,7 @@ if MCP_AVAILABLE:
                     prisma_client,
                     conversion.request,
                     touched_by=user_api_key_dict.user_id or LITELLM_PROXY_ADMIN_NAME,
+                    audit=audit_mcp_server("created", user_api_key_dict),
                 )
             except Exception as e:  # noqa: BLE001  # any create failure must become a per-entry error, not a 500
                 verbose_proxy_logger.exception("Error importing mcp server %s: %s", conversion.name, e)
@@ -2355,7 +2320,7 @@ if MCP_AVAILABLE:
                 temporary_server,
                 ttl_seconds=TEMPORARY_MCP_SERVER_TTL_SECONDS,
             )
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_proxy_logger.exception("Error caching temporary mcp server: %s", e)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -2732,15 +2697,7 @@ if MCP_AVAILABLE:
                 },
             )
 
-        mcp_server_record: Final = await get_mcp_server(prisma_client, server_id)
-        if mcp_server_record is None and server_id in global_mcp_server_manager.config_mcp_servers:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "error": f"MCP server {server_id} is declared in config.yaml and cannot be deleted via the API."
-                },
-            )
-        touched_access_group_ids: tuple[str, ...] = ()  # rebind-ok: written inside the delete transaction
+        touched_access_group_ids: tuple[str, ...] = ()  # rebind-ok: set on the delete transaction, read after commit
 
         async def drop_access_group_grants(tx: RawExecutor, deleted: LiteLLM_MCPServerTable) -> None:
             nonlocal touched_access_group_ids
@@ -2751,37 +2708,20 @@ if MCP_AVAILABLE:
         mcp_server_record_deleted: Final = await delete_mcp_server(
             prisma_client,
             server_id,
-            drop_grants=drop_access_group_grants,  # pyright: ignore[reportArgumentType]  # Prisma pin
+            drop_grants=drop_access_group_grants,  # pyright: ignore[reportArgumentType]  # untyped Prisma client behind the pin
+            audit=audit_mcp_server("deleted", user_api_key_dict, litellm_changed_by),
         )
         await invalidate_access_group_caches(touched_access_group_ids)
-        cleaned_references: Final = await cleanup_mcp_server_references(
-            prisma_client, server_id, clean_orphan_credentials=mcp_server_record_deleted is None
-        )
 
         if mcp_server_record_deleted is None:
-            message: Final = (
-                f"Cleaned stale MCP server references for server_id={server_id}"
-                if cleaned_references
-                else f"MCP Server already absent for server_id={server_id}"
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"error": f"MCP Server not found, passed server_id={server_id}"},
             )
-            return JSONResponse(
-                status_code=status.HTTP_202_ACCEPTED,
-                content={
-                    "message": message,
-                    "server_id": server_id,
-                    "deleted": False,
-                    "cleaned_stale_references": cleaned_references,
-                },
-            )
-
         global_mcp_server_manager.remove_server(mcp_server_record_deleted)
 
         # Ensure registry is up to date by reloading from database
         await global_mcp_server_manager.reload_servers_from_database()
-
-        # TODO: Enterprise: Finish audit log trail
-        if is_audit_logging_enabled():
-            pass
 
         # TODO: Delete from virtual keys
 
@@ -2860,142 +2800,6 @@ if MCP_AVAILABLE:
         return MCPUserCredentialResponse(server_id=server_id, has_credential=False)
 
     # ── OAuth2 user-credential endpoints ──────────────────────────────────────
-
-    @router.post(
-        "/server/{server_id}/loopback-oauth/start",
-        openapi_extra=route_category(RouteCategory.AUTH),
-        dependencies=[  # mutable-ok: framework contract requires mutable request or response containers
-            Depends(user_api_key_auth)
-        ],  # mutable-ok: framework contract requires mutable request or response containers
-        response_model=LoopbackOAuthStartResponse,
-    )
-    @management_endpoint_wrapper
-    async def start_mcp_loopback_oauth(
-        server_id: str,
-        user_api_key_dict: Annotated[UserAPIKeyAuth, Depends(user_api_key_auth)],
-    ) -> LoopbackOAuthStartResponse:
-        prisma_client: Final = get_prisma_client_or_throw("Database not connected. Connect a database to your proxy")
-        await _authorize_and_fetch_mcp_server(prisma_client, user_api_key_dict, server_id)
-        user_id: Final = user_api_key_dict.user_id or ""
-        if not user_id:
-            raise HTTPException(
-                status_code=400,
-                detail={  # mutable-ok: framework contract requires mutable request or response containers
-                    "error": "User ID not found in token"
-                },  # mutable-ok: framework contract requires mutable request or response containers
-            )  # mutable-ok: framework contract requires mutable request or response containers
-        server: Final = global_mcp_server_manager.get_mcp_server_by_id(server_id)
-        if server is None:
-            raise HTTPException(
-                status_code=400,
-                detail={  # mutable-ok: framework contract requires mutable request or response containers
-                    "error": "Server is not configured for loopback OAuth"
-                },  # mutable-ok: framework contract requires mutable request or response containers
-            )  # mutable-ok: framework contract requires mutable request or response containers
-        candidates: Final = tuple(
-            candidate.server_id
-            for candidate in global_mcp_server_manager.get_registry().values()
-            if is_loopback_oauth_server_candidate(candidate)
-        )
-        if candidates != (server_id,):
-            raise HTTPException(
-                status_code=400,
-                detail={  # mutable-ok: framework contract requires mutable request or response containers
-                    "error": "Server is not configured for loopback OAuth"
-                },  # mutable-ok: framework contract requires mutable request or response containers
-            )  # mutable-ok: framework contract requires mutable request or response containers
-        return await start_loopback_oauth(redis=get_loopback_oauth_redis(), server=server, user_id=user_id)
-
-    @router.post(
-        "/loopback-oauth/ready",
-        openapi_extra=route_category(RouteCategory.AUTH),
-        response_model=LoopbackOAuthStatusResponse,
-    )
-    async def ready_mcp_loopback_oauth(
-        payload: LoopbackOAuthReadyRequest,
-        authorization: str | None = Header(default=None),
-    ) -> LoopbackOAuthStatusResponse:
-        authenticate_loopback_oauth_relay(authorization)
-        return await mark_loopback_oauth_ready(redis=get_loopback_oauth_redis(), transaction_id=payload.transaction_id)
-
-    @router.get(
-        "/server/{server_id}/loopback-oauth/status/{transaction_id}",
-        openapi_extra=route_category(RouteCategory.AUTH),
-        dependencies=[  # mutable-ok: framework contract requires mutable request or response containers
-            Depends(user_api_key_auth)
-        ],  # mutable-ok: framework contract requires mutable request or response containers
-        response_model=LoopbackOAuthStatusResponse,
-    )
-    @management_endpoint_wrapper
-    async def get_mcp_loopback_oauth_status(
-        server_id: str,
-        transaction_id: str,
-        user_api_key_dict: Annotated[UserAPIKeyAuth, Depends(user_api_key_auth)],
-    ) -> LoopbackOAuthStatusResponse:
-        prisma_client: Final = get_prisma_client_or_throw("Database not connected. Connect a database to your proxy")
-        await _authorize_and_fetch_mcp_server(prisma_client, user_api_key_dict, server_id)
-        user_id: Final = user_api_key_dict.user_id or ""
-        if not user_id:
-            raise HTTPException(
-                status_code=400,
-                detail={  # mutable-ok: framework contract requires mutable request or response containers
-                    "error": "User ID not found in token"
-                },  # mutable-ok: framework contract requires mutable request or response containers
-            )  # mutable-ok: framework contract requires mutable request or response containers
-        return await get_loopback_oauth_status(
-            redis=get_loopback_oauth_redis(),
-            transaction_id=transaction_id,
-            user_id=user_id,
-            server_id=server_id,
-        )
-
-    @router.post(
-        "/loopback-oauth/complete",
-        openapi_extra=route_category(RouteCategory.AUTH),
-        response_model=LoopbackOAuthCompletionResponse,
-    )
-    async def complete_mcp_loopback_oauth(
-        payload: LoopbackOAuthCompletionRequest,
-        authorization: str | None = Header(default=None),
-    ) -> LoopbackOAuthCompletionResponse:
-        authenticate_loopback_oauth_relay(authorization)
-        prisma_client: Final = get_prisma_client_or_throw("Database not connected. Connect a database to your proxy")
-
-        async def get_server(server_id: str) -> MCPServer | None:
-            server: Final = global_mcp_server_manager.get_mcp_server_by_id(server_id)
-            candidates: Final = tuple(
-                candidate.server_id
-                for candidate in global_mcp_server_manager.get_registry().values()
-                if is_loopback_oauth_server_candidate(candidate)
-            )
-            return server if candidates == (server_id,) else None
-
-        async def store_credential(
-            user_id: str,
-            server_id: str,
-            access_token: str,
-            refresh_token: str | None,
-            expires_in: int | None,
-            scopes: list[str],  # mutable-ok: framework contract requires mutable request or response containers
-        ) -> None:
-            await store_user_oauth_credential(
-                prisma_client,
-                user_id,
-                server_id,
-                access_token,
-                refresh_token=refresh_token,
-                expires_in=expires_in,
-                scopes=scopes,
-            )
-
-        return await complete_loopback_oauth(
-            redis=get_loopback_oauth_redis(),
-            http_client=get_loopback_oauth_http_client(),
-            payload=payload,
-            get_server=get_server,
-            store_credential=store_credential,
-            invalidate_cache=global_mcp_server_manager.invalidate_user_oauth_token_cache,
-        )
 
     @router.post(
         "/server/{server_id}/oauth-user-credential",
@@ -3141,7 +2945,7 @@ if MCP_AVAILABLE:
             try:
                 exp: Final = datetime.fromisoformat(expires_at)
                 is_expired = exp < datetime.now(timezone.utc)
-            except Exception:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+            except Exception:
                 pass
         return MCPOAuthUserCredentialStatus(
             server_id=server_id,
@@ -3625,6 +3429,7 @@ if MCP_AVAILABLE:
             touched_by=user_api_key_dict.user_id or LITELLM_PROXY_ADMIN_NAME,
             fields_set=payload_fields_set,
             stamp_oauth_urls=url_fields_updated or "mcp_info" in payload_fields_set,
+            audit=audit_mcp_server("updated", user_api_key_dict, litellm_changed_by),
         )
 
         if isinstance(mcp_server_record_updated, McpServerWriteFailure):
@@ -3664,10 +3469,6 @@ if MCP_AVAILABLE:
                     payload.server_id,
                     exc,
                 )
-
-        # TODO: Enterprise: Finish audit log trail
-        if is_audit_logging_enabled():
-            pass
 
         return _redact_mcp_credentials(mcp_server_record_updated)
 
@@ -3732,7 +3533,7 @@ if MCP_AVAILABLE:
             }
         except HTTPException:
             raise
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_proxy_logger.exception("Error making agent public: %s", e)
             raise HTTPException(status_code=500, detail=str(e))
 
@@ -3753,11 +3554,22 @@ if MCP_AVAILABLE:
         try:
             with open(_MCP_REGISTRY_PATH, "r") as f:
                 data: Mapping[str, Sequence[Mapping[str, str]]] = json.load(f)
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_proxy_logger.warning("Failed to load MCP registry from %s: %s", _MCP_REGISTRY_PATH, e)
             data = {"servers": []}
         _mcp_registry_cache = data
         return data
+
+    def _server_deployment_mode(server: Mapping[str, object]) -> str:
+        mode: Final = server.get("deployment_mode")
+        if isinstance(mode, str) and mode:
+            return mode
+        if server.get("transport") == "stdio":
+            return "self_hosted"
+        url: Final = server.get("url")
+        if isinstance(url, str) and urlparse(url).hostname in {"localhost", "127.0.0.1", "::1"}:
+            return "self_hosted"
+        return "remote"
 
     @router.get(
         "/discover",
@@ -3767,26 +3579,26 @@ if MCP_AVAILABLE:
     async def discover_mcp_servers(
         query: str | None = Query(None, description="Search filter for server names and descriptions"),
         category: str | None = Query(None, description="Filter by category"),
-        user_api_key_dict: UserAPIKeyAuth = Depends(user_api_key_auth),
+        deployment_mode: Literal["remote", "self_hosted"] | None = Query(
+            None,
+            description="Filter by deployment mode ('remote' or 'self_hosted')",
+        ),
     ):
         """
         Returns a curated list of well-known MCP servers that can be added to the proxy.
 
         Used by the UI to show a discovery grid when adding new MCP servers.
         """
-        # Admin Viewer follows the read-parity rule.
-        if not user_api_key_has_admin_view(user_api_key_dict):
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "error": f"Only proxy admins can access MCP discovery. Your role={user_api_key_dict.user_role}"
-                },
-            )
-
         registry: Final = _load_mcp_registry()
-        servers = registry.get("servers", [])
+        all_servers: Final = registry.get("servers", [])
 
-        # Apply query filter
+        mode_servers: Final = (
+            [s for s in all_servers if _server_deployment_mode(s) == deployment_mode]
+            if deployment_mode
+            else list(all_servers)
+        )
+        servers = mode_servers
+
         if query:
             query_lower: Final = query.lower()
             servers = [
@@ -3797,13 +3609,10 @@ if MCP_AVAILABLE:
                 or query_lower in s.get("description", "").lower()
             ]
 
-        # Apply category filter
         if category:
             servers = [s for s in servers if s.get("category", "") == category]
 
-        # Extract unique categories from the full list (before filtering)
-        all_servers: Final = registry.get("servers", [])
-        categories: Final = sorted(set(s.get("category", "Other") for s in all_servers))
+        categories: Final = sorted(set(s.get("category", "Other") for s in mode_servers))
 
         return {
             "servers": servers,
@@ -3842,7 +3651,7 @@ if MCP_AVAILABLE:
             )
         try:
             return _load_openapi_registry()
-        except Exception as e:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
+        except Exception as e:
             verbose_proxy_logger.warning("Failed to load OpenAPI registry from %s: %s", _OPENAPI_REGISTRY_PATH, e)
             return {"apis": []}
 

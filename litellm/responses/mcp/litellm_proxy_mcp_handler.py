@@ -29,6 +29,9 @@ from litellm.litellm_core_utils.allowed_tools_tool_choice import (
 )
 from litellm.litellm_core_utils.core_helpers import attribute_or_none
 from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLoggingObj
+from litellm.litellm_core_utils.redact_messages import (
+    should_redact_message_logging,  # pyright: ignore[reportUnknownVariableType]  # takes an untyped dict
+)
 from litellm.proxy.mcp_server.catalog import catalog_operation, global_manager
 from litellm.proxy.mcp_server.result_conversion import url_elicitation_as_error_result
 from litellm.proxy.mcp_server.utils import (
@@ -119,7 +122,7 @@ async def read_saved_toolset(name: str) -> bool | Exception:
         if prisma_client is None:
             return False
         return await global_mcp_server_manager.get_toolset_by_name_cached(prisma_client, name) is not None
-    except Exception as e:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+    except Exception as e:
         return e
 
 
@@ -399,7 +402,7 @@ class LiteLLM_Proxy_MCP_Handler:
                     **({"access_group_ids": []} if not group_servers else {}),
                 }
             )
-        except Exception as _e:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+        except Exception as _e:
             verbose_logger.debug("Could not apply toolset permissions: %s", _e)
             return user_api_key_auth
 
@@ -435,7 +438,7 @@ class LiteLLM_Proxy_MCP_Handler:
                 and not has_team_unbound_mcp_admin_view(user_api_key_auth)
                 and toolset.toolset_id not in await (granted_toolsets or granted_toolset_ids)(user_api_key_auth)
             )
-        except Exception as _e:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+        except Exception as _e:
             verbose_logger.debug("Could not resolve '%s' as toolset: %s", name, _e)
             return ("server", name)
         if not denied:
@@ -471,7 +474,6 @@ class LiteLLM_Proxy_MCP_Handler:
         raw_headers: dict[str, str] | None = None,
         granted_toolsets: "GrantedToolsetIds | None" = None,
         request_trace_id: str | None = None,
-        client_ip: str | None = None,
     ) -> tuple[list[MCPTool], list[str]]:
         """
         Get available tools from the MCP server manager.
@@ -487,8 +489,12 @@ class LiteLLM_Proxy_MCP_Handler:
             List names of allowed MCP servers
         """
         from litellm.proxy.mcp_server.auth.user_api_key_auth_mcp import is_mcp_admitted_user_subject
-        from litellm.proxy.mcp_server.operations import _get_allowed_mcp_servers, shared_mcp_listing
+        from litellm.proxy.mcp_server.mcp_server_manager import (
+            global_mcp_server_manager,
+        )
+        from litellm.proxy.mcp_server.operations import shared_mcp_listing
         from litellm.proxy.mcp_server.server import (
+            _get_allowed_mcp_servers_from_mcp_server_names,
             _get_tools_from_mcp_servers,
             raise_generic_mcp_access_denial,
         )
@@ -520,16 +526,19 @@ class LiteLLM_Proxy_MCP_Handler:
         async def scope_servers(
             auth: "UserAPIKeyAuth | None", server_filter: Sequence[str] | None
         ) -> Sequence[MCPServer]:
-            return await _get_allowed_mcp_servers(
-                user_api_key_auth=auth,
+            server_ids: Final = await global_mcp_server_manager.get_allowed_mcp_servers(auth)
+            servers: Final = await _get_allowed_mcp_servers_from_mcp_server_names(
                 mcp_servers=server_filter,
-                client_ip=client_ip,
+                allowed_mcp_servers=global_mcp_server_manager.get_mcp_servers_from_ids(server_ids),
             )
+            return tuple(server for server in servers if server is not None)
 
         def server_names(servers: Sequence[MCPServer]) -> Sequence[str]:
             return tuple(dict.fromkeys(server.server_name or server.alias or server.name for server in servers))
 
-        async def list_scope(auth: "UserAPIKeyAuth | None", server_filter: Sequence[str] | None) -> Sequence[MCPTool]:
+        async def list_scope(
+            auth: "UserAPIKeyAuth | None", server_filter: Sequence[str] | None
+        ) -> tuple[Sequence[MCPTool], Sequence[str]]:
             listing: Final = await _get_tools_from_mcp_servers(
                 user_api_key_auth=None if auth is None else auth.model_copy(update={"budget_reservation": None}),
                 mcp_auth_header=mcp_auth_header,
@@ -541,9 +550,8 @@ class LiteLLM_Proxy_MCP_Handler:
                 request_trace_id=request_trace_id,
                 request_tags=request_tags,
                 raw_headers=raw_headers,
-                client_ip=client_ip,
             )
-            return listing.tools
+            return listing.tools, server_names(await scope_servers(auth, server_filter))
 
         if resolved_toolset_ids and is_mcp_admitted_user_subject(user_api_key_auth) and user_api_key_auth is not None:
             # Rewriting object_permission does not constrain an admitted user's team sources.
@@ -559,7 +567,7 @@ class LiteLLM_Proxy_MCP_Handler:
             )
             with shared_mcp_listing(servers):
                 listings: Final = [await list_scope(auth, server_filter) for auth, server_filter in scopes]
-            return list(chain.from_iterable(listings)), list(server_names(servers))
+            return list(chain.from_iterable(tools for tools, _ in listings)), list(server_names(servers))
 
         if resolved_toolset_ids and user_api_key_auth is not None:
             scoped_auth: Final = await LiteLLM_Proxy_MCP_Handler._apply_toolset_permissions(
@@ -567,11 +575,11 @@ class LiteLLM_Proxy_MCP_Handler:
                 resolved_mcp_servers=resolved_mcp_servers,
                 user_api_key_auth=user_api_key_auth,
             )
-            tools: Final = await list_scope(scoped_auth, None)
-            return list(tools), list(server_names(await scope_servers(scoped_auth, None)))
-        server_filter: Final = None if resolved_toolset_ids else (resolved_mcp_servers or None)
-        direct_tools: Final = await list_scope(user_api_key_auth, server_filter)
-        return list(direct_tools), list(server_names(await scope_servers(user_api_key_auth, server_filter)))
+            tools, names = await list_scope(scoped_auth, None)
+        else:
+            server_filter: Final = None if resolved_toolset_ids else (resolved_mcp_servers or None)
+            tools, names = await list_scope(user_api_key_auth, server_filter)
+        return list(tools), list(names)
 
     @staticmethod
     def _deduplicate_mcp_tools(
@@ -680,7 +688,6 @@ class LiteLLM_Proxy_MCP_Handler:
         request_tags: list[str] | None = None,
         raw_headers: dict[str, str] | None = None,
         request_trace_id: str | None = None,
-        client_ip: str | None = None,
     ) -> tuple[list[MCPTool], dict[str, str]]:
         """
         Process MCP tools through filtering and deduplication pipeline without OpenAI transformation.
@@ -713,7 +720,6 @@ class LiteLLM_Proxy_MCP_Handler:
             request_tags=request_tags,
             raw_headers=raw_headers,
             request_trace_id=request_trace_id,
-            client_ip=client_ip,
         )
 
         # Step 2: Filter tools based on allowed_tools parameter
@@ -1031,7 +1037,7 @@ class LiteLLM_Proxy_MCP_Handler:
         guardrail_context: Mapping[str, object] | None = None,
         served_tools: Sequence[MCPTool] | None = None,
         request_trace_id: str | None = None,
-        client_ip: str | None = None,
+        request_logging_obj: object = None,
     ) -> list[MCPToolResult]:
         """Execute tool calls and return results."""
         from fastapi import HTTPException
@@ -1156,7 +1162,7 @@ class LiteLLM_Proxy_MCP_Handler:
                         start_time=start_time,
                         **logging_request_data,
                     )
-                except Exception as logging_error:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+                except Exception as logging_error:
                     verbose_logger.debug(
                         "Failed to initialize logging for MCP tool call %s: %s",
                         tool_name,
@@ -1173,7 +1179,7 @@ class LiteLLM_Proxy_MCP_Handler:
                             input=logging_input,
                             api_key="",
                         )
-                    except Exception:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+                    except Exception:
                         verbose_logger.exception("Failed to run pre_call for MCP tool logging")
 
                 standard_logging_mcp_tool_call: StandardLoggingMCPToolCall = {
@@ -1212,7 +1218,6 @@ class LiteLLM_Proxy_MCP_Handler:
                         mcp_server_auth_headers=mcp_server_auth_headers,
                         oauth2_headers=oauth2_headers,
                         raw_headers=raw_headers,
-                        client_ip=client_ip,
                         proxy_logging_obj=proxy_logging_obj,
                         litellm_logging_obj=litellm_logging_obj,
                         guardrail_context=guardrail_context,
@@ -1250,16 +1255,33 @@ class LiteLLM_Proxy_MCP_Handler:
                             start_time=start_time,
                             end_time=datetime.now(),
                         )
-                    except Exception:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+                    except Exception:
                         verbose_logger.exception("Failed to run post-call logging for MCP tool call %s", tool_name)
                     try:
-                        await litellm_logging_obj.async_success_handler(
-                            result=result,
-                            start_time=start_time,
-                            end_time=datetime.now(),
+                        from mcp.types import InputRequiredResult
+
+                        from litellm.proxy.mcp_server.operations import (
+                            log_mcp_tool_result,
+                            suppress_completed_success_logging,
                         )
-                    except Exception:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
-                        verbose_logger.exception("Failed to log MCP tool call success for %s", tool_name)
+
+                        if isinstance(result, InputRequiredResult):
+                            suppress_completed_success_logging(litellm_logging_obj)
+                        else:
+                            with nested_tool_call_failure(spares_request_span=True):
+                                await log_mcp_tool_result(
+                                    litellm_logging_obj,
+                                    result,
+                                    start_time,
+                                    datetime.now(),
+                                    typed_user_api_key_auth,
+                                    logging_request_data,
+                                    error_in_place_of_result_text="The MCP tool returned an error",
+                                    redact_result=isinstance(request_logging_obj, LiteLLMLoggingObj)
+                                    and should_redact_message_logging(request_logging_obj.model_call_details),
+                                )
+                    except Exception:
+                        verbose_logger.exception("Failed to log MCP tool call result for %s", tool_name)
 
                 # Format result for inclusion in response
                 result_text = LiteLLM_Proxy_MCP_Handler._parse_mcp_result(result)
@@ -1327,7 +1349,7 @@ class LiteLLM_Proxy_MCP_Handler:
                         "name": tool_name,
                     }
                 )
-            except Exception as e:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+            except Exception as e:
                 await LiteLLM_Proxy_MCP_Handler._log_mcp_tool_failure(
                     proxy_logging_obj=proxy_logging_obj,
                     user_api_key_auth=typed_user_api_key_auth,
@@ -1378,7 +1400,7 @@ class LiteLLM_Proxy_MCP_Handler:
                         if isinstance(tool_call, dict) and "function" in tool_call:
                             if "arguments" not in tool_call["function"]:
                                 tool_call["function"]["arguments"] = "{}"
-        except Exception:  # noqa: BLE001 - MCP boundary converts provider/cache/logging faults to fail-closed behavior
+        except Exception:
             verbose_logger.exception("Failed to convert assistant message for MCP flow")
 
         if message_to_append:
@@ -1528,7 +1550,7 @@ class LiteLLM_Proxy_MCP_Handler:
                     route="/responses/mcp/call_tool",
                     traceback_str=traceback_str,
                 )
-        except Exception:  # noqa: BLE001  # logging failure must preserve the original tool exception
+        except Exception:
             verbose_logger.exception("Failed to log MCP tool call failure")
 
     @staticmethod

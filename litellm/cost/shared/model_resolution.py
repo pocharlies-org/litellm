@@ -9,22 +9,17 @@ from pydantic import TypeAdapter, ValidationError
 
 import litellm
 from litellm import verbose_logger
-from litellm.constants import SUBSCRIPTION_BACKED_PROVIDERS
+from litellm.constants import PROVIDERS_WHOSE_ROW_DESCRIBES_AN_UNPREFIXED_BASE_MODEL, SUBSCRIPTION_BACKED_PROVIDERS
 from litellm.cost.shared.model_info import model_info_for_cost as cost_map_model_info
 from litellm.cost.shared.response_usage import get_response_model as _get_response_model
 from litellm.litellm_core_utils.aws_partition import contains_bedrock_arn
 from litellm.litellm_core_utils.core_helpers import attribute_or_none
-from litellm.litellm_core_utils.deployment_pricing import effective_deployment_pricing
-from litellm.litellm_core_utils.get_llm_provider_logic import resolve_model_and_provider_for_metadata
-from litellm.litellm_core_utils.model_cost_table import AliasedCostEntry
-from litellm.types.utils import (
-    DEPLOYMENT_SCOPED_PRICING_FIELDS,
-    CustomPricingLiteLLMParams,
-    LlmProvidersSet,
-    ModelInfo,
-    ModelInfoBase,
-    is_server_derived_pricing_key,
+from litellm.litellm_core_utils.get_llm_provider_logic import (
+    declared_provider,
+    resolve_model_and_provider_for_metadata,
 )
+from litellm.litellm_core_utils.model_cost_table import AliasedCostEntry
+from litellm.types.utils import LlmProvidersSet, ModelInfo, ModelInfoBase, is_server_derived_pricing_key
 from litellm.utils import (
     ModelInfoLookupMiss,
     cached_cost_map_key,
@@ -184,13 +179,8 @@ def _declares_rates(model_info: ModelInfo | None) -> bool:
     return model_info is not None and cost_map_key_prices_anything(model_info["key"])
 
 
-def bedrock_profile_pricing(
-    profile_key: str, served_model: str, overrides: Mapping[str, object]
-) -> Mapping[str, object]:
-    registration: Final = _bedrock_cost_registration(served_model)
-    registered_rates: Final = registration[1] if registration is not None and registration[0] != profile_key else {}
-    profile_rates: Final = pricing_with_overrides(cost_map_key_declared_prices(profile_key), registered_rates)
-    return pricing_with_overrides(profile_rates, overrides)
+def bedrock_profile_pricing(profile_key: str, overrides: Mapping[str, object]) -> Mapping[str, object]:
+    return pricing_with_overrides(cost_map_key_declared_prices(profile_key), overrides)
 
 
 def unpriced_bedrock_arn(model: str) -> bool:
@@ -220,6 +210,23 @@ def base_model_pricing_provider(base_model: str, custom_llm_provider: str | None
     if own_model_info is None or not _declares_rates(own_model_info):
         return None
     return own_model_info["litellm_provider"]
+
+
+def provider_base_model_key(base_model: object, model: object, custom_llm_provider: object) -> str | None:
+    """The cost map key of the deployment provider's own row for an explicit base_model when that row
+    declares rates, so model info reads the row that billing prices the deployment under"""
+    if not isinstance(base_model, str) or not base_model:
+        return None
+    provider: Final = declared_provider(
+        model if isinstance(model, str) else None,
+        custom_llm_provider if isinstance(custom_llm_provider, str) else None,
+    )
+    if provider not in PROVIDERS_WHOSE_ROW_DESCRIBES_AN_UNPREFIXED_BASE_MODEL:
+        return None
+    key: Final = f"{provider}/{base_model}"
+    entry: Final = raw_cost_map_entry(key)
+    served_by_provider: Final = entry is not None and cost_map_entry_foreign_provider(entry, provider) is None
+    return key if served_by_provider and cost_map_key_prices_anything(key) else None
 
 
 def subscription_api_rate_model(model: str | None, custom_llm_provider: object) -> str | None:
@@ -522,23 +529,6 @@ def model_info_with_rates(model_info: Mapping[str, object], rates: Mapping[str, 
     return cast(ModelInfo, {**model_info, **rates})  # cast-ok: the rates override same-named ModelInfo fields
 
 
-_MODEL_INFO_CUSTOM_PRICING_KEYS: Final = (
-    frozenset(CustomPricingLiteLLMParams.model_fields) | DEPLOYMENT_SCOPED_PRICING_FIELDS
-)
-
-
-def _logged_deployment_model_info(params: Mapping[str, object]) -> Mapping[str, object] | None:
-    return next(
-        (
-            LOGGED_LITELLM_PARAMS.validate_python(model_info)
-            for key in ("metadata", "litellm_metadata")
-            if isinstance(metadata := params.get(key), Mapping)
-            if isinstance(model_info := metadata.get("model_info"), Mapping)
-        ),
-        None,
-    )
-
-
 def deployment_model_info(
     litellm_logging_obj: LitellmLoggingObject | None,
     custom_pricing: bool | None,
@@ -546,19 +536,23 @@ def deployment_model_info(
 ) -> ModelInfo | None:
     if not custom_pricing:
         return None
-    metadata_model_info: Final = (
-        _logged_deployment_model_info(litellm_logging_obj.litellm_params)
-        if litellm_logging_obj is not None and litellm_logging_obj.litellm_params
-        else None
-    )
     registered_deployment_info: Final = raw_cost_map_entry(router_model_id) if router_model_id is not None else None
-    if metadata_model_info is not None and any(
-        key in metadata_model_info and metadata_model_info[key] is not None for key in _MODEL_INFO_CUSTOM_PRICING_KEYS
-    ):
-        return effective_deployment_pricing(registered_deployment_info, metadata_model_info)
     if registered_deployment_info is not None:
-        return cast(ModelInfo, registered_deployment_info)  # cast-ok: router registers deployment prices under its id
-    return effective_deployment_pricing(None, metadata_model_info) if metadata_model_info is not None else None
+        return cast(ModelInfo, registered_deployment_info)
+    if litellm_logging_obj is None:
+        return None
+    litellm_params: Final = litellm_logging_obj.litellm_params
+    if not litellm_params:
+        return None
+    return next(
+        (
+            model_info
+            for metadata_key in ("metadata", "litellm_metadata")
+            if isinstance(metadata := litellm_params.get(metadata_key), Mapping)
+            and (model_info := metadata.get("model_info")) is not None
+        ),
+        None,
+    )
 
 
 _CostCandidate: TypeAlias = tuple[str | None, str | None]

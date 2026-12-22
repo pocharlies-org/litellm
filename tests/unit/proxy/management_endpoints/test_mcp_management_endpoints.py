@@ -9279,6 +9279,7 @@ class TestPinMCPServerTools:
                         general_settings={},
                         current_general_settings=dict,
                         llm_router=None,
+                        premium_user=False,
                     )
                 },
             ),
@@ -9354,7 +9355,7 @@ class TestPinMCPServerTools:
         assert listing["raw_headers"] == request.headers
         assert listing["client_ip"] == "10.1.2.3"
         assert store_mock.await_args.args[1:] == ("srv-1", expected)
-        assert store_mock.await_args.kwargs == {"touched_by": "admin"}
+        assert store_mock.await_args.kwargs == {"touched_by": "admin", "audit": None}
         manager.update_server.assert_awaited_once_with(stored)
         manager.reload_servers_from_database.assert_awaited_once()
 
@@ -9374,7 +9375,7 @@ class TestPinMCPServerTools:
 
         assert result == {"server_id": "srv-1", "status": "unpinned"}
         assert store_mock.await_args.args[1:] == ("srv-1", None)
-        assert store_mock.await_args.kwargs == {"touched_by": "admin"}
+        assert store_mock.await_args.kwargs == {"touched_by": "admin", "audit": None}
         manager.get_tools_from_server.assert_not_awaited()
         manager.reload_servers_from_database.assert_awaited_once()
 
