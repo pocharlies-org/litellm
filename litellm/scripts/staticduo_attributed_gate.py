@@ -98,6 +98,7 @@ def type_discipline() -> GateAdapter:
         head=lambda: tuple(RawDiagnostic(v.file, v.line, v.code) for v in gate.head_violations()),
         tree=tree,
         base_counts=gate.base_counts,
+        byte_anchored=True,
     )
 
 
