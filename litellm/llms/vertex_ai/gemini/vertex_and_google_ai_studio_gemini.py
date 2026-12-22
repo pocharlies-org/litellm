@@ -1782,9 +1782,7 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
                 _openai_function_object = ChatCompletionToolParamFunctionChunk(**tool["function"])
 
                 _openai_parameters = _openai_function_object.get("parameters")
-                if parameters_json_schema is None and isinstance(
-                    _openai_parameters, dict
-                ):
+                if parameters_json_schema is None and isinstance(_openai_parameters, dict):
                     built_parameters, merge_budget = build_vertex_schema_within(
                         _openai_parameters,
                         merge_budget,

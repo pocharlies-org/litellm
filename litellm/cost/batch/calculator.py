@@ -117,7 +117,9 @@ def batch_cost_calculator(
         try:
             global_info: Final = litellm.get_model_info(model=model, custom_llm_provider=custom_llm_provider)
             if global_info:
-                model_info = effective_deployment_pricing(global_info, deployment_info)  # rebind-ok: merge pricing sources
+                model_info = effective_deployment_pricing(
+                    global_info, deployment_info
+                )  # rebind-ok: merge pricing sources
         except Exception:  # noqa: BLE001, S110 - optional pricing enrichment is best effort
             pass
 
@@ -127,8 +129,8 @@ def batch_cost_calculator(
     batch_rates: Final = get_batch_cost_rates(model_info, usage, custom_llm_provider)
     input_cost_per_token: Final = model_info.get("input_cost_per_token")
     output_cost_per_token: Final = model_info.get("output_cost_per_token")
-    total_prompt_cost: Final = 0.0
-    total_completion_cost: Final = 0.0
+    total_prompt_cost = 0.0
+    total_completion_cost = 0.0
     if batch_rates.input is not None:
         total_prompt_cost = _batch_prompt_cost(
             usage,
