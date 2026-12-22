@@ -48,13 +48,14 @@ describe("buildDecisionGarden", () => {
   });
 
   it("puts self-hosted models that only serve their own route after every /v1/decisions model", () => {
+    const gardenModels = {
+      "aaa/self-hosted": { litellm_provider: "aaa", mode: "decisions", supported_endpoints: ["/v1/systemone"] },
+      "typesafe/jev-latest": { litellm_provider: "typesafe", mode: "decisions" },
+      "typesafe/jev-preview": { litellm_provider: "typesafe", mode: "decisions" },
+      "zzz/decider": { litellm_provider: "zzz", mode: "decisions", supported_endpoints: ["/v1/decisions"] },
+    };
     const rows = buildDecisionGarden(
-      {
-        "aaa/self-hosted": { litellm_provider: "aaa", mode: "decisions", supported_endpoints: ["/v1/systemone"] },
-        "typesafe/jev-latest": { litellm_provider: "typesafe", mode: "decisions" },
-        "typesafe/jev-preview": { litellm_provider: "typesafe", mode: "decisions" },
-        "zzz/decider": { litellm_provider: "zzz", mode: "decisions", supported_endpoints: ["/v1/decisions"] },
-      },
+      gardenModels,
       null,
     );
     expect(rows.map((row) => [row.model, row.route])).toEqual([
