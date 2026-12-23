@@ -29,11 +29,13 @@ import { getMaskedAndFullUrl, getMCPNetworkAccess } from "./utils";
 import { copyToClipboard as utilCopyToClipboard } from "@/utils/dataUtils";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useMcpServerTab } from "./useMcpServersUrlState";
+import { hasPermission, NO_PERMISSIONS, type Permissions } from "@/utils/permissions";
 
 interface MCPServerViewProps {
   mcpServer: MCPServer;
   onBack: () => void;
   isProxyAdmin: boolean;
+  permissions?: Permissions;
   isEditing: boolean;
   accessToken: string | null;
   userRole: string | null;
@@ -64,6 +66,7 @@ export const MCPServerView: React.FC<MCPServerViewProps> = ({
   onBack,
   isEditing,
   isProxyAdmin,
+  permissions = NO_PERMISSIONS,
   accessToken,
   userRole,
   userID,
@@ -80,9 +83,10 @@ export const MCPServerView: React.FC<MCPServerViewProps> = ({
   const [showFullUrl, setShowFullUrl] = useState(false);
   const networkAccess = getMCPNetworkAccess(mcpServer, t);
   const [copiedStates, setCopiedStates] = useState<Record<string, boolean>>({});
+  const canViewSettings = isProxyAdmin || hasPermission(permissions, "mcp.server.config.read");
   const canViewUserCredentials = !controlPlane && userRole !== null && isProxyAdminTierRole(userRole);
   const [serverTab, setServerTab] = useMcpServerTab({
-    isProxyAdmin,
+    canViewSettings,
     canViewUserCredentials,
     canViewTools: !controlPlane,
   });
@@ -171,7 +175,7 @@ export const MCPServerView: React.FC<MCPServerViewProps> = ({
               {t("mcpServers.serverView.tabs.tools")}
             </TabsTrigger>
           </ControlPlaneActionTooltip>
-          {isProxyAdmin && (
+          {canViewSettings && (
             <TabsTrigger value="settings" className="flex-none rounded-none px-4 py-2">
               {t("mcpServers.serverView.tabs.settings")}
             </TabsTrigger>
@@ -256,6 +260,7 @@ export const MCPServerView: React.FC<MCPServerViewProps> = ({
               serverAlias={mcpServer.alias}
               loopbackOAuth={isLovableLoopbackOAuthServer(mcpServer)}
               extraHeaders={mcpServer.extra_headers}
+              managesServers={hasPermission(permissions, "mcp.server.read")}
             />
           </TabsContent>
         )}
