@@ -2000,7 +2000,7 @@ if MCP_AVAILABLE:
                 "last_health_check": health_result.last_health_check,
                 "health_check_error": health_result.health_check_error,
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # boundary converts provider failures to safe response
             verbose_proxy_logger.debug("Error performing health check on server %s: %s", server_id, e)
             return {"status": "unknown", "last_health_check": datetime.now(), "health_check_error": str(e)}
 

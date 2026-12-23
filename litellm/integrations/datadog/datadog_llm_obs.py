@@ -660,7 +660,7 @@ class DataDogLLMObsLogger(CustomBatchLogger):
                 )
         except httpx.HTTPStatusError as e:
             verbose_logger.exception("DataDogLLMObs: Error sending sync event - %s", e.response.text)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # boundary converts provider failures to safe response
             verbose_logger.exception("DataDogLLMObs: Error sending sync event - %s", e)
 
     def log_success_event(
