@@ -1715,7 +1715,9 @@ def function_setup(
             try:
                 from litellm.litellm_core_utils.core_helpers import safe_deep_copy, with_parent_otel_span_hidden
 
-                details_to_log = safe_deep_copy(with_parent_otel_span_hidden(kwargs))  # rebind-ok: upstream compatibility assignment is intentional
+                details_to_log = safe_deep_copy(
+                    with_parent_otel_span_hidden(kwargs)
+                )  # rebind-ok: upstream compatibility assignment is intentional
             except Exception:
                 details_to_log = kwargs
 

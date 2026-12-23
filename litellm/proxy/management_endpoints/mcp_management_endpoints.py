@@ -3572,7 +3572,9 @@ if MCP_AVAILABLE:
         # Protocol or transport edits require this read; other edits may continue on read failure
         # while skipping the best-effort stale-token purge.
         try:
-            old_server_record = by_role.stored if by_role else await get_mcp_server(prisma_client, payload.server_id)  # rebind-ok: upstream compatibility assignment is intentional
+            old_server_record = (
+                by_role.stored if by_role else await get_mcp_server(prisma_client, payload.server_id)
+            )  # rebind-ok: upstream compatibility assignment is intentional
             old_server_record_read_failed = False
         except Exception as exc:  # noqa: BLE001 - advisory read; invalidation is best-effort end-to-end
             verbose_logger.warning(

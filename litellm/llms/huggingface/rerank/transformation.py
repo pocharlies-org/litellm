@@ -182,7 +182,9 @@ class HuggingFaceRerankConfig(BaseRerankConfig):
         # Get API credentials
         configured_api_key, _ = self.get_api_credentials(api_key=api_key, api_base=api_base)
         sends_to_hf_inference: Final = _configured_api_base(api_base or (litellm_params or {}).get("api_base")) is None
-        api_key = configured_api_key or (get_secret_str("HF_TOKEN") if sends_to_hf_inference else None)  # rebind-ok: upstream transformation reuses the callback-local binding
+        api_key = configured_api_key or (
+            get_secret_str("HF_TOKEN") if sends_to_hf_inference else None
+        )  # rebind-ok: upstream transformation reuses the callback-local binding
 
         default_headers: Final = {
             "accept": "application/json",
@@ -254,7 +256,9 @@ class HuggingFaceRerankConfig(BaseRerankConfig):
         query: Final = sent.query if isinstance(sent.query, str) else ""
         input_text: Final = query + " " + "".join(f"{text} " for text in document_texts if text is not None)
         try:
-            estimated_output_tokens = token_counter(model=model, text=str(raw_response_json))  # rebind-ok: upstream compatibility assignment is intentional
+            estimated_output_tokens = token_counter(
+                model=model, text=str(raw_response_json)
+            )  # rebind-ok: upstream compatibility assignment is intentional
             estimated_input_tokens = token_counter(model=model, text=input_text)
         except Exception:
             # Fallback to reasonable estimates if token counting fails
