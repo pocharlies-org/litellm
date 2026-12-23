@@ -293,7 +293,7 @@ def _invalid_request_body(reason: object) -> ProxyException:
 def _python_literal_or_json(body: str) -> object:
     try:
         return _DECODED_JSON.validate_python(ast.literal_eval(body))
-    except Exception:  # noqa: BLE001  # boundary converts provider failures to safe response
+    except Exception:
         try:
             return _DECODED_JSON.validate_python(json.loads(body))
         except json.JSONDecodeError as error:
