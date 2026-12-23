@@ -78,6 +78,7 @@ def test_legacy_spend_logs_date_range_includes_spend_from_the_whole_end_date(gat
 
         summary: Final = gateway.request(
             "GET", "/spend/logs", params={"user_id": user_id, "start_date": days[0], "end_date": days[-1]}
+        )
         assert summary.status_code == 200, summary.text
         assert [(row["startTime"], row["spend"]) for row in summary.json()] == [
             (day, day_spend) for day in days
@@ -85,14 +86,17 @@ def test_legacy_spend_logs_date_range_includes_spend_from_the_whole_end_date(gat
 
         single_day: Final = gateway.request(
             "GET", "/spend/logs", params={"user_id": user_id, "start_date": days[-1], "end_date": days[-1]}
+        )
         assert single_day.status_code == 200, single_day.text
         assert [(row["startTime"], row["spend"]) for row in single_day.json()] == [(days[-1], day_spend)], (
             single_day.text
+        )
 
         rows: Final = gateway.request(
             "GET",
             "/spend/logs",
             params={"user_id": user_id, "start_date": days[0], "end_date": days[-1], "summarize": "false"},
+        )
         assert rows.status_code == 200, rows.text
         assert sorted(row["request_id"] for row in rows.json()) == sorted(
             f"{user_id}-{day}-{hour}" for day, hour in product(days, (0, 9, 23))
