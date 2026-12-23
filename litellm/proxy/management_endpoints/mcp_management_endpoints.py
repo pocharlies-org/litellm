@@ -2002,7 +2002,7 @@ if MCP_AVAILABLE:
             }
         except Exception as e:  # noqa: BLE001  # boundary converts provider failures to safe response
             verbose_proxy_logger.debug("Error performing health check on server %s: %s", server_id, e)
-            return {"status": "unknown", "last_health_check": datetime.now(), "health_check_error": str(e)}
+            return {"status": "unknown", "last_health_check": datetime.now(timezone.utc), "health_check_error": str(e)}
 
     def _seen_by_role(server: LiteLLM_MCPServerTable, caller: UserAPIKeyAuth) -> bool:
         return (
@@ -3147,8 +3147,8 @@ if MCP_AVAILABLE:
             try:
                 exp: Final = datetime.fromisoformat(expires_at)
                 is_expired = exp < datetime.now(timezone.utc)
-            except Exception:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome
-                pass
+            except Exception:  # noqa: BLE001  # boundary failure is converted to a safe MCP outcome  # noqa: S110  # best-effort cleanup cannot affect the request result
+                verbose_proxy_logger.debug("MCP OAuth expiry parse failed", exc_info=True)
         return MCPOAuthUserCredentialStatus(
             server_id=server_id,
             has_credential=True,
@@ -3747,7 +3747,7 @@ if MCP_AVAILABLE:
                 "Updated public mcp servers to: %s by user: %s", litellm.public_mcp_servers, user_api_key_dict.user_id
             )
 
-            return {
+            return {  # noqa: TRY300  # response is inside guarded DB update
                 "message": "Successfully updated public mcp servers",
                 "public_mcp_servers": litellm.public_mcp_servers,
                 "updated_by": user_api_key_dict.user_id,

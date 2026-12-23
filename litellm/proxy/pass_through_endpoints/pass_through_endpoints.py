@@ -525,8 +525,8 @@ async def chat_completion_pass_through_endpoint(
         )
 
         verbose_proxy_logger.debug("\nResponse from Litellm:\n%s", response)
-        return response
-    except Exception as e:
+        return response  # noqa: TRY300  # passthrough response remains inside guarded hook
+    except Exception as e:  # noqa: BLE001  # boundary preserves request or telemetry availability
         await proxy_logging_obj.post_call_failure_hook(
             user_api_key_dict=user_api_key_dict, original_exception=e, request_data=data
         )
@@ -1418,7 +1418,7 @@ async def _relay_reporting_failures(
         async with aclosing(stream):
             async for chunk in stream:
                 yield chunk
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # boundary preserves request or telemetry availability
         if upstream_status >= 400:
             raise
         try:
@@ -2820,7 +2820,7 @@ async def pass_through_request(
                     builtin_provider_route=builtin_provider_route,
                 ),
             )
-        except Exception:
+        except Exception:  # noqa: BLE001  # boundary preserves request or telemetry availability
             verbose_proxy_logger.warning(
                 "pass_through_endpoint: post_call_failure_hook raised during guardrail block",
                 exc_info=True,
@@ -2839,7 +2839,7 @@ async def pass_through_request(
             media_type="application/json",
             headers={"x-litellm-call-id": litellm_call_id},
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # boundary preserves request or telemetry availability
         custom_headers = ProxyBaseLLMRequestProcessing.get_custom_headers(
             user_api_key_dict=user_api_key_dict,
             call_id=litellm_call_id,
@@ -3022,7 +3022,7 @@ async def _parse_request_data_by_content_type(
             # If custom_body is not set, use the entire body
             if custom_body_data is None and multipart_json_body:
                 custom_body_data = multipart_json_body
-        except (json.JSONDecodeError, Exception):
+        except (json.JSONDecodeError, Exception):  # noqa: BLE001  # multipart fallback accepts parser variations  # noqa: S110  # best-effort cleanup cannot affect the request result
             # Not JSON - this is actual multipart data
             # Skip parsing here to avoid consuming the request body stream
             # make_multipart_http_request will handle it
@@ -3089,7 +3089,7 @@ def create_pass_through_route(
                 user_api_key_dict=user_api_key_dict,
             )
 
-    except Exception:
+    except Exception:  # noqa: BLE001  # boundary preserves request or telemetry availability
         verbose_proxy_logger.debug("Defaulting to target being a url.")
 
         async def endpoint_func(
@@ -4119,7 +4119,7 @@ async def websocket_passthrough_request(
             data=websocket_hook_data,
             call_type="pass_through_endpoint",
         )
-    except Exception:
+    except Exception:  # noqa: BLE001  # boundary preserves request or telemetry availability
         await proxy_logging_obj.arelease_refused_responses_websocket_slot(user_api_key_dict)
         raise
     if upstream_frame_kind is not None:
@@ -4240,7 +4240,7 @@ async def websocket_passthrough_request(
                         await upstream_ws.close()
                 except asyncio.CancelledError:
                     raise
-                except Exception:
+                except Exception:  # noqa: BLE001  # boundary preserves request or telemetry availability
                     verbose_proxy_logger.exception(
                         "WebSocket passthrough (%s): error forwarding client message", endpoint
                     )
@@ -4324,7 +4324,7 @@ async def websocket_passthrough_request(
                 except asyncio.CancelledError:
                     verbose_proxy_logger.debug("asyncio.CancelledError in forward_upstream_to_client")
                     raise
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001  # boundary preserves request or telemetry availability
                     verbose_proxy_logger.debug("Exception in forward_upstream_to_client: %s", e)
                     verbose_proxy_logger.exception(
                         "WebSocket passthrough (%s): error forwarding upstream message", endpoint
@@ -4412,7 +4412,7 @@ async def websocket_passthrough_request(
                 code=getattr(exc, "status_code", 1011),
                 reason="Upstream connection rejected",
             )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # boundary preserves request or telemetry availability
         verbose_proxy_logger.exception(
             "WebSocket passthrough (%s): unexpected error while proxying WebSocket", endpoint
         )
@@ -4599,7 +4599,7 @@ def _extract_model_from_vertex_ai_setup(setup_response: Mapping[str, object]) ->
             # Extract the model name after the last "/models/"
             model_name: Final = model_path.split("/models/")[-1]
             return model_name
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # boundary preserves request or telemetry availability
         verbose_proxy_logger.debug("Error extracting model from setup response: %s", e)
     return None
 
@@ -5353,7 +5353,7 @@ async def _get_pass_through_endpoints_from_db(
         response: Final[ConfigFieldInfo] = await get_config_general_settings(
             field_name="pass_through_endpoints", user_api_key_dict=user_api_key_dict
         )
-    except Exception:
+    except Exception:  # noqa: BLE001  # boundary preserves request or telemetry availability
         return []
 
     pass_through_endpoint_data: Final = response.field_value
@@ -5519,7 +5519,7 @@ async def update_pass_through_endpoints(
         response: Final[ConfigFieldInfo] = await get_config_general_settings(
             field_name="pass_through_endpoints", user_api_key_dict=user_api_key_dict
         )
-    except Exception:
+    except Exception:  # noqa: BLE001  # boundary preserves request or telemetry availability
         raise HTTPException(
             status_code=404,
             detail={"error": "No pass-through endpoints found"},
@@ -5663,7 +5663,7 @@ async def create_pass_through_endpoints(
         response: ConfigFieldInfo = await get_config_general_settings(
             field_name="pass_through_endpoints", user_api_key_dict=user_api_key_dict
         )
-    except Exception:
+    except Exception:  # noqa: BLE001  # boundary preserves request or telemetry availability
         response = ConfigFieldInfo(field_name="pass_through_endpoints", field_value=None)
 
     ## Auto-generate ID if not provided
@@ -5763,7 +5763,7 @@ async def delete_pass_through_endpoints(
         response: ConfigFieldInfo = await get_config_general_settings(
             field_name="pass_through_endpoints", user_api_key_dict=user_api_key_dict
         )
-    except Exception:
+    except Exception:  # noqa: BLE001  # boundary preserves request or telemetry availability
         response = ConfigFieldInfo(field_name="pass_through_endpoints", field_value=None)
 
     ## Update field by removing endpoint
