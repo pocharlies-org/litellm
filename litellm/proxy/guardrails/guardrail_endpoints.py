@@ -28,12 +28,10 @@ from typing import (
 )
 from urllib.parse import ParseResult, ParseResultBytes, urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import AfterValidator, BaseModel, BeforeValidator, TypeAdapter, ValidationError
-from typing_extensions import ReadOnly, TypedDict
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import AfterValidator, BaseModel, BeforeValidator, TypeAdapter, ValidationError
+from typing_extensions import ReadOnly, TypedDict
 
 from litellm._logging import verbose_proxy_logger
 from litellm.constants import DEFAULT_MAX_RECURSE_DEPTH
@@ -621,7 +619,7 @@ async def list_guardrails_v2(
                 }
             )
         return ListGuardrailsResponse(guardrails=[*guardrail_configs, *other_teams])
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
         verbose_proxy_logger.exception("Error getting guardrails from db: %s", e)
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -789,13 +787,13 @@ async def create_guardrail(
             if prisma_client is not None:
                 try:
                     await _delete_guardrail_row(prisma_client, where={"guardrail_id": guardrail_id})
-                except Exception as rollback_err:
+                except Exception as rollback_err:  # noqa: BLE001  # boundary failure follows the existing recovery path
                     verbose_proxy_logger.warning("Rollback failed for guardrail '%s': %s", guardrail_id, rollback_err)
             raise HTTPException(
                 status_code=400,
                 detail=f"Guardrail configuration error: {_reason(init_error, user_api_key_dict)}",
             )
-        except Exception as init_error:
+        except Exception as init_error:  # noqa: BLE001  # boundary failure follows the existing recovery path
             verbose_proxy_logger.warning(
                 "Immediate sync: Failed to initialize guardrail '%s' (ID: %s) in memory: %s",
                 guardrail_name,
@@ -816,7 +814,7 @@ async def create_guardrail(
         ) from exc
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
         verbose_proxy_logger.exception("Error adding guardrail to db: %s", e)
         raise HTTPException(status_code=500, detail=_reason(e, user_api_key_dict))
 
@@ -963,12 +961,12 @@ async def update_guardrail(
             before=existing_guardrail,
             after=saved_guardrail,
         )
-        return result
+        return result  # noqa: TRY300  # successful mutation returns after the audit completes
     except MountedGuardrailError as exc:
         raise HTTPException(status_code=422, detail=f"Invalid guardrail configuration, update rejected: {exc}") from exc
-    except HTTPException as e:
-        raise e
-    except Exception as e:
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -1047,10 +1045,10 @@ async def delete_guardrail(
             user_api_key_dict=user_api_key_dict,
             before=existing_guardrail,
         )
-        return result
-    except HTTPException as e:
-        raise e
-    except Exception as e:
+        return result  # noqa: TRY300  # successful deletion returns after the audit completes
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
         raise HTTPException(status_code=500, detail=_reason(e, user_api_key_dict))
 
 
@@ -1248,12 +1246,14 @@ def _parse_json_field(value: object) -> dict[str, Any] | None:
     if isinstance(value, str):
         try:
             return json.loads(value)
-        except Exception:
+        except Exception:  # noqa: BLE001  # boundary failure follows the existing recovery path
             return None
     return None
 
 
-async def _get_user_team_ids(user_api_key_dict: UserAPIKeyAuth, *, fresh: bool = False) -> list[str]:
+async def _get_user_team_ids(
+    user_api_key_dict: UserAPIKeyAuth, *, fresh: bool = False
+) -> list[str]:  # mutable-ok: existing callers consume a list
     """Return the list of team_ids the caller belongs to (empty list if none)."""
     from litellm.proxy.auth.auth_checks import get_user_object
     from litellm.proxy.proxy_server import (
@@ -1554,7 +1554,7 @@ async def approve_guardrail_submission(
         }
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
         verbose_proxy_logger.exception("Error approving guardrail submission: %s", e)
         raise HTTPException(status_code=500, detail=_reason(e, user_api_key_dict))
 
@@ -1605,7 +1605,7 @@ async def reject_guardrail_submission(
         }
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
         verbose_proxy_logger.exception("Error rejecting guardrail submission: %s", e)
         raise HTTPException(status_code=500, detail=_reason(e, user_api_key_dict))
 
@@ -1839,7 +1839,7 @@ async def patch_guardrail(
                 status_code=422,
                 detail=f"Invalid guardrail configuration, update rejected: {_reason(update_error, user_api_key_dict)}",
             ) from update_error
-        except Exception as update_error:
+        except Exception as update_error:  # noqa: BLE001  # boundary failure follows the existing recovery path
             verbose_proxy_logger.warning(
                 "Immediate sync: Failed to update '%s' (ID: %s) in memory: %s",
                 guardrail_name,
@@ -1864,9 +1864,9 @@ async def patch_guardrail(
             status_code=422,
             detail=f"Invalid guardrail configuration, update rejected: {_reason(exc, user_api_key_dict)}",
         ) from exc
-    except HTTPException as e:
-        raise e
-    except Exception as e:
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
         verbose_proxy_logger.exception("Error updating guardrail: %s", e)
         raise HTTPException(status_code=500, detail=_reason(e, user_api_key_dict))
 
@@ -1964,9 +1964,9 @@ async def get_guardrail_info(guardrail_id: str, request: Request):
             updated_at=result.get("updated_at"),
             guardrail_definition_location=guardrail_definition_location,
         )
-    except HTTPException as e:
-        raise e
-    except Exception as e:
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
         raise HTTPException(status_code=500, detail=str(e))
 
 

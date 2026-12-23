@@ -686,7 +686,7 @@ async def test_public_cyberark_write_recovers_from_initial_policy_authentication
         )
 
 
-@pytest.mark.parametrize("name", ("../KEY", "line\nKEY", "a b"))
+@pytest.mark.parametrize("name", ("../KEY", "line\nKEY", "a\u2028b"))
 async def test_public_cyberark_write_rejects_unsafe_names_before_authentication(
     monkeypatch: pytest.MonkeyPatch,
     name: str,

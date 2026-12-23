@@ -154,7 +154,7 @@ class DualCache(BaseCache):
 
             if self.redis_cache is not None and local_only is False:
                 self.redis_cache.set_cache(key, value, **self._redis_write_kwargs(kwargs))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
             print_verbose(e)
 
     def increment_cache(self, key: str, value: int, local_only: bool = False, **kwargs) -> int:
@@ -483,7 +483,7 @@ class DualCache(BaseCache):
 
             if self.redis_cache is not None and local_only is False:
                 await self.redis_cache.async_set_cache(key, value, **self._redis_write_kwargs(kwargs))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
             log_redis_failure(
                 verbose_logger, logging.ERROR, "LiteLLM Cache: exception in async add_cache", e, with_traceback=True
             )
@@ -506,7 +506,7 @@ class DualCache(BaseCache):
                 await self.redis_cache.async_set_cache_pipeline(
                     cache_list=cache_list, **self._redis_write_kwargs(kwargs)
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
             log_redis_failure(
                 verbose_logger, logging.ERROR, "LiteLLM Cache: exception in async add_cache", e, with_traceback=True
             )

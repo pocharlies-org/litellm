@@ -210,7 +210,7 @@ def get_secret_from_manager(
                 raise ValueError(f"No secret found in Google Secret Manager for {secret_name}")
         except Exception as e:
             print_verbose(f"An error occurred - {e}")
-            raise e
+            raise
 
     elif manager_type == KeyManagementSystem.HASHICORP_VAULT.value:
         try:
@@ -230,7 +230,7 @@ def get_secret_from_manager(
                 raise ValueError(f"No secret found in Hashicorp Secret Manager for {secret_name}")
         except Exception as e:
             print_verbose(f"An error occurred - {e}")
-            raise e
+            raise
 
     elif manager_type == KeyManagementSystem.CYBERARK.value:
         try:

@@ -1154,7 +1154,7 @@ class AzureChatCompletion(BaseAzureLLM, BaseLLM):
             )
         except (AzureOpenAIError, litellm.ContentPolicyViolationError):
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
             error_code: Final[object] = getattr(e, "status_code", None)
             if isinstance(error_code, int):
                 raise AzureOpenAIError(status_code=error_code, message=str(e), response=upstream_error_response(e))

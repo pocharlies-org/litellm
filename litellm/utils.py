@@ -1715,10 +1715,8 @@ def function_setup(
             try:
                 from litellm.litellm_core_utils.core_helpers import safe_deep_copy, with_parent_otel_span_hidden
 
-                details_to_log = safe_deep_copy(
-                    with_parent_otel_span_hidden(kwargs)
-                )  # rebind-ok: upstream compatibility assignment is intentional
-            except Exception:
+                details_to_log: Final = safe_deep_copy(with_parent_otel_span_hidden(kwargs))
+            except Exception:  # noqa: BLE001  # boundary failure follows the existing recovery path
                 details_to_log = kwargs
 
             if litellm.turn_off_message_logging:

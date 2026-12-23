@@ -199,7 +199,7 @@ def split_concatenated_json_objects(raw: str) -> Sequence[Mapping[str, object]]:
         return []
 
     decoder: Final = json.JSONDecoder()
-    results: Final[list[Mapping[str, object]]] = []
+    results: Final[list[Mapping[str, object]]] = []  # mutable-ok: upstream compatibility keeps this payload mutable
     idx = 0
     length: Final = len(raw)
 

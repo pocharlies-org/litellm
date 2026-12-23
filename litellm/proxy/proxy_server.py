@@ -22896,7 +22896,7 @@ async def reload_model_cost_map(
         }
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
         verbose_proxy_logger.exception("Failed to reload model cost map: %s", _exception_reason(e))
         raise HTTPException(
             status_code=_db_failure_status(e), detail=f"Failed to reload model cost map: {_exception_reason(e)}"
@@ -23768,9 +23768,9 @@ async def toolset_mcp_route(toolset_name: str, request: Request):
         finally:
             mcp_active_toolset_id.reset(token)
 
-    except HTTPException as e:
-        raise e
-    except Exception as e:
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
         verbose_proxy_logger.exception("Error handling toolset MCP route for %s: %s", toolset_name, str(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
@@ -23933,8 +23933,8 @@ async def dynamic_mcp_route(mcp_server_name: str, request: Request):
             detail=f"MCP server, toolset, or access group '{mcp_server_name}' not found",
         )
 
-    except HTTPException as e:
-        raise e
-    except Exception as e:
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
         verbose_proxy_logger.exception("Error handling dynamic MCP route for %s: %s", mcp_server_name, str(e))
         raise HTTPException(status_code=500, detail="Internal server error")

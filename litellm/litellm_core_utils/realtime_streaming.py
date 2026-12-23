@@ -2572,7 +2572,10 @@ class RealTimeStreaming:
     _detect_beta_header = detect_beta_header
 
     @staticmethod
-    def _pop_beta_audio_format(session: dict, source: str) -> object:
+    def _pop_beta_audio_format(
+        session: dict,
+        source: str,
+    ) -> object:
         raw: Final = session.pop(source)
         return RealTimeStreaming._AUDIO_FORMAT_MAP.get(raw, raw) if isinstance(raw, str) else raw
 

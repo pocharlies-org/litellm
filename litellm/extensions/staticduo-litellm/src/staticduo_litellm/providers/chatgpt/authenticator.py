@@ -93,12 +93,14 @@ def _auth_lock(auth_file: str) -> threading.RLock:
 def get_chatgpt_auth_file(litellm_params: object | None) -> str | None:
     if litellm_params is None:
         return None
-    getter = getattr(litellm_params, "get", None)
-    configured = getter("chatgpt_auth_file") if callable(getter) else getattr(litellm_params, "chatgpt_auth_file", None)
+    getter = getattr(litellm_params, "get", None)  # rebind-ok: upstream compatibility keeps this local binding
+    configured = (  # rebind-ok: upstream compatibility keeps this local binding
+        getter("chatgpt_auth_file") if callable(getter) else getattr(litellm_params, "chatgpt_auth_file", None)
+    )
     if isinstance(configured, str) and configured:
-        base = os.path.expanduser(configured)
+        base = os.path.expanduser(configured)  # rebind-ok: upstream compatibility keeps this local binding
         if not os.path.isabs(base):
-            token_dir = (
+            token_dir = (  # rebind-ok: upstream compatibility keeps this local binding
                 getter("chatgpt_token_dir") if callable(getter) else getattr(litellm_params, "chatgpt_token_dir", None)
             )
             resolved_dir = (

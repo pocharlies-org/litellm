@@ -889,7 +889,11 @@ def _standard_logging_kubernetes_pod_routing(
     return None
 
 
-def get_litellm_metadata_from_kwargs(kwargs: dict, *, include_fallback_attribution: bool = False):
+def get_litellm_metadata_from_kwargs(
+    kwargs: dict,
+    *,
+    include_fallback_attribution: bool = False,
+):
     """
     Helper to get litellm metadata from all litellm request kwargs
 
@@ -1160,12 +1164,13 @@ def safe_deep_copy(data):
                     if k in _METADATA_BUCKETS and isinstance(v, dict) and _PARENT_OTEL_SPAN_KEY in v
                     else copy.deepcopy(v)
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001  # boundary failure follows the existing recovery path
                 new_data[k] = v
     else:
         try:
             new_data = copy.deepcopy(data)
-        except Exception:
+        except Exception as error:  # noqa: BLE001  # deepcopy fallback preserves the caller payload
+            verbose_logger.debug("Could not deepcopy payload: %s", error)
             new_data = data
     return new_data
 

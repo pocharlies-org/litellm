@@ -71,7 +71,7 @@ def timeout(timeout_duration: float = 0.0, exception_to_raise: Callable[..., Bas
             local_timeout_duration: Final = timeout_duration if per_call_timeout is None else per_call_timeout
             try:
                 value: Final = await asyncio.wait_for(func(*args, **kwargs), timeout=local_timeout_duration)
-                return value
+                return value  # noqa: TRY300  # timeout wrapper returns the successful call result
             except asyncio.TimeoutError:
                 model: Final = args[0] if len(args) > 0 else kwargs.get("model")
                 raise exception_to_raise(

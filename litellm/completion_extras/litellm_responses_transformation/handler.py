@@ -73,7 +73,7 @@ class ResponsesToCompletionBridgeHandler:
     def _disable_inner_stream_success_logging(result: object) -> None:
         disable_success_logging = getattr(  # rebind-ok: framework flow intentionally updates request or lifecycle state
             result, "disable_success_logging", None
-        )  # rebind-ok: framework flow intentionally updates request or lifecycle state
+        )
         if callable(disable_success_logging):
             disable_success_logging()
 
@@ -83,7 +83,7 @@ class ResponsesToCompletionBridgeHandler:
         logging_obj.stream = stream  # rebind-ok: framework flow intentionally updates request or lifecycle state
         litellm_params = logging_obj.model_call_details.get(  # rebind-ok: framework flow intentionally updates request or lifecycle state
             "litellm_params"
-        )  # rebind-ok: framework flow intentionally updates request or lifecycle state
+        )
         if isinstance(litellm_params, dict):
             litellm_params["stream"] = stream
 

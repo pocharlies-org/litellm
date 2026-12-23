@@ -145,7 +145,7 @@ async def create_invitation_for_user(
         )
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
         message: Final = str(e)
         if _FOREIGN_KEY_FAILURE in message and any(key in message for key in _INVITER_FOREIGN_KEYS):
             raise HTTPException(

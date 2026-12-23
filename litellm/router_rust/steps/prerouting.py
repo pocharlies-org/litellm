@@ -358,7 +358,7 @@ class PreRoutingStrategies:
                     self._register_new_adaptive_router(marker)
             for model_name, companion in self._adaptive_companions(frozenset(_slots_of(_registrations(self.adaptive)))):
                 self.adaptive[model_name] = [*self.adaptive.get(model_name, []), companion]
-        except BaseException:
+        except BaseException:  # noqa: BLE001  # registration rollback must run for every failure
             if _registered_strategies(self.adaptive) != registered_before:
                 self._sync_adaptive_router_hooks()
             raise
@@ -647,7 +647,7 @@ class PreRoutingStrategies:
             return
         try:
             successor: Final = self._adaptive_registration_for(marker)
-        except Exception:
+        except Exception:  # noqa: BLE001  # routing fallback preserves request availability
             _ = _unregister(self.adaptive, model_name, replaced.tags, replaced.deployment)
             raise
         self.adaptive[model_name] = [successor if entry is replaced else entry for entry in self.adaptive[model_name]]

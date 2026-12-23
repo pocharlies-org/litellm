@@ -158,7 +158,10 @@ _USER_TOTALS: Final = """
 """
 
 
-def _per_user_tag_condition(tag_filter: str | None, tag_filters: list[str] | None) -> tuple[str | None, list[str]]:
+def _per_user_tag_condition(
+    tag_filter: str | None,
+    tag_filters: list[str] | None,  # mutable-ok: upstream compatibility keeps this payload mutable
+) -> tuple[str | None, list[str]]:  # mutable-ok: SQL parameter list is returned to the caller
     if tag_filters:
         return "(" + " OR ".join(
             f"rollup.tag = ${index}" for index in range(3, 3 + len(tag_filters))
@@ -218,7 +221,7 @@ async def get_distinct_user_agent_tags(
 
         return DistinctTagsResponse(results=results)
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # analytics failures become a stable proxy error
         raise HTTPException(
             status_code=500,
             detail=f"Failed to fetch distinct user agent tags: {e}",

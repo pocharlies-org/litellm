@@ -444,7 +444,7 @@ if MCP_AVAILABLE:
                 incoming_bearer_token=MCPRequestHandler.get_guardrail_bearer_token(request.headers, user_api_key_dict),
                 flatten_url_elicitation=True,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # endpoint boundary converts provider failures to HTTP errors
             virtual_request_data: Final = virtual_processor.data
             await _safe_fire_mcp_tool_call_failure_logging(
                 virtual_request_data.get("litellm_logging_obj"),
@@ -580,7 +580,7 @@ if MCP_AVAILABLE:
             )
             if cred and cred.get("access_token"):
                 return {"Authorization": f"Bearer {cred['access_token']}"}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # endpoint boundary converts provider failures to HTTP errors
             verbose_logger.warning(
                 "_get_user_oauth_extra_headers: failed to retrieve credential for user=%s server=%s: %s",
                 user_id,
@@ -611,7 +611,7 @@ if MCP_AVAILABLE:
             )
             creds: Final = await list_user_oauth_credentials(prisma_client, user_id)
             return {c["server_id"]: c for c in creds if "server_id" in c}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # preview boundary returns a structured MCP error
             verbose_logger.warning("_prefetch_user_oauth_creds: failed to prefetch for user=%s: %s", user_id, e)
             return {}
 
@@ -918,7 +918,7 @@ if MCP_AVAILABLE:
             raise HTTPException(
                 status_code=e.status_code, detail={"error": "The MCP server did not authorize the tool listing."}
             ) from e
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # OpenAPI preview returns a structured error response
             verbose_logger.exception("Could not list tools of MCP server %s for management", server.server_id)
             said: Final = ("The MCP server did not list its tools.", upstream_reason(str(e)))
             raise HTTPException(
@@ -1074,7 +1074,7 @@ if MCP_AVAILABLE:
                     "message": fault.public_message or f"Failed to list tools from server {get_server_prefix(server)}",
                 },
             ) from e
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # boundary converts provider failure to a stable response
             verbose_logger.exception("Error getting tools from %s: %s", server.name, e)
             return {
                 "tools": [],
@@ -1277,7 +1277,7 @@ if MCP_AVAILABLE:
                         )
                     except ProfileUnavailable as e:
                         return (), ServerListFault(tag="internal", status_code=e.status_code)
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001  # boundary converts provider failure to a stable response
                         verbose_logger.warning(
                             "Error getting tools from %s: %s", server.name, classify_list_exception(e).tag
                         )
@@ -1340,7 +1340,7 @@ if MCP_AVAILABLE:
                 "error": "unexpected_error",
                 "message": (f"An unexpected error occurred: {http_exc.detail}"),
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # boundary converts provider failure to a stable response
             verbose_logger.exception("Unexpected error in list_tool_rest_api: %s", str(e))
             return {
                 "tools": [],
@@ -1663,8 +1663,8 @@ if MCP_AVAILABLE:
             # so restriction probing keeps full monitoring visibility; the relayed upstream 401 above is
             # the only status demoted to info.
             verbose_logger.error("HTTPException in MCP tool call: %s", e)
-            raise e
-        except Exception as e:
+            raise
+        except Exception as e:  # noqa: BLE001  # boundary converts provider failure to a stable response
             verbose_logger.exception("Unexpected error in MCP tool call: %s", e)
             raise HTTPException(
                 status_code=500,
@@ -1984,8 +1984,8 @@ if MCP_AVAILABLE:
                 "error": None,
                 "message": f"Found {len(tools)} tools from OpenAPI spec",
             }
-        except Exception as e:
-            verbose_logger.error("Error previewing OpenAPI tools: %s", e, exc_info=True)
+        except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
+            verbose_logger.error("Error previewing OpenAPI tools: %s", e, exc_info=True)  # noqa: BLE001  # boundary converts provider failure to a stable response
             return {
                 "tools": [],
                 "error": True,

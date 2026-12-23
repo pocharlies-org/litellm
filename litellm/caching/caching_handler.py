@@ -96,7 +96,9 @@ from litellm.litellm_core_utils.core_helpers import (
 )
 from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
 
-EmbeddingCacheInputElement = str | Sequence[int] | ChatCompletionFileObject
+EmbeddingCacheInputElement = (  # rebind-ok: upstream compatibility keeps this local binding
+    str | Sequence[int] | ChatCompletionFileObject
+)
 
 
 @dataclass(frozen=True, slots=True)

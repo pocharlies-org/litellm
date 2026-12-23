@@ -2827,7 +2827,7 @@ def _estimate_corpus() -> list[tuple[str, dict[str, object]]]:
         cases.extend((call_type, {"model": "m", "prompt": value}) for value in _ESTIMATE_INPUTS)
         cases.extend((call_type, {"model": "m", "prompt": "hi", **caps}) for caps in _ESTIMATE_CAPS)
     for call_type in ("extraction", "aextraction"):
-        cases.append((call_type, {"model": "m", "state": "é state", "fields": {"a": [1, 2.5, " ", None, True]}}))
+        cases.append((call_type, {"model": "m", "state": "é state", "fields": {"a": [1, 2.5, "\u2028", None, True]}}))
         cases.append((call_type, {"model": "m", "state": 3, "fields": [float("nan"), 10**30, "😀"]}))
         cases.append((call_type, {"model": "m"}))
     for call_type in ("agenerate_content", "generate_content_stream"):

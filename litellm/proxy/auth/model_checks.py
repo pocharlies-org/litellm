@@ -898,7 +898,7 @@ def _known_models_from_wildcard(
 
     if provider_models is None:
         return ()
-    wildcard_models = _routable_served_ids(provider, litellm_params, provider_models)
+    wildcard_models: Final = _routable_served_ids(provider, litellm_params, provider_models)
     if deployment_pattern_naming_listed_ids is not None:
         return _ids_routing_to_catalog_models(
             name_pattern=wildcard_model,

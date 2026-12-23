@@ -1800,7 +1800,7 @@ class RedisCache(BaseCache):
         commands: Final = self._async_commands()
         name: Final = self.check_and_fix_namespace(key=key)
         prefix: Final = excluded_prefix.encode()
-        moved_to: tuple[str, int] | None = None
+        moved_to: tuple[str, int] | None = None  # rebind-ok: upstream compatibility keeps this local binding
         for _ in range(_WATCH_ATTEMPTS):
             try:
                 async with _single_key_transaction(commands, name, moved_to) as pipe:

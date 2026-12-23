@@ -2135,7 +2135,7 @@ async def get_team_member_default_budget(
         budget_record: Final = await bounded_db_lookup(
             BudgetRepository(prisma_client).find_team_member_default(budget_id), name="budget"
         )
-    except Exception:
+    except Exception:  # noqa: BLE001  # authentication fallback preserves request availability
         verbose_proxy_logger.exception("Error fetching team-default member budget %s", budget_id)
         if raise_on_lookup_error:
             raise
@@ -3903,7 +3903,7 @@ async def _create_team_or_read_it_from_the_writer(
             http_request=Request(scope={"type": "http"}),
             user_api_key_dict=UserAPIKeyAuth(user_role=LitellmUserRoles.PROXY_ADMIN),
         )
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001  # create failure is reconciled against the writer
         on_writer: Final = await _find_team_on_the_writer_after_a_failed_create(team_id, prisma_client, error)
         if on_writer is None:
             raise

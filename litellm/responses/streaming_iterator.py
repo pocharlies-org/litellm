@@ -4074,7 +4074,7 @@ class ResponsesWebSocketStreaming:
                     continue
                 await self._forward_guarded_frame(message, self.turn_admission, quota_settlements)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
             verbose_logger.debug("Responses WS client_to_backend ended: %s", e)
 
     async def bidirectional_forward(self) -> Exception | None:

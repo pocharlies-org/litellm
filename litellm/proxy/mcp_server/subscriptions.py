@@ -661,7 +661,7 @@ class GatewaySubscriptions:
                         registered: state for registered, state in self._legacy.items() if registered != key
                     }
                     group.cancel_scope.cancel()
-        except BaseExceptionGroup as exc_group:
+        except BaseExceptionGroup as exc_group:  # noqa: BLE001  # task-group errors are unwrapped by the handler
             _raise_unwrapped_group_error(exc_group)
 
     async def _legacy_listener(
@@ -849,7 +849,7 @@ class GatewaySubscriptions:
                     )
                 finally:
                     group.cancel_scope.cancel()
-        except BaseExceptionGroup as exc_group:
+        except BaseExceptionGroup as exc_group:  # noqa: BLE001  # task-group errors are unwrapped by the handler
             _raise_unwrapped_group_error(exc_group)
 
         raise MCPError(code=-32001, message="Subscription ended before completion")

@@ -183,7 +183,8 @@ def _sanitize_inbound_headers(
         if _header_value_allowed(key, extra_allowlist=extra_allowlist):
             try:
                 sanitized[key] = str(v)
-            except Exception:
+            except Exception as error:  # noqa: BLE001  # boundary failure follows the existing recovery path
+                verbose_proxy_logger.debug("Could not stringify header value %s: %s", key, error)
                 continue
         else:
             sanitized[key] = HEADER_PRESENT_PLACEHOLDER

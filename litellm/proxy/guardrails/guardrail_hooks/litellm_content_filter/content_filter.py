@@ -1436,7 +1436,7 @@ class ContentFilterGuardrail(CustomGuardrail):
         category_name: str,
         severity: str,
         action: ContentFilterAction,
-        detections: list[ContentFilterDetection] | None,
+        detections: list[ContentFilterDetection] | None,  # mutable-ok: detection sink is appended to by design
     ) -> None:
         """Handle conditional category match detection and action."""
         if detections is not None:
@@ -1477,7 +1477,7 @@ class ContentFilterGuardrail(CustomGuardrail):
         severity: str,
         action: ContentFilterAction,
         text: str,
-        detections: list[ContentFilterDetection] | None,
+        detections: list[ContentFilterDetection] | None,  # mutable-ok: detection sink is appended to by design
     ) -> str:
         """Handle category keyword match detection and action."""
         if detections is not None:
@@ -1520,7 +1520,7 @@ class ContentFilterGuardrail(CustomGuardrail):
         self,
         pattern_name: str,
         action: ContentFilterAction,
-        detections: list[ContentFilterDetection] | None,
+        detections: list[ContentFilterDetection] | None,  # mutable-ok: detection sink is appended to by design
     ) -> None:
         """Handle regex pattern match detection and action."""
         if detections is not None:
@@ -1544,7 +1544,7 @@ class ContentFilterGuardrail(CustomGuardrail):
     def _apply_pattern(
         self,
         text: str,
-        detections: list[ContentFilterDetection] | None,
+        detections: list[ContentFilterDetection] | None,  # mutable-ok: detection sink is appended to by design
         earlier: _PatternScan,
         indexed_entry: tuple[int, CompiledPatternEntry],
     ) -> _PatternScan:
@@ -1589,7 +1589,11 @@ class ContentFilterGuardrail(CustomGuardrail):
             ),
         )
 
-    def _log_detected_patterns(self, scan: _PatternScan, detections: list[ContentFilterDetection] | None) -> None:
+    def _log_detected_patterns(
+        self,
+        scan: _PatternScan,
+        detections: list[ContentFilterDetection] | None,
+    ) -> None:
         if detections is None:
             return
         tagged_patterns: Final = frozenset(span.pattern_index for span in scan.masked)
@@ -1617,7 +1621,7 @@ class ContentFilterGuardrail(CustomGuardrail):
         action: ContentFilterAction,
         description: str | None,
         text: str,
-        detections: list[ContentFilterDetection] | None,
+        detections: list[ContentFilterDetection] | None,  # mutable-ok: detection sink is appended to by design
     ) -> str:
         """Handle blocked word match detection and action."""
         verbose_proxy_logger.debug("Blocked word '%s' found with action %s", keyword, action)
@@ -1656,7 +1660,11 @@ class ContentFilterGuardrail(CustomGuardrail):
 
         return text
 
-    def _filter_single_text(self, text: str, detections: list[ContentFilterDetection] | None = None) -> str:
+    def _filter_single_text(
+        self,
+        text: str,
+        detections: list[ContentFilterDetection] | None = None,
+    ) -> str:
         """
         Apply all content filtering checks to a single text.
 

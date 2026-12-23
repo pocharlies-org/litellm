@@ -26,7 +26,9 @@ def _function_declarations(data: Mapping[str, object]) -> Iterator[object]:
             yield from list_field(tool, key)
 
 
-def _extract_generate_content_tool_names(data: Mapping[str, object]) -> list[str]:
+def _extract_generate_content_tool_names(
+    data: Mapping[str, object],
+) -> list[str]:  # mutable-ok: compatibility helper returns a fresh list
     """Google generateContent: tools[].(functionDeclarations|function_declarations)[].name"""
     return [str(decl["name"]) for decl in _function_declarations(data) if isinstance(decl, dict) and decl.get("name")]
 

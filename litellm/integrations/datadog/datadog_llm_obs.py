@@ -534,9 +534,9 @@ class DataDogLLMObsLogger(CustomBatchLogger):
             kwargs.update(dict_datadog_llm_obs_params)
             CustomBatchLogger.__init__(self, **kwargs, flush_lock=self.flush_lock)
             self._ensure_periodic_flush()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # observability must not fail the request path
             verbose_logger.exception("DataDogLLMObs: Error initializing - %s", e)
-            raise e
+            raise
 
     def _configure_dd_agent(self, dd_agent_host: str):
         """
@@ -660,7 +660,7 @@ class DataDogLLMObsLogger(CustomBatchLogger):
                 )
         except httpx.HTTPStatusError as e:
             verbose_logger.exception("DataDogLLMObs: Error sending sync event - %s", e.response.text)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # observability must not fail the request path
             verbose_logger.exception("DataDogLLMObs: Error sending sync event - %s", e)
 
     def log_success_event(

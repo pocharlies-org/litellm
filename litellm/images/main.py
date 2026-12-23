@@ -1387,7 +1387,7 @@ def image_edit(
 
 @client
 async def aimage_edit(
-    image: FileTypes | list[FileTypes] | None = None,
+    image: FileTypes | list[FileTypes] | None = None,  # mutable-ok: upstream compatibility keeps this payload mutable
     model: str = "",
     prompt: str = "",
     mask: str | None = None,

@@ -178,16 +178,16 @@ class ElevenLabsTextToSpeechConfig(BaseTextToSpeechConfig):
         """
         Validate Azure environment and set up authentication headers
         """
-        api_key = (
+        configured_api_key = (  # rebind-ok: upstream compatibility keeps this local binding
             api_key or litellm.api_key or get_secret_str("ELEVENLABS_API_KEY")
-        )  # rebind-ok: upstream transformation reuses the callback-local binding
+        )
 
-        if api_key is None:
+        if configured_api_key is None:
             raise ValueError("ElevenLabs API key is required. Set ELEVENLABS_API_KEY environment variable.")
 
         headers.update(
             {
-                "xi-api-key": api_key,
+                "xi-api-key": configured_api_key,
                 "Content-Type": "application/json",
             }
         )

@@ -28,6 +28,7 @@ from pydantic import (
     field_validator,
 )
 from pydantic.fields import FieldInfo, PydanticUndefined
+from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticCustomError
 from typing_extensions import NotRequired, ReadOnly, TypedDict, assert_never
 
@@ -503,11 +504,14 @@ class UISettings(LiteLLMBaseModel):
     )
 
 
+def _disabled(value: object) -> bool:
+    return value is False
+
+
 class UISettingsResponse(SettingsResponse):
     """Response model for UI settings"""
 
     source: dict[str, FieldSource]  # mutable-ok: response serialization builds this mapping
-    source: dict[str, FieldSource]
     enable_change_requests: SkipJsonSchema[bool] = Field(default_factory=bool, exclude_if=_disabled)
     enable_roles: SkipJsonSchema[bool] = Field(default_factory=bool, exclude_if=_disabled)
     supports_similarity_threshold: bool = Field(

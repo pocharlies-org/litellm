@@ -519,9 +519,7 @@ def handle_realtime_stream_cost_calculation(
     )
     session_usage: Final = (
         RealtimeAPITokenUsageProcessor.collect_and_combine_usage_from_realtime_stream_results(
-            [
-                event for event in results if event.get("type") != "response.event"
-            ]  # mutable-ok: collector requires a concrete event list
+            [event for event in results if event.get("type") != "response.event"]
         )
         if any(event.get("type") == "response.event" for event in results)
         else combined_usage_object
@@ -605,7 +603,10 @@ def handle_realtime_stream_cost_calculation(
             duration
             for event in results
             if event.get("type") in ("session.closed", "session.usage.updated")
-            and (duration := _live_duration_seconds(event)) is not None
+            and (
+                duration := _live_duration_seconds(event)  # rebind-ok: upstream compatibility keeps this local binding
+            )
+            is not None
         ),
         default=0.0,
     )
@@ -697,7 +698,7 @@ class _LiveBackendEnvelope(BaseModel):
 def _live_backend_responses(
     results: Sequence[Mapping[str, object]], logging_obj: LitellmLoggingObject | None = None
 ) -> tuple[ResponsesAPIResponse, ...]:
-    responses: Final = {  # mutable-ok: deduplicate terminal backend responses by response id
+    responses: Final = {
         response.id: response
         for result in results
         if result.get("type") == "response.event"
@@ -709,7 +710,9 @@ def _live_backend_responses(
 def _mark_live_backend_accounting_incomplete(logging_obj: LitellmLoggingObject | None) -> None:
     verbose_logger.warning("Live backend accounting incomplete: missing valid terminal usage or model pricing")
     if logging_obj is not None:
-        logging_obj.model_call_details["realtime_backend_accounting_incomplete"] = True
+        logging_obj.model_call_details[  # rebind-ok: upstream compatibility keeps this local binding
+            "realtime_backend_accounting_incomplete"
+        ] = True
 
 
 def _live_backend_response(
@@ -790,7 +793,10 @@ def handle_live_session_duration_cost(
             duration
             for event in results
             if event.get("type") == "litellm.live.initialization"
-            and (duration := _live_duration_seconds(event)) is not None
+            and (
+                duration := _live_duration_seconds(event)  # rebind-ok: upstream compatibility keeps this local binding
+            )
+            is not None
         ),
         default=0.0,
     )

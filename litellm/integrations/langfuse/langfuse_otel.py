@@ -391,7 +391,8 @@ class LangfuseOtelLogger(OpenTelemetry):
                 if isinstance(value, (list, dict)):
                     try:
                         value = json.dumps(value)
-                    except Exception:
+                    except Exception as error:  # noqa: BLE001  # metadata serialization falls back to text
+                        verbose_logger.debug("Could not serialize metadata value: %s", error)
                         value = str(value)
                 safe_set_attribute(span, enum_attr.value, value)
 

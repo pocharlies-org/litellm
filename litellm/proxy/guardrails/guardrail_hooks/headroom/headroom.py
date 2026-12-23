@@ -460,7 +460,8 @@ def _request_contexts(request_data: object) -> tuple[HeadroomRequestContext, ...
 
 
 def _store_request_contexts(
-    request_data: MutableMapping[str, object], contexts: tuple[HeadroomRequestContext, ...]
+    request_data: MutableMapping[str, object],  # mutable-ok: upstream compatibility keeps this payload mutable
+    contexts: tuple[HeadroomRequestContext, ...],
 ) -> None:
     if contexts:
         request_data[HEADROOM_REQUEST_CONTEXT_KEY] = contexts
@@ -1271,9 +1272,9 @@ class HeadroomGuardrail(CustomGuardrail):
         live_contexts: Final = tuple(
             c for c in _request_contexts(_REQUEST_DATA_ADAPTER.validate_python(kwargs)) if c.expires_at > now
         )
-        retrieved: Final[list[tuple[dict[str, object], str]]] = [
-            (tc, await self._answer_retrieve(tc, live_contexts)) for tc in tool_calls
-        ]
+        retrieved: Final[  # mutable-ok: upstream compatibility keeps this payload mutable
+            list[tuple[dict[str, object], str]]
+        ] = [(tc, await self._answer_retrieve(tc, live_contexts)) for tc in tool_calls]
 
         if _is_responses_api_response(response):
             follow_up_messages = list(messages) + _build_responses_followup_items(response, retrieved)

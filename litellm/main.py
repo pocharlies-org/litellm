@@ -1269,7 +1269,7 @@ class _AsyncTextCompletionStream:
             with suppress(Exception):
                 await self.aclose()
             raise
-        except Exception as e:  # noqa: BLE001  # proxy auth is optional and must not block request setup
+        except Exception as e:  # noqa: BLE001  # stream cleanup must preserve the mapped provider error
             with suppress(Exception):
                 await self.aclose()
             raise mapped_stream_exception(
@@ -2446,13 +2446,9 @@ def _complete_text_completion_openai(
 
     _validate_vispark_api_key(custom_llm_provider, api_key, model, has_client=client is not None)
 
-    api_key = (
-        api_key or litellm.api_key or _openai_key_fallback(custom_llm_provider)
-    )  # rebind-ok: upstream compatibility assignment is intentional
+    api_key: Final = api_key or litellm.api_key or _openai_key_fallback(custom_llm_provider)
 
-    headers = with_canonical_authorization(
-        custom_llm_provider, api_key, headers or litellm.headers
-    )  # rebind-ok: upstream compatibility assignment is intentional
+    headers: Final = with_canonical_authorization(custom_llm_provider, api_key, headers or litellm.headers)
     if (
         no_text_completion_key_error := missing_openai_compatible_provider_key_error(
             custom_llm_provider, model, api_key, client is not None, _FORWARDED_HEADERS_ADAPTER.validate_python(headers)
@@ -4862,7 +4858,7 @@ def _completion_headers(configured_headers: object, extra_headers: Mapping[str, 
         try:
             proxy_headers: Final = _proxy_auth_headers(litellm.proxy_auth)
             headers.update(proxy_headers)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # proxy auth is optional and must not break request setup
             verbose_logger.warning("Failed to get proxy auth headers: %s", e)
     return headers
 
@@ -6296,7 +6292,7 @@ def embedding(
         try:
             proxy_headers: Final = _proxy_auth_headers(litellm.proxy_auth)
             headers.update(proxy_headers)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # proxy auth is optional and must not break request setup
             verbose_logger.warning("Failed to get proxy auth headers: %s", e)
     openai_params: Final = [
         "user",
@@ -6447,12 +6443,16 @@ def embedding(
                 or None  # default - https://github.com/openai/openai-python/blob/284c1799070c723c6a553337134148a7ab088dd8/openai/util.py#L105
             )
             # set API KEY
-            api_key = (
+            request_api_key = (  # rebind-ok: upstream compatibility keeps this local binding
                 api_key or litellm.api_key or _openai_key_fallback(custom_llm_provider)
-            )  # rebind-ok: upstream transformation reuses the callback-local binding
+            )
             if (
                 no_embedding_key_error := missing_openai_compatible_provider_key_error(
-                    custom_llm_provider, model, api_key, isinstance(client, openai.OpenAI | openai.AsyncOpenAI), headers
+                    custom_llm_provider,
+                    model,
+                    request_api_key,
+                    isinstance(client, openai.OpenAI | openai.AsyncOpenAI),
+                    headers,
                 )
             ) is not None:
                 raise no_embedding_key_error
@@ -6696,7 +6696,7 @@ def embedding(
                 model=model,
                 input=input,
                 encoding=_load_module_encoding(),
-                api_key=api_key,
+                api_key=request_api_key,
                 api_base=api_base,
                 logging_obj=logging,
                 model_response=EmbeddingResponse(),
@@ -7058,12 +7058,10 @@ def embedding(
                 aembedding=aembedding,
             )
         elif custom_llm_provider == "xinference":
-            api_key = (
+            request_api_key = (  # rebind-ok: upstream compatibility keeps this local binding
                 api_key or litellm.api_key or get_secret_str("XINFERENCE_API_KEY") or "stub-xinference-key"
             )  # xinference does not need an api key, pass a stub key if user did not set one
-            api_base = _xinference_api_base(
-                api_base
-            )  # rebind-ok: upstream transformation reuses the callback-local binding
+            api_base = _xinference_api_base(api_base)
             response = openai_chat_completions.embedding(
                 model=model,
                 input=input,

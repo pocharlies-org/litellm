@@ -1108,7 +1108,7 @@ class LiteLLMAnthropicToResponsesAPIAdapter:
     @staticmethod
     def _translate_tool_to_responses_api(
         tool_dict: Mapping[str, object], forced_tool_name: str | None
-    ) -> dict[str, object]:
+    ) -> Mapping[str, object]:
         if _sends_hosted_web_search(tool_dict, forced_tool_name):
             return _web_search_tool(tool_dict)
         if is_hosted_clock_tool(tool_dict):

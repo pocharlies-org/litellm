@@ -440,7 +440,7 @@ class HashicorpSecretManager(BaseSecretManager):
             self._cache_guard.store_if_current(self.cache, target["url"], epoch, json_resp)
             return self._get_secret_value_from_json_response(json_resp, target["data_key"])
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # boundary failure follows the existing recovery path
             verbose_logger.exception("Error reading secret from Hashicorp Vault: %s", e)
             return None
 

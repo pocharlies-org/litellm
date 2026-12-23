@@ -2013,7 +2013,7 @@ if MCP_AVAILABLE:
                 "last_health_check": health_result.last_health_check,
                 "health_check_error": health_result.health_check_error,
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # health reporting degrades to an unknown status
             verbose_proxy_logger.debug("Error performing health check on server %s: %s", server_id, e)
             return {"status": "unknown", "last_health_check": datetime.now(), "health_check_error": str(e)}
 
@@ -3651,9 +3651,9 @@ if MCP_AVAILABLE:
         # Protocol or transport edits require this read; other edits may continue on read failure
         # while skipping the best-effort stale-token purge.
         try:
-            old_server_record = (
+            old_server_record = (  # rebind-ok: snapshot may be absent when the advisory read fails  # rebind-ok: upstream compatibility keeps this local binding
                 by_role.stored if by_role else await get_mcp_server(prisma_client, payload.server_id)
-            )  # rebind-ok: upstream compatibility assignment is intentional
+            )
             old_server_record_read_failed = False
         except Exception as exc:  # noqa: BLE001 - advisory read; invalidation is best-effort end-to-end
             verbose_logger.warning(

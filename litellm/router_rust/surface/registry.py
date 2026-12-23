@@ -678,7 +678,7 @@ def _bedrock_profile_pricing(
     )
     if isinstance(profile_info, ModelInfoLookupMiss):
         return {}
-    return bedrock_profile_pricing(profile_info["key"], served_model, _MODEL_INFO_ADAPTER.validate_python(priced))
+    return bedrock_profile_pricing(profile_info["key"], _MODEL_INFO_ADAPTER.validate_python(priced))
 
 
 def _backend_cost_map_keys(model: str, custom_llm_provider: str | None) -> tuple[str, ...]:

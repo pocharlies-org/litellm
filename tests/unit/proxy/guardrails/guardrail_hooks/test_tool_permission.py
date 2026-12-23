@@ -5975,7 +5975,7 @@ class TestToolPermissionGuardrailGenerateContentStream:
             ),
             pytest.param(
                 [
-                    f"data: {json.dumps({'candidates': [{'content': {'parts': [{'text': 'a data: {}'}]}}]}, ensure_ascii=False)}\r\n\r\n".encode()
+                    f"data: {json.dumps({'candidates': [{'content': {'parts': [{'text': 'a\u2028data: {}'}]}}]}, ensure_ascii=False)}\r\n\r\n".encode()
                 ],
                 id="line-separator-starts-a-data-line",
             ),
