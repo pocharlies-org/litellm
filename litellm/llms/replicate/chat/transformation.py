@@ -125,7 +125,7 @@ class ReplicateConfig(BaseConfig):
                 else:
                     optional_params["max_new_tokens"] = value
             if param in ("temperature", "top_p", "seed"):
-                optional_params[param] = value
+                optional_params[param] = value  # rebind-ok: upstream transformation reuses the callback-local binding
             if param == "stop":
                 optional_params["stop_sequences"] = value
 

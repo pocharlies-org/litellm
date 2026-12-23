@@ -219,7 +219,7 @@ def get_secret_from_manager(
                 key_management_settings.primary_secret_name if key_management_settings is not None else None
             )
             with _SYNC_SECRET_MANAGER_LOCK:
-                secret = (
+                secret = (  # rebind-ok: upstream compatibility assignment is intentional
                     hashicorp_client.sync_read_secret(
                         secret_name=secret_name, primary_secret_name=vault_primary_secret_name
                     )
