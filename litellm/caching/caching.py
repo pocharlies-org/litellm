@@ -694,7 +694,7 @@ class Cache:
                 embedding_timeout=semantic_cache_embedding_timeout,
             )
         elif type == LiteLLMCacheType.LOCAL:
-            self.cache = InMemoryCache()
+            self.cache = InMemoryCache.for_responses()
         elif type == LiteLLMCacheType.S3:
             self.cache = S3Cache(
                 s3_bucket_name=s3_bucket_name,

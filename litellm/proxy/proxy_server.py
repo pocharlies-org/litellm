@@ -492,6 +492,7 @@ from litellm.messages.dispatch import messages_target
 from litellm.proxy._lazy_features import attach_lazy_features, reserve_lazy_slot
 from litellm.proxy._types import *
 from litellm.proxy.agent_endpoints.auth.agent_access_groups import CeilingResolver, resolve_agent_access_group_ceiling
+from litellm.proxy.agent_endpoints.change_request_routes import router as change_request_router
 from litellm.proxy.alerting_endpoints.alerts import router as alerts_router
 from litellm.proxy.alerting_endpoints.model_deprecation_alerts import (
     router as model_deprecation_alerts_router,
@@ -21574,6 +21575,8 @@ _GENERAL_SETTINGS_CONFIG_LIST_FIELD_TYPES: Final[Mapping[str, str]] = MappingPro
         "mcp_internal_ip_ranges": "List",
         "mcp_allowed_clients": "TypedDictionary",
         "mcp_client_id_header": "String",
+        "safeguards_classifier_model": "String",
+        "safeguards_classifier_threshold": "Float",
         "mcp_trusted_proxy_ranges": "List",
         "mcp_xff_num_trusted_hops": "Integer",
         "mcp_prefer_client_id_metadata_document": "Boolean",
@@ -22849,6 +22852,14 @@ async def reload_model_cost_map(
         current_time = utc_now()
         proxy_config.model_cost_map_loaded_at = current_time
         provenance: Final = get_model_cost_map_provenance()
+        is_env_forced: Final = reload_result.source == "local"
+        reload_message: Final = (
+            f"Reinstalled the bundled price data ({models_count} models). No remote price data was fetched "
+            "because this proxy serves the bundled model cost map only "
+            "(LITELLM_LOCAL_MODEL_COST_MAP=True or LITELLM_OFFLINE_MODE=true)."
+            if is_env_forced
+            else f"Price data reloaded successfully! {models_count} models updated."
+        )
 
         # Publish a new revision so every other pod reloads on its next poll; this pod has
         # already served it, so adopt it here rather than reloading again a tick later
@@ -22872,13 +22883,15 @@ async def reload_model_cost_map(
             )
             raise _logged_db_failure("Failed to reload model cost map", reload_detail, e) from e
 
-        verbose_proxy_logger.info("Model cost map reloaded successfully in current pod. Models count: %s", models_count)
+        verbose_proxy_logger.info("Model cost map reload in current pod: %s", reload_message)
 
         return {
-            "message": f"Price data reloaded successfully! {models_count} models updated.",
+            "message": reload_message,
             "status": "success",
             "models_count": models_count,
             "timestamp": current_time.isoformat(),
+            "source": reload_result.source,
+            "is_env_forced": is_env_forced,
             **provenance,
         }
     except HTTPException:
@@ -23422,13 +23435,12 @@ async def get_routes():
     """
     Get a list of available routes in the FastAPI application.
     """
-    from litellm.proxy.agent_endpoints.change_request_route import ChangeRequestGatedRoute
     from litellm.proxy.common_utils.get_routes import GetRoutes
-    from litellm.proxy.management.roles.feature_flag import RolesGatedRoute
+    from litellm.proxy.common_utils.switched_route import SwitchedRoute
 
     routes: Final = []
     for route in app.routes:
-        if isinstance(route, (ChangeRequestGatedRoute, RolesGatedRoute)):
+        if isinstance(route, SwitchedRoute):
             continue
         endpoint_route = attribute_or_none(route, "endpoint")
         if endpoint_route is not None:
@@ -23495,6 +23507,7 @@ include_router(app, pass_through_router, RouteCategory.DATAPLANE_LOCAL)
 include_router(app, health_router, RouteCategory.HEALTH_PROBE)
 include_router(app, deployment_warning_router, RouteCategory.HEALTH_PROBE)
 include_router(app, key_management_router, RouteCategory.MANAGEMENT)
+include_router(app, change_request_router, RouteCategory.MANAGEMENT)
 include_router(app, internal_user_router, RouteCategory.MANAGEMENT)
 include_router(app, daily_activity_router, RouteCategory.MANAGEMENT)
 include_router(app, password_management_router, RouteCategory.MANAGEMENT)

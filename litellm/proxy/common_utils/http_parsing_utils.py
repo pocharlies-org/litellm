@@ -863,9 +863,20 @@ async def _allows_nonobject_request_body(request: Request | None) -> bool:
 _read_request_body: Final = read_request_body
 
 
+_ASSEMBLYAI_UPLOAD_ROUTES: Final[frozenset[str]] = frozenset({"/assemblyai/v2/upload", "/eu.assemblyai/v2/upload"})
+
+
+def is_assemblyai_upload(route: str, content_type: str) -> bool:
+    return (
+        route.rstrip("/") in _ASSEMBLYAI_UPLOAD_ROUTES and _normalize_media_type(content_type) != "multipart/form-data"
+    )
+
+
 def is_opaque_pass_through_request(route: str, content_type: str) -> bool:
     """Identify bodies auth must preserve byte for byte for the upstream service."""
     if route.startswith((f"{OPENSEARCH_PASS_THROUGH_ROUTE_PREFIX}/", f"{CURSOR_CLI_PASS_THROUGH_ROUTE_PREFIX}/")):
+        return True
+    if is_assemblyai_upload(route, content_type):
         return True
     media_type: Final = _normalize_media_type(content_type)
     return route.startswith(f"{AZURE_SPEECH_PASS_THROUGH_ROUTE_PREFIX}/") and (
