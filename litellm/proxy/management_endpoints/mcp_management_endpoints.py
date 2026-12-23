@@ -3572,7 +3572,7 @@ if MCP_AVAILABLE:
         # Protocol or transport edits require this read; other edits may continue on read failure
         # while skipping the best-effort stale-token purge.
         try:
-            old_server_record = by_role.stored if by_role else await get_mcp_server(prisma_client, payload.server_id)  # rebind-ok: upstream compatibility flow assigns this value
+            old_server_record = by_role.stored if by_role else await get_mcp_server(prisma_client, payload.server_id)
             old_server_record_read_failed = False
         except Exception as exc:  # noqa: BLE001 - advisory read; invalidation is best-effort end-to-end
             verbose_logger.warning(
@@ -3769,7 +3769,7 @@ if MCP_AVAILABLE:
 
     def _load_mcp_registry() -> Mapping[str, Sequence[Mapping[str, str]]]:
         """Load the curated MCP registry from disk. Cached after first read."""
-        global _mcp_registry_cache  # noqa: PLW0603  # cache is shared across registry reads
+        global _mcp_registry_cache
         if _mcp_registry_cache is not None:
             return _mcp_registry_cache
         try:

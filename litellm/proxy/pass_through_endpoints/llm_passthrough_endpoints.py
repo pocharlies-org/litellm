@@ -2886,7 +2886,7 @@ async def assemblyai_proxy_route(
         else:
             _request_body: Final = require_get(_DECODED_JSON.validate_python(await parse_json_route_body(request)))
             if _request_body.get("stream"):
-                is_streaming_request = True  # rebind-ok: upstream compatibility flow assigns this value
+                is_streaming_request = True
 
     ## CREATE PASS-THROUGH
     endpoint_func: Final = create_pass_through_route(

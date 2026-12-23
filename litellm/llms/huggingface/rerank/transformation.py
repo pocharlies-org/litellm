@@ -254,12 +254,12 @@ class HuggingFaceRerankConfig(BaseRerankConfig):
         query: Final = sent.query if isinstance(sent.query, str) else ""
         input_text: Final = query + " " + "".join(f"{text} " for text in document_texts if text is not None)
         try:
-            estimated_output_tokens = token_counter(model=model, text=str(raw_response_json))  # rebind-ok: upstream compatibility flow assigns this value
+            estimated_output_tokens = token_counter(model=model, text=str(raw_response_json))
             estimated_input_tokens = token_counter(model=model, text=input_text)
         except Exception:
             # Fallback to reasonable estimates if token counting fails
             estimated_output_tokens = len(raw_response_json) * 10 if raw_response_json else 10
-            estimated_input_tokens = len(input_text) * 4  # rebind-ok: upstream compatibility flow assigns this value
+            estimated_input_tokens = len(input_text) * 4
 
         _billed_units: Final = RerankBilledUnits(search_units=1)
         _tokens: Final = RerankTokens(input_tokens=estimated_input_tokens, output_tokens=estimated_output_tokens)

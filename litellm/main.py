@@ -2446,9 +2446,9 @@ def _complete_text_completion_openai(
 
     _validate_vispark_api_key(custom_llm_provider, api_key, model, has_client=client is not None)
 
-    api_key = api_key or litellm.api_key or _openai_key_fallback(custom_llm_provider)  # rebind-ok: upstream compatibility flow assigns this value
+    api_key = api_key or litellm.api_key or _openai_key_fallback(custom_llm_provider)
 
-    headers = with_canonical_authorization(custom_llm_provider, api_key, headers or litellm.headers)  # rebind-ok: upstream compatibility flow assigns this value
+    headers = with_canonical_authorization(custom_llm_provider, api_key, headers or litellm.headers)
     if (
         no_text_completion_key_error := missing_openai_compatible_provider_key_error(
             custom_llm_provider, model, api_key, client is not None, _FORWARDED_HEADERS_ADAPTER.validate_python(headers)
@@ -2716,7 +2716,7 @@ def _complete_custom_openai(
     timeout: Final = ctx.timeout
 
     # for deepinfra/perplexity/anyscale/groq/friendliai we check in get_llm_provider and pass in the api base from there
-    api_base = (  # rebind-ok: upstream compatibility flow assigns this value
+    api_base = (
         _xinference_or_openai_api_base(api_base, api_key)
         if custom_llm_provider == "xinference"
         else _resolve_openai_api_base(api_base)
@@ -2737,7 +2737,7 @@ def _complete_custom_openai(
     )
     openai.organization = organization
     # set API KEY
-    api_key = oauth_token or own_api_key  # rebind-ok: upstream compatibility flow assigns this value
+    api_key = oauth_token or own_api_key
 
     configured_headers: Final = with_canonical_authorization(
         custom_llm_provider, own_api_key, ctx.headers or litellm.headers

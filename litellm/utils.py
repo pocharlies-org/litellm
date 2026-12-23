@@ -1715,7 +1715,7 @@ def function_setup(
             try:
                 from litellm.litellm_core_utils.core_helpers import safe_deep_copy, with_parent_otel_span_hidden
 
-                details_to_log = safe_deep_copy(with_parent_otel_span_hidden(kwargs))  # rebind-ok: upstream compatibility flow assigns this value
+                details_to_log = safe_deep_copy(with_parent_otel_span_hidden(kwargs))
             except Exception:
                 details_to_log = kwargs
 
@@ -6746,7 +6746,7 @@ def get_optional_params(
         fallback_config: Final = litellm.OpenAIConfig().config_for_openai_compatible_provider(model=model)
         supported_params = fallback_config.get_supported_openai_params(model=model)
 
-    supported_params = _params_supported_at_api_base(  # rebind-ok: upstream compatibility flow assigns this value
+    supported_params = _params_supported_at_api_base(
         supported_params or [],
         provider_config.openai_params_unsupported_at_api_base(api_base) if provider_config is not None else (),
         allowed_openai_param_names(allowed_openai_params),

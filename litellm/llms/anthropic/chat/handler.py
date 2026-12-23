@@ -1060,7 +1060,7 @@ class ModelResponseIterator:
             thinking_content: Final = content_block["delta"].get("thinking")
             if isinstance(thinking_content, str):
                 # Anthropic sends empty thinking deltas as heartbeats until the summary is ready
-                reasoning_content = thinking_content  # rebind-ok: upstream compatibility flow assigns this value
+                reasoning_content = thinking_content
             if isinstance(thinking_content, str) and thinking_content:
                 self.reasoning_content_chunks.append(thinking_content)
                 thinking_blocks = [
