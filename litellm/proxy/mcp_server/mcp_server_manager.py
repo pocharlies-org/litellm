@@ -64,6 +64,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    JsonValue,
     SecretStr,
     StrictBool,
     StrictStr,
@@ -71,7 +72,6 @@ from pydantic import (
     ValidationError,
 )
 from staticduo_litellm.compatibility.mcp_events import notify_lazymcp_oauth_changed, notify_lazymcp_toolset_changed
-from pydantic import AnyUrl, BaseModel, ConfigDict, Field, JsonValue, SecretStr, StrictStr, TypeAdapter, ValidationError
 from typing_extensions import ReadOnly, Self, assert_never
 
 import litellm
@@ -129,13 +129,11 @@ from litellm.proxy.mcp_server.auth.user_api_key_auth_mcp import (  # legacy modu
     is_mcp_admitted_user_subject,
 )
 from litellm.proxy.mcp_server.auth_profile_selection import resolve_usable_server, verify_profile_token
-from litellm.proxy.mcp_server.catalog import _configuration_identity, _DiscoveryCache, _DiscoveryKey
 from litellm.proxy.mcp_server.auth_profiles import InvalidAuthProfiles, parse_auth_profiles, profile_credentials_error
 from litellm.proxy.mcp_server.catalog import (
     _configuration_identity,
     _DiscoveryCache,
     _DiscoveryKey,
-    prepare_tool_listing_headers,
 )
 from litellm.proxy.mcp_server.contracts import OperationContext
 from litellm.proxy.mcp_server.elicitation_handler import (
