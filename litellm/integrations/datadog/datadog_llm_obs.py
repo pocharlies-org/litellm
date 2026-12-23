@@ -534,7 +534,7 @@ class DataDogLLMObsLogger(CustomBatchLogger):
             kwargs.update(dict_datadog_llm_obs_params)
             CustomBatchLogger.__init__(self, **kwargs, flush_lock=self.flush_lock)
             self._ensure_periodic_flush()
-        except Exception as e:  # noqa: BLE001  # boundary preserves request or telemetry availability
+        except Exception as e:
             verbose_logger.exception("DataDogLLMObs: Error initializing - %s", e)
             raise e
 
@@ -707,7 +707,7 @@ class DataDogLLMObsLogger(CustomBatchLogger):
 
             if len(self.log_queue) >= self.batch_size:
                 await self.async_send_batch()
-        except Exception as e:  # noqa: BLE001  # boundary preserves request or telemetry availability
+        except Exception as e:
             verbose_logger.exception("DataDogLLMObs: Error logging success event - %s", e)
 
     async def async_log_failure_event(
@@ -724,7 +724,7 @@ class DataDogLLMObsLogger(CustomBatchLogger):
 
             if len(self.log_queue) >= self.batch_size:
                 await self.async_send_batch()
-        except Exception as e:  # noqa: BLE001  # boundary preserves request or telemetry availability
+        except Exception as e:
             verbose_logger.exception("DataDogLLMObs: Error logging failure event - %s", e)
 
     async def async_send_batch(self):
@@ -758,7 +758,7 @@ class DataDogLLMObsLogger(CustomBatchLogger):
             self.log_queue.clear()
         except httpx.HTTPStatusError as e:
             verbose_logger.exception("DataDogLLMObs: Error sending batch - %s", e.response.text)
-        except Exception as e:  # noqa: BLE001  # boundary preserves request or telemetry availability
+        except Exception as e:
             verbose_logger.exception("DataDogLLMObs: Error sending batch - %s", e)
 
     def create_llm_obs_payload(self, kwargs: dict, start_time: datetime, end_time: datetime) -> LLMObsPayload:
@@ -842,8 +842,8 @@ class DataDogLLMObsLogger(CustomBatchLogger):
                     trace_id: Final[object] = getattr(current_span, "trace_id", None)
                     if trace_id is not None:
                         return str(trace_id)
-        except Exception:  # noqa: BLE001  # telemetry lookup is best effort
-            verbose_logger.debug("DataDogLLMObs: trace lookup failed", exc_info=True)
+        except Exception:
+            pass
         return None
 
     def _assemble_error_info(self, standard_logging_payload: StandardLoggingPayload) -> DDLLMObsError | None:
@@ -1243,7 +1243,7 @@ class DataDogLLMObsLogger(CustomBatchLogger):
 
                     # Debug logging to verify the conversion
                     verbose_logger.debug("Converted budget_reset_at to ISO format: %s", iso_string)
-            except Exception as e:  # noqa: BLE001  # boundary preserves request or telemetry availability
+            except Exception as e:
                 verbose_logger.debug("Error processing budget reset datetime: %s", e)
                 verbose_logger.debug("Original value: %s", user_api_key_budget_reset_at)
 
