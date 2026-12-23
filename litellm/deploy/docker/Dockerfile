@@ -346,6 +346,7 @@ COPY --from=pgbouncer-builder /usr/local/bin/pgbouncer /usr/local/bin/pgbouncer
 WORKDIR /app
 
 ENV PATH="/app/.venv/bin:${PATH}" \
+    RUST_MIN_STACK=8388608 \
     PYTHONPATH="/app" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
