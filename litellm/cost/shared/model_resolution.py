@@ -1,33 +1,32 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, TypeAlias, cast
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 import litellm
 from litellm import verbose_logger
-from litellm.constants import SUBSCRIPTION_BACKED_PROVIDERS
+from litellm.constants import PROVIDERS_WHOSE_ROW_DESCRIBES_AN_UNPREFIXED_BASE_MODEL, SUBSCRIPTION_BACKED_PROVIDERS
 from litellm.cost.shared.model_info import model_info_for_cost as cost_map_model_info
 from litellm.cost.shared.response_usage import get_response_model as _get_response_model
 from litellm.litellm_core_utils.aws_partition import contains_bedrock_arn
 from litellm.litellm_core_utils.core_helpers import attribute_or_none
-from litellm.litellm_core_utils.deployment_pricing import effective_deployment_pricing
-from litellm.types.utils import (
-    DEPLOYMENT_SCOPED_PRICING_FIELDS,
-    CustomPricingLiteLLMParams,
-    LlmProvidersSet,
-    ModelInfo,
-    is_server_derived_pricing_key,
+from litellm.litellm_core_utils.get_llm_provider_logic import (
+    declared_provider,
+    resolve_model_and_provider_for_metadata,
 )
+from litellm.litellm_core_utils.model_cost_table import AliasedCostEntry
+from litellm.types.utils import LlmProvidersSet, ModelInfo, ModelInfoBase, is_server_derived_pricing_key
 from litellm.utils import (
     ModelInfoLookupMiss,
     cached_cost_map_key,
     cost_map_entry_foreign_provider,
-    lookup_catalog_model_info,
     mapped_model_fill_missing,
     pricing_with_overrides,
+    registered_row_model_info,
     runtime_model_cost_registrations,
     unmapped_model_generalization,
 )
@@ -69,7 +68,7 @@ def get_provider_for_cost_calc(
     if model is None:
         return None
     try:
-        _, custom_llm_provider, _, _ = litellm.get_llm_provider(model=model)
+        _, custom_llm_provider = resolve_model_and_provider_for_metadata(model=model)
     except Exception as e:
         verbose_logger.debug(
             "litellm.cost.dispatch.py::_get_provider_for_cost_calc() - Error inferring custom_llm_provider - %s", e
@@ -180,13 +179,8 @@ def _declares_rates(model_info: ModelInfo | None) -> bool:
     return model_info is not None and cost_map_key_prices_anything(model_info["key"])
 
 
-def bedrock_profile_pricing(
-    profile_key: str, served_model: str, overrides: Mapping[str, object]
-) -> Mapping[str, object]:
-    registration: Final = _bedrock_cost_registration(served_model)
-    registered_rates: Final = registration[1] if registration is not None and registration[0] != profile_key else {}
-    profile_rates: Final = pricing_with_overrides(cost_map_key_declared_prices(profile_key), registered_rates)
-    return pricing_with_overrides(profile_rates, overrides)
+def bedrock_profile_pricing(profile_key: str, overrides: Mapping[str, object]) -> Mapping[str, object]:
+    return pricing_with_overrides(cost_map_key_declared_prices(profile_key), overrides)
 
 
 def unpriced_bedrock_arn(model: str) -> bool:
@@ -216,6 +210,23 @@ def base_model_pricing_provider(base_model: str, custom_llm_provider: str | None
     if own_model_info is None or not _declares_rates(own_model_info):
         return None
     return own_model_info["litellm_provider"]
+
+
+def provider_base_model_key(base_model: object, model: object, custom_llm_provider: object) -> str | None:
+    """The cost map key of the deployment provider's own row for an explicit base_model when that row
+    declares rates, so model info reads the row that billing prices the deployment under"""
+    if not isinstance(base_model, str) or not base_model:
+        return None
+    provider: Final = declared_provider(
+        model if isinstance(model, str) else None,
+        custom_llm_provider if isinstance(custom_llm_provider, str) else None,
+    )
+    if provider not in PROVIDERS_WHOSE_ROW_DESCRIBES_AN_UNPREFIXED_BASE_MODEL:
+        return None
+    key: Final = f"{provider}/{base_model}"
+    entry: Final = raw_cost_map_entry(key)
+    served_by_provider: Final = entry is not None and cost_map_entry_foreign_provider(entry, provider) is None
+    return key if served_by_provider and cost_map_key_prices_anything(key) else None
 
 
 def subscription_api_rate_model(model: str | None, custom_llm_provider: object) -> str | None:
@@ -254,6 +265,46 @@ def pricing_provider_for_cost_candidate(
     return current_provider if isinstance(current_provider, str) else None
 
 
+_AZURE_SERVED_MODEL_HEADER: Final = "x-ms-served-model"
+_AZURE_DEPLOYMENT_ROUTES: Final = re.compile(r"^(?:(?:responses|o_series|gpt5_series)/)+")
+
+
+def _azure_deployment_name(requested_model: str) -> str:
+    return _AZURE_DEPLOYMENT_ROUTES.sub("", requested_model.removeprefix("azure/"), count=1)
+
+
+def _azure_served_model(
+    completion_response: object, requested_model: str | None, custom_llm_provider: str | None
+) -> str | None:
+    """Azure's Responses API answers with the deployment name as ``model`` and names the model that ran in a header."""
+    response_model: Final[object] = _get_response_model(completion_response)
+    if custom_llm_provider != "azure" or not isinstance(response_model, str) or requested_model is None:
+        return None
+    deployment: Final = _azure_deployment_name(requested_model)
+    if response_model != deployment or any(_resolves_to_rates(name, "azure") for name in {requested_model, deployment}):
+        return None
+    hidden_params: Final[object] = getattr(completion_response, "_hidden_params", None)
+    headers: Final = _str_keyed(_str_keyed(hidden_params).get("headers"))
+    return next(
+        (
+            value
+            for name, value in headers.items()
+            if name.lower() == _AZURE_SERVED_MODEL_HEADER and isinstance(value, str) and value
+        ),
+        None,
+    )
+
+
+_STR_KEYED: Final = TypeAdapter(dict[str, object])
+
+
+def _str_keyed(value: object) -> Mapping[str, object]:
+    try:
+        return _STR_KEYED.validate_python(value)
+    except ValidationError:
+        return {}
+
+
 def invoked_model_id_for_cost(
     optional_params: object,
     logging_obj: LitellmLoggingObject | None,
@@ -286,8 +337,10 @@ def select_model_name_for_cost_calc(
 
     completion_response_model: Final = _get_response_model(completion_response)
     hidden_params: Final[dict | None] = getattr(completion_response, "_hidden_params", None)
-    provider_response_model: Final = get_hidden_str_for_cost_calc(hidden_params, "provider_response_model")
     requested_model: Final = model or get_hidden_str_for_cost_calc(hidden_params, "litellm_model_name")
+    provider_response_model: Final = get_hidden_str_for_cost_calc(
+        hidden_params, "provider_response_model"
+    ) or _azure_served_model(completion_response, requested_model, custom_llm_provider)
     priced_base_model: Final = base_model_for_pricing(base_model)
     explicit_pricing: Final = custom_pricing is True or priced_base_model is not None
     configured_model: Final = model or (
@@ -476,23 +529,6 @@ def model_info_with_rates(model_info: Mapping[str, object], rates: Mapping[str, 
     return cast(ModelInfo, {**model_info, **rates})  # cast-ok: the rates override same-named ModelInfo fields
 
 
-_MODEL_INFO_CUSTOM_PRICING_KEYS: Final = (
-    frozenset(CustomPricingLiteLLMParams.model_fields) | DEPLOYMENT_SCOPED_PRICING_FIELDS
-)
-
-
-def _logged_deployment_model_info(params: Mapping[str, object]) -> Mapping[str, object] | None:
-    return next(
-        (
-            LOGGED_LITELLM_PARAMS.validate_python(model_info)
-            for key in ("metadata", "litellm_metadata")
-            if isinstance(metadata := params.get(key), Mapping)
-            if isinstance(model_info := metadata.get("model_info"), Mapping)
-        ),
-        None,
-    )
-
-
 def deployment_model_info(
     litellm_logging_obj: LitellmLoggingObject | None,
     custom_pricing: bool | None,
@@ -500,19 +536,23 @@ def deployment_model_info(
 ) -> ModelInfo | None:
     if not custom_pricing:
         return None
-    metadata_model_info: Final = (
-        _logged_deployment_model_info(litellm_logging_obj.litellm_params)
-        if litellm_logging_obj is not None and litellm_logging_obj.litellm_params
-        else None
-    )
     registered_deployment_info: Final = raw_cost_map_entry(router_model_id) if router_model_id is not None else None
-    if metadata_model_info is not None and any(
-        key in metadata_model_info and metadata_model_info[key] is not None for key in _MODEL_INFO_CUSTOM_PRICING_KEYS
-    ):
-        return effective_deployment_pricing(registered_deployment_info, metadata_model_info)
     if registered_deployment_info is not None:
-        return cast(ModelInfo, registered_deployment_info)  # cast-ok: router registers deployment prices under its id
-    return effective_deployment_pricing(None, metadata_model_info) if metadata_model_info is not None else None
+        return cast(ModelInfo, registered_deployment_info)
+    if litellm_logging_obj is None:
+        return None
+    litellm_params: Final = litellm_logging_obj.litellm_params
+    if not litellm_params:
+        return None
+    return next(
+        (
+            model_info
+            for metadata_key in ("metadata", "litellm_metadata")
+            if isinstance(metadata := litellm_params.get(metadata_key), Mapping)
+            and (model_info := metadata.get("model_info")) is not None
+        ),
+        None,
+    )
 
 
 _CostCandidate: TypeAlias = tuple[str | None, str | None]
@@ -577,21 +617,56 @@ def serving_provider(completion_response: object, model: str | None) -> str | No
     ) or get_provider_for_cost_calc(model or _get_response_model(completion_response))
 
 
+_ROW_IDENTITY_FIELDS: Final = frozenset({"key", "litellm_provider", "mode"})
+
+
+def _without_inherited_fields(info: ModelInfoBase, entry: Mapping[str, object]) -> ModelInfoBase:
+    """``info`` without what a catalog row of the same name lent it, which a deployment with an id of its own never gets."""
+    registered: Final = entry.registered_fields if isinstance(entry, AliasedCostEntry) else frozenset[str]()
+    if not registered:
+        return info
+    kept: Final = registered | _ROW_IDENTITY_FIELDS
+    return cast(  # cast-ok: the fields are the ones info has, each holding its own value or None
+        ModelInfoBase, {field: value if field in kept else None for field, value in info.items()}
+    )
+
+
+def _rates_by_origin(entry: Mapping[str, object]) -> tuple[frozenset[str], frozenset[str]]:
+    """The rate fields a registration set on ``entry``, then the ones a catalog row of the same name lent it."""
+    registered: Final = entry.registered_fields if isinstance(entry, AliasedCostEntry) else frozenset[str]()
+    rates: Final = frozenset(field for field, value in entry.items() if value is not None and _is_rate_field(field))
+    return (rates & registered, rates - registered) if registered else (rates, frozenset())
+
+
 def foreign_deployment_model_info(
     router_model_id: str | None, custom_pricing: bool | None, request_provider: str | None
 ) -> ModelInfo | None:
+    """The deployment's registered row, when looking its id up by name under ``request_provider`` would miss that row:
+    the row names another provider, or the catalog has a ``<request_provider>/<id>`` row that is found first."""
     if custom_pricing is not True or router_model_id is None:
         return None
     entry: Final = raw_cost_map_entry(router_model_id)
-    if entry is None or not cost_map_entry_prices_anything(entry):
+    if entry is None:
         return None
-    declared_provider: Final = cost_map_entry_foreign_provider(entry, request_provider)
-    if declared_provider is None:
+    own_rates, inherited_rates = _rates_by_origin(entry)
+    if not own_rates:
         return None
-    info: Final = lookup_catalog_model_info(router_model_id, declared_provider)
+    names_request_provider: Final = cost_map_entry_foreign_provider(entry, request_provider) is None
+    if (
+        names_request_provider
+        and cached_cost_map_key(router_model_id, request_provider) == router_model_id
+        and not inherited_rates
+    ):
+        return None
+    info: Final = registered_row_model_info(router_model_id, request_provider)
     if isinstance(info, ModelInfoLookupMiss):
         return None
-    return ModelInfo(**info, supported_openai_params=None)
+    return ModelInfo(**_without_inherited_fields(info, entry), supported_openai_params=None)
+
+
+def own_provider_row(row: ModelInfo | None, request_provider: str | None) -> ModelInfo | None:
+    """``row`` when it belongs to the call's provider, so that provider's own pricing rules apply to it."""
+    return row if row is not None and cost_map_entry_foreign_provider(row, request_provider) is None else None
 
 
 def pricing_entry_for_cost_calc(
@@ -603,7 +678,11 @@ def pricing_entry_for_cost_calc(
     router_model_id: str | None,
     region_name: str | None,
     litellm_logging_obj: LitellmLoggingObject | None,
+    invoked_model_id: str | None = None,
+    api_base: str | None = None,
+    api_key: str | None = None,
 ) -> tuple[str, Mapping[str, object]] | None:
+    invoked: Final = invoked_model_id or invoked_model_id_for_cost(None, litellm_logging_obj)
     deployment_entry: Final = deployment_model_info(litellm_logging_obj, custom_pricing, router_model_id)
     deployment_key: Final = router_model_id or model
     if deployment_entry is not None and deployment_key is not None:
@@ -616,11 +695,11 @@ def pricing_entry_for_cost_calc(
         custom_llm_provider=custom_llm_provider,
         router_model_id=router_model_id,
         region_name=region_name,
-        invoked_model_id=invoked_model_id_for_cost(None, litellm_logging_obj),
+        invoked_model_id=invoked,
     )
     bedrock_model_info: Final = bedrock_pricing_info(
         model or _get_response_model(completion_response),
-        invoked_model_id_for_cost(None, litellm_logging_obj),
+        invoked,
         get_provider_for_cost_calc(model, custom_llm_provider),
         custom_pricing is True or base_model_for_pricing(base_model) is not None,
     )
@@ -634,9 +713,11 @@ def pricing_entry_for_cost_calc(
         selected_entry: Final[Mapping[str, object]] = bedrock_model_info
         return key, MappingProxyType({name: value for name, value in selected_entry.items() if name in declared_keys})
     candidates: Final = (selected_model, _get_response_model(completion_response), model)
-    api_base: Final = request_api_base(litellm_logging_obj, response_api_base(completion_response))
-    api_key: Final = request_api_key(litellm_logging_obj)
-    lookups: Final = (cost_map_model_info(name, custom_llm_provider, api_base, api_key) for name in candidates if name)
+    served_from: Final = request_api_base(litellm_logging_obj, response_api_base(completion_response)) or api_base
+    served_with: Final = request_api_key(litellm_logging_obj) or api_key
+    lookups: Final = (
+        cost_map_model_info(name, custom_llm_provider, served_from, served_with) for name in candidates if name
+    )
     resolved: Final = next(
         (info for info in lookups if info),
         None,

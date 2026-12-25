@@ -61,7 +61,7 @@ tests:
           path: metadata.annotations["alb.ingress.kubernetes.io/conditions.litellm-gateway-0"]
           pattern: '^\[\{"field":"source-ip","sourceIpConfig":\{"values":\["10\.0\.0\.0/8"\]\}\},\{"field":"path-pattern",'
       - equal:
-          path: metadata.annotations["alb.ingress.kubernetes.io/conditions.litellm-gateway-50"]
+          path: metadata.annotations["alb.ingress.kubernetes.io/conditions.litellm-gateway-48"]
           value: '[{"field":"source-ip","sourceIpConfig":{"values":["10.0.0.0/8"]}}]'
 
   - it: routes Live and tool calls by prefix and guardrail and OAuth endpoints by exact path on alb

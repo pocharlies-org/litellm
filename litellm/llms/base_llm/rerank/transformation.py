@@ -121,20 +121,17 @@ class BaseRerankConfig(ABC):
         if model_info is None or billed_units is None:
             return 0.0, 0.0
 
-        token_rate: Final = model_info.get("input_cost_per_token")
-        total_tokens: Final = billed_units.get("total_tokens")
-        if token_rate is not None and total_tokens is not None:
-            return token_rate * total_tokens, 0.0
-
-        query_rate: Final = model_info.get("input_cost_per_query")
-        if query_rate is None:
-            return 0.0, 0.0
-
+        input_cost_per_query: Final = model_info.get("input_cost_per_query")
         search_units: Final = billed_units.get("search_units")
+        if input_cost_per_query is not None and search_units is not None:
+            return input_cost_per_query * search_units, 0.0
 
-        if search_units is None:
+        input_cost_per_token: Final = model_info.get("input_cost_per_token")
+        reported_input_tokens: Final = billed_units.get("input_tokens")
+        input_tokens: Final = (
+            reported_input_tokens if reported_input_tokens is not None else billed_units.get("total_tokens")
+        )
+        if input_cost_per_token is None or input_tokens is None:
             return 0.0, 0.0
 
-        prompt_cost: Final = query_rate * search_units
-
-        return prompt_cost, 0.0
+        return input_cost_per_token * input_tokens, 0.0

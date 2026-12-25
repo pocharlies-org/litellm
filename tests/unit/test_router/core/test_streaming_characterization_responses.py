@@ -12,17 +12,20 @@ completion-bridge iterator does.
 import asyncio
 import gc
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Final, Literal, Protocol, TypeAlias, get_args, runtime_checkable
 
 import pytest
 
 import litellm
-from litellm.exceptions import MidStreamFallbackError
+from litellm.exceptions import GuardrailRaisedException, MidStreamFallbackError, ModifyResponseException
 from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLogging
 from litellm.llms.chatgpt.capacity_retry import CodexCapacityError
+from litellm.redis.stores.connection import RedisStores
+from litellm.redis.stores.router_usage import RouterUsage, RouterUsageStore, UsageCounter
 from litellm.responses.streaming_iterator import BaseResponsesAPIStreamingIterator
 from litellm.router_core import RouterCore
+from litellm.router_utils.client_initalization_utils import MaxParallelRequestsLimit
 from litellm.types.llms.openai import (
     OutputTextDeltaEvent,
     ResponseAPIUsage,
@@ -37,6 +40,7 @@ from tests.unit.test_router.core.scripted_host import (
     context_window,
     deployment,
     rate_limit,
+    rust_core,
     server_error,
 )
 from tests.unit.test_router.core.streaming_helpers import (
@@ -647,6 +651,28 @@ async def test_once_the_stream_retries_are_spent_the_fallback_answers(make_core:
     assert all(event._hidden_params["model_id"] == "b-stream" for event in events)
 
 
+@pytest.mark.parametrize(
+    "block",
+    [
+        GuardrailRaisedException(guardrail_name="banned-word", message="banned word"),
+        ModifyResponseException(
+            message="blocked by banned-word guardrail", model="a", request_data={}, guardrail_name="banned-word"
+        ),
+    ],
+    ids=["with_a_status", "without_a_status"],
+)
+async def test_a_guardrail_block_on_a_stream_retry_reaches_the_caller_instead_of_a_fallback(
+    make_core: MakeCore, host: ScriptedHost, block: Exception
+) -> None:
+    host.answer("openai/a", responses_stream(Event(CREATED), error=cut()), block)
+    host.answer("openai/b", fallback_ok())
+    core = build(make_core, num_retries=2)
+    stream = await open_stream(core)
+    with pytest.raises(type(block), match="banned"):
+        await drain_into(stream, [])
+    assert host.deployments_called() == ["a", "a"]
+
+
 async def test_after_text_the_stream_is_not_retried_in_the_group(make_core: MakeCore, host: ScriptedHost) -> None:
     host.answer("*", responses_stream(Event(CREATED), Event(TEXT_DELTA), error=cut("Hel")), retried_ok())
     core = make_core(model_list=GROUP_A_TWICE, num_retries=1)
@@ -693,6 +719,79 @@ async def test_a_retried_stream_keeps_the_model_group_header(make_core: MakeCore
     served_as: Final = hidden(stream)["additional_headers"]["x-litellm-model-group"]
     assert await collect_event_types(stream) == [CREATED, TEXT_DELTA, COMPLETED]
     assert hidden(stream)["additional_headers"]["x-litellm-model-group"] == served_as
+
+
+async def test_responses_retry_reuses_the_failed_streams_only_slot(make_core: MakeCore, host: ScriptedHost) -> None:
+    host.answer("openai/a", responses_stream(Event(CREATED), error=cut(original=server_error())), retried_ok())
+    core: Final = make_core(
+        model_list=[deployment("a", "a", max_parallel_requests=1)], num_retries=1, disable_cooldowns=True
+    )
+    stream: Final = await open_stream(core)
+    assert await collect_event_types(stream) == [CREATED, TEXT_DELTA, COMPLETED]
+    assert host.deployments_called() == ["a", "a"]
+
+
+class _UsageReadFailureHost(ScriptedHost):
+    def __init__(self, opened: Sequence[ScriptedResponsesStream], error: ConnectionError) -> None:
+        super().__init__()
+        self._opened: Final = opened
+        self._error: Final = error
+
+    def router_usage(self, redis: RedisStores) -> RouterUsage:
+        opened: Final = self._opened
+        error: Final = self._error
+
+        class FailWhileFinishingFirstResponse(RouterUsageStore):
+            async def get_many(self, counters: Sequence[UsageCounter]) -> Sequence[float | None]:
+                if len(opened) == 1:
+                    raise error
+                return await super().get_many(counters)
+
+        return FailWhileFinishingFirstResponse(redis.router_usage())
+
+
+async def test_responses_finish_failure_closes_the_stream_and_releases_its_deployment_slot() -> None:
+    opened: Final[list[ScriptedResponsesStream]] = []
+    error: Final = ConnectionError("could not read remaining usage")
+    host: Final = _UsageReadFailureHost(opened, error)
+    host.answer("openai/a", responses_stream(Event(CREATED), Event(TEXT_DELTA), Event(COMPLETED), opened=opened))
+    entry: Final = deployment("a", "a", max_parallel_requests=1, rpm=20)
+    core: Final = rust_core(host, model_list=[entry], num_retries=0)
+    limit: Final = core.registry().client(entry, client_type="max_parallel_requests")
+    assert isinstance(limit, MaxParallelRequestsLimit)
+
+    with pytest.raises(ConnectionError) as raised:
+        _ = await open_stream(core)
+
+    assert raised.value is error
+    (failed_stream,) = opened
+    assert (failed_stream.closed, limit.in_flight) == (True, 0)
+    assert await collect_event_types(await open_stream(core)) == [CREATED, TEXT_DELTA, COMPLETED]
+    assert host.deployments_called() == ["a", "a"]
+
+
+async def test_responses_fallback_releases_the_primary_slot_while_the_backup_streams(
+    make_core: MakeCore, host: ScriptedHost
+) -> None:
+    host.answer("openai/a", responses_stream(Event(CREATED), error=cut()), retried_ok())
+    host.answer("openai/b", fallback_ok())
+    core: Final = build(
+        make_core,
+        model_list=[deployment("a", "a", max_parallel_requests=1), deployment("b", "b")],
+        disable_cooldowns=True,
+    )
+    stream: Final = await open_stream(core)
+    assert isinstance(stream, _Stream)
+    try:
+        assert await anext(stream) is not None
+        assert await collect_event_types(await open_stream(core, disable_fallbacks=True)) == [
+            CREATED,
+            TEXT_DELTA,
+            COMPLETED,
+        ]
+        assert host.deployments_called() == ["a", "b", "a"]
+    finally:
+        await stream.aclose()
 
 
 async def test_the_failed_stream_is_closed_before_the_retry_is_opened(make_core: MakeCore, host: ScriptedHost) -> None:

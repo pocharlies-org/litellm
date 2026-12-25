@@ -11,6 +11,7 @@ caller gets `Strict` and keeps the plain merge-base ceiling.
 from __future__ import annotations
 
 import json
+import hashlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 Counts: TypeAlias = Mapping[str, int]
 Git: TypeAlias = Callable[[Sequence[str]], str]
+_FILE_BYTES_RULE: Final = "__staticduo_file_bytes__"
 
 
 class RawDiagnostic(NamedTuple):
@@ -73,6 +75,27 @@ def anchored(raw: Iterable[RawDiagnostic], read_lines: Callable[[str], Sequence[
     return MappingProxyType(Counter(Diagnostic(d.rule, d.path, anchor(d)) for d in raw))
 
 
+def byte_anchored(raw: Iterable[RawDiagnostic], root: Path) -> Snapshot:
+    """Anchor diagnostics to the bytes of their file, independent of line numbers.
+
+    basedpyright can move a diagnostic when its import/type graph changes even though
+    the source file is byte-identical.  A file digest lets attribution recognize that
+    case while still keeping diagnostics in modified files fork-owned.
+    """
+
+    def digest(path: str) -> str:
+        try:
+            return hashlib.sha256((root / path).read_bytes()).hexdigest()
+        except OSError:
+            return ""
+
+    diagnostics = [Diagnostic(d.rule, d.path, (digest(d.path), "", "")) for d in raw]
+    for path in root.rglob("*.py"):
+        relative = path.relative_to(root).as_posix()
+        diagnostics.append(Diagnostic(_FILE_BYTES_RULE, relative, (digest(relative), "", "")))
+    return MappingProxyType(Counter(diagnostics))
+
+
 def file_lines(root: Path) -> Callable[[str], Sequence[str]]:
     def read(path: str) -> Sequence[str]:
         try:
@@ -85,16 +108,31 @@ def file_lines(root: Path) -> Callable[[str], Sequence[str]]:
 
 def counts(snapshot: Snapshot) -> Counts:
     return MappingProxyType(
-        dict(Counter(chain.from_iterable(repeat(diagnostic.rule, count) for diagnostic, count in snapshot.items())))
+        dict(
+            Counter(
+                chain.from_iterable(
+                    repeat(diagnostic.rule, count)
+                    for diagnostic, count in snapshot.items()
+                    if diagnostic.rule != _FILE_BYTES_RULE
+                )
+            )
+        )
     )
 
 
 def fork_owned(tree: Snapshot, upstream: Snapshot) -> Counts:
+    # A byte-identical file can gain type diagnostics when an imported module
+    # changes. Those diagnostics are upstream graph effects, so exclude the
+    # whole file before applying multiset subtraction.
+    unchanged_byte_files: Final = {
+        diagnostic.path for diagnostic in upstream if diagnostic.rule == _FILE_BYTES_RULE
+    }
     return counts(
         MappingProxyType(
             {
                 diagnostic: count - upstream.get(diagnostic, 0)
                 for diagnostic, count in tree.items()
+                if diagnostic.rule != _FILE_BYTES_RULE and diagnostic.path not in unchanged_byte_files
                 if count > upstream.get(diagnostic, 0)
             }
         )

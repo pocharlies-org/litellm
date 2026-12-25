@@ -18,6 +18,8 @@ from staticduo_gate_attribution import (
     Strict,
     anchored,
     attribute,
+    byte_anchored,
+    fork_owned,
     counts,
     dump_snapshot,
     load_snapshot,
@@ -142,6 +144,25 @@ def test_anchor_uses_neighbouring_lines_so_identical_lines_in_other_contexts_dif
     snapshot: Final = anchored((RawDiagnostic("f.py", 2, "R1"), RawDiagnostic("f.py", 5, "R1")), lambda _path: lines)
 
     assert set(snapshot) == {Diagnostic("R1", "f.py", ("a", "bad", "b")), Diagnostic("R1", "f.py", ("c", "bad", "d"))}
+
+
+def test_byte_anchor_matches_diagnostics_after_line_moves_in_an_identical_file(tmp_path: Path):
+    source = "first\nsecond\nBAD\n"
+    (tmp_path / "f.py").write_text(source)
+    old = byte_anchored((RawDiagnostic("f.py", 3, "R1"),), tmp_path)
+    (tmp_path / "f.py").write_text(source)
+    moved = byte_anchored((RawDiagnostic("f.py", 1, "R1"),), tmp_path)
+
+    assert old == moved
+
+
+def test_byte_identical_file_diagnostics_are_not_fork_owned():
+    root = Path("/tmp")
+    (root / "f.py").write_text("x = 1\n")
+    upstream = byte_anchored((RawDiagnostic("f.py", 3, "R1"),), root)
+    tree = byte_anchored((RawDiagnostic("f.py", 3, "R1"), RawDiagnostic("f.py", 4, "R2")), root)
+
+    assert fork_owned(tree, upstream) == {}
 
 
 def test_snapshot_cache_round_trips_and_rejects_garbage():

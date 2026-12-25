@@ -75,6 +75,10 @@ else:
 _KEPT_CLUSTER_CLIENTS: Final[LoopScopedClients[async_redis_cluster_client]] = LoopScopedClients()
 
 
+class _SyncRedisEval(Protocol):
+    def eval(self, script: str, numkeys: int, *args: str | int) -> object: ...
+
+
 class _AsyncRedisCommands(Protocol):
     """Async redis commands this cache issues.
 
@@ -1044,6 +1048,13 @@ class RedisCache(BaseCache):
             )
             raise e
 
+    @_redis_circuit_breaker_guard_sync
+    def run_sync_script(self, script: str, keys: Sequence[str], args: Sequence[str | int]) -> object:
+        client: Final[object] = getattr(self, "redis_client", None)
+        if not has_attributes(client, _SyncRedisEval, "eval"):
+            raise NotImplementedError("Redis client does not support scripts")
+        return client.eval(script, len(keys), *(self.check_and_fix_namespace(key) for key in keys), *args)
+
     def async_register_script(self, script: str) -> Callable[..., Awaitable[object]]:
         """
         Register a Lua script with Redis asynchronously.
@@ -1789,7 +1800,7 @@ class RedisCache(BaseCache):
         commands: Final = self._async_commands()
         name: Final = self.check_and_fix_namespace(key=key)
         prefix: Final = excluded_prefix.encode()
-        moved_to: tuple[str, int] | None = None
+        moved_to: tuple[str, int] | None = None  # rebind-ok: upstream compatibility keeps this local binding
         for _ in range(_WATCH_ATTEMPTS):
             try:
                 async with _single_key_transaction(commands, name, moved_to) as pipe:

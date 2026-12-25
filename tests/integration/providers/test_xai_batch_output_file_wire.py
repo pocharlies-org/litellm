@@ -227,7 +227,7 @@ def test_xai_batch_output_file_is_sized_by_the_batch_job_and_never_downloaded_or
         assert file_lookups == (), f"xAI batch id was looked up as a file: {file_lookups}"
 
 
-def test_xai_batch_output_file_answers_at_once_while_results_are_unavailable_and_is_sized_once_they_return(
+def test_xai_batch_output_file_reports_zero_bytes_while_results_are_unavailable_and_is_sized_once_they_return(
     gateway: Gateway,
 ) -> None:
     with gateway.scenario() as scenario:

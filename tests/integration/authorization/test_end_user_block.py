@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,14 +87,15 @@ class _CallbackRig:
     second: Gateway
 
 
-def _callback_config(directory: Path, blocked_user_list: list[str] | None = None) -> Path:
+def _blocked_user_config(
+    directory: Path, blocked_user_list: Sequence[str | int] | None = None, *, with_callback: bool = False
+) -> Path:
     config: Final = yaml.safe_load(Path("tests/integration/proxy_config.yaml").read_text())
-    settings: Final = {
-        **object_value(config["litellm_settings"]),
-        "callbacks": ["blocked_user_check"],
-    }
+    settings: Final = {**object_value(config["litellm_settings"])}
+    if with_callback:
+        settings["callbacks"] = ["blocked_user_check"]
     if blocked_user_list is not None:
-        settings["blocked_user_list"] = blocked_user_list
+        settings["blocked_user_list"] = list(blocked_user_list)
     config["litellm_settings"] = settings
     path: Final = directory / "config.yaml"
     path.write_text(yaml.safe_dump(config))
@@ -101,15 +103,10 @@ def _callback_config(directory: Path, blocked_user_list: list[str] | None = None
 
 
 def _two_callback_proxies(gateway: Gateway, tmp_path: Path, stack: ExitStack) -> _CallbackRig:
-    config: Final = _callback_config(tmp_path)
+    config: Final = _blocked_user_config(tmp_path, with_callback=True)
     first: Final = stack.enter_context(owned_proxy(gateway, tmp_path / "a", {}, config=config))
     second: Final = stack.enter_context(owned_proxy(gateway, tmp_path / "b", {}, config=config))
     return _CallbackRig(first, second)
-
-
-def _one_callback_proxy(gateway: Gateway, tmp_path: Path, stack: ExitStack) -> Gateway:
-    config: Final = _callback_config(tmp_path)
-    return stack.enter_context(owned_proxy(gateway, tmp_path / "a", {}, config=config))
 
 
 @pytest.mark.parametrize("block_route", ("/customer/block", "/end_user/block"))
@@ -181,7 +178,7 @@ def test_listed_end_user_is_refused_and_unblock_restores_serving(gateway: Gatewa
         httpx.Client(base_url=gateway.upstream_url, timeout=5, trust_env=False) as upstream,
     ):
         end_user: Final = f"integration-end-user-{uuid.uuid4().hex}"
-        config: Final = _callback_config(tmp_path, blocked_user_list=[end_user])
+        config: Final = _blocked_user_config(tmp_path, [end_user], with_callback=True)
         proxy: Final = stack.enter_context(owned_proxy(gateway, tmp_path / "listed", {}, config=config))
         with proxy.scenario() as scenario:
             model: Final = scenario.model(input_cost_per_token=0.001, output_cost_per_token=0.002)
@@ -292,30 +289,63 @@ def test_blocked_end_user_is_refused_on_every_proxy_and_unblock_restores(
             assert _observed(upstream) == expected_observations
 
 
-def test_unblock_route_requires_the_blocked_user_check_callback(gateway: Gateway, tmp_path: Path) -> None:
-    with ExitStack() as stack:
-        callback_proxy: Final = _one_callback_proxy(gateway, tmp_path, stack)
+@pytest.mark.parametrize("unblock_route", ("/customer/unblock", "/end_user/unblock"))
+def test_unblock_route_clears_the_stored_blocked_flag(gateway: Gateway, unblock_route: str) -> None:
+    with gateway.scenario() as scenario:
         end_user: Final = f"integration-end-user-{uuid.uuid4().hex}"
-        created: Final = callback_proxy.request(
-            "POST", "/customer/new", {"user_id": end_user, "max_budget": 100.0, "blocked": True}
-        )
+        bystander: Final = f"integration-end-user-{uuid.uuid4().hex}"
+        for user_id in (end_user, bystander):
+            created: Final = gateway.request("POST", "/customer/new", {"user_id": user_id, "max_budget": 100.0})
+            assert created.status_code == 200, created.text
+            scenario.cleanups.callback(gateway.request, "POST", "/customer/delete", {"user_ids": [user_id]})
+        blocked: Final = gateway.request("POST", "/customer/block", {"user_ids": [end_user, bystander]})
+        assert blocked.status_code == 200, blocked.text
+        assert _blocked_row(end_user) == [{"blocked": True}]
+        assert _BlockedCustomerInfo.model_validate(gateway.get("/customer/info", {"end_user_id": end_user})).blocked
+
+        unblocked: Final = gateway.request("POST", unblock_route, {"user_ids": [end_user]})
+        assert unblocked.status_code == 200, unblocked.text
+        assert unblocked.json() == {"blocked_users": []}, unblocked.text
+        assert _blocked_row(end_user) == [{"blocked": False}]
+        assert _blocked_row(bystander) == [{"blocked": True}]
+        info: Final = gateway.get("/customer/info", {"end_user_id": end_user})
+        assert _BlockedCustomerInfo.model_validate(info).blocked is False
+
+
+def test_unblock_route_clears_the_stored_flag_and_the_listed_id_together(gateway: Gateway, tmp_path: Path) -> None:
+    with ExitStack() as stack:
+        end_user: Final = f"integration-end-user-{uuid.uuid4().hex}"
+        still_listed: Final = f"integration-end-user-{uuid.uuid4().hex}"
+        config: Final = _blocked_user_config(tmp_path, [end_user, still_listed])
+        proxy: Final = stack.enter_context(owned_proxy(gateway, tmp_path / "listed", {}, config=config))
+        created: Final = proxy.request("POST", "/customer/new", {"user_id": end_user, "blocked": True})
         assert created.status_code == 200, created.text
-        stack.callback(callback_proxy.request, "POST", "/customer/delete", {"user_ids": [end_user]})
+        stack.callback(proxy.request, "POST", "/customer/delete", {"user_ids": [end_user]})
         assert _blocked_row(end_user) == [{"blocked": True}]
 
-        shared: Final = gateway.request("POST", "/customer/unblock", {"user_ids": [end_user]})
-        assert shared.status_code == 400, shared.text
-        assert shared.json() == {"detail": {"error": "Blocked user check was never set. This call has no effect."}}, (
-            shared.text
-        )
-        assert _blocked_row(end_user) == [{"blocked": True}]
+        unlisted: Final = f"integration-end-user-{uuid.uuid4().hex}"
+        unblocked: Final = proxy.request("POST", "/customer/unblock", {"user_ids": [end_user, unlisted]})
+        assert unblocked.status_code == 200, unblocked.text
+        assert unblocked.json() == {"blocked_users": [still_listed]}, unblocked.text
+        assert _blocked_row(end_user) == [{"blocked": False}]
+        assert _blocked_row(unlisted) == []
 
-        callback_response: Final = callback_proxy.request("POST", "/customer/unblock", {"user_ids": [end_user]})
-        assert callback_response.status_code == 400, callback_response.text
-        assert callback_response.json() == {
-            "detail": {"error": "Blocked user check was never set. This call has no effect."}
-        }, callback_response.text
-        assert _blocked_row(end_user) == [{"blocked": True}]
+
+def test_unblock_route_still_works_when_the_configured_list_holds_a_non_text_id(
+    gateway: Gateway, tmp_path: Path
+) -> None:
+    with ExitStack() as stack:
+        end_user: Final = f"integration-end-user-{uuid.uuid4().hex}"
+        config: Final = _blocked_user_config(tmp_path, [12345, end_user, "still-listed"])
+        proxy: Final = stack.enter_context(owned_proxy(gateway, tmp_path / "non-text", {}, config=config))
+        created: Final = proxy.request("POST", "/customer/new", {"user_id": end_user, "blocked": True})
+        assert created.status_code == 200, created.text
+        stack.callback(proxy.request, "POST", "/customer/delete", {"user_ids": [end_user]})
+
+        unblocked: Final = proxy.request("POST", "/customer/unblock", {"user_ids": [end_user]})
+        assert unblocked.status_code == 200, unblocked.text
+        assert unblocked.json() == {"blocked_users": ["still-listed"]}, unblocked.text
+        assert _blocked_row(end_user) == [{"blocked": False}]
 
 
 def test_block_route_returns_the_blocked_records(gateway: Gateway) -> None:
@@ -346,10 +376,24 @@ def test_blocked_end_user_is_refused_without_the_callback(gateway: Gateway) -> N
         _assert_blocked_refusal(refused, end_user)
 
 
+def test_blocked_end_user_record_does_not_change_serving_without_the_callback(gateway: Gateway) -> None:
+    with gateway.scenario() as scenario:
+        end_user: Final = f"integration-end-user-{uuid.uuid4().hex}"
+        created: Final = gateway.request("POST", "/customer/new", {"user_id": end_user, "blocked": True})
+        assert created.status_code == 200, created.text
+        scenario.cleanups.callback(gateway.request, "POST", "/customer/delete", {"user_ids": [end_user]})
+        assert _blocked_row(end_user) == [{"blocked": True}]
+        model: Final = scenario.model(input_cost_per_token=0.001, output_cost_per_token=0.002)
+        key: Final = scenario.key(models=[model])
+        served: Final = _chat(gateway, model, key, end_user)
+        assert served.status_code == 200, served.text
+        assert object_value(served.json())["model"] == model
+
+
 def test_blocked_end_user_header_spelling_is_refused_with_the_callback(gateway: Gateway, tmp_path: Path) -> None:
     pytest.skip("BUG: x-litellm-end-user-id request for a blocked customer returns 200 instead of 400")
     end_user: Final = f"integration-end-user-{uuid.uuid4().hex}"
-    config: Final = _callback_config(tmp_path, blocked_user_list=[end_user])
+    config: Final = _blocked_user_config(tmp_path, [end_user], with_callback=True)
     with (
         ExitStack() as stack,
         httpx.Client(base_url=gateway.upstream_url, timeout=5, trust_env=False) as upstream,

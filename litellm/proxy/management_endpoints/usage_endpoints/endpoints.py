@@ -17,6 +17,7 @@ from litellm.proxy.common_utils.sse_keepalive import (
     SSE_COMMENT_PING,
     wrap_sse_stream_with_keepalive_pings,
 )
+from litellm.proxy.route_metadata import RouteCategory, route_category
 from litellm.types.llms.base import LiteLLMBaseModel
 
 router: Final = APIRouter()
@@ -34,6 +35,7 @@ class UsageAIChatRequest(LiteLLMBaseModel):
 
 @router.post(
     "/usage/ai/chat",
+    openapi_extra=route_category(RouteCategory.RUNS_CALLER_INPUT),
     tags=["Budget & Spend Tracking"],
     dependencies=[Depends(user_api_key_auth)],
 )

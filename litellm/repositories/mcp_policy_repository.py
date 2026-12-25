@@ -75,7 +75,7 @@ b AS MATERIALIZED (
   ))
 )
 SELECT
-  md5(concat_ws('#',
+  encode(sha256(convert_to(concat_ws('#',
     (SELECT COALESCE(string_agg((to_jsonb(k) - 'spend' - 'total_spend' - 'model_spend' - 'budget_reset_at'
         - 'updated_at' - 'last_active' - 'last_rotation_at')::text, ',' ORDER BY token), '') FROM k),
     (SELECT COALESCE(string_agg((to_jsonb(u) - 'spend' - 'model_spend' - 'budget_reset_at' - 'updated_at'
@@ -87,7 +87,7 @@ SELECT
     (SELECT COALESCE(string_agg(to_jsonb(p)::text, ',' ORDER BY object_permission_id), '') FROM p),
     (SELECT COALESCE(string_agg(to_jsonb(ag)::text, ',' ORDER BY access_group_id), '') FROM ag),
     (SELECT COALESCE(string_agg((to_jsonb(b) - 'budget_reset_at' - 'updated_at')::text, ',' ORDER BY budget_id), '') FROM b)
-  )) AS digest,
+  ), 'UTF8')), 'hex') AS digest,
   EXISTS (SELECT 1 FROM p WHERE cardinality(mcp_toolsets) > 0) AS uses_toolsets,
   EXISTS (SELECT 1 FROM k) AS key_found,
   jsonb_build_object(

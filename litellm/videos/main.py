@@ -126,9 +126,9 @@ async def avideo_generation(
         init_response: Final = await loop.run_in_executor(None, func_with_context)
 
         if asyncio.iscoroutine(init_response):
-            response = await init_response
+            response = await init_response  # rebind-ok: normalize sync and async provider responses
         else:
-            response = init_response
+            response = init_response  # rebind-ok: normalize sync and async provider responses
 
         return response
     except Exception as e:
@@ -215,13 +215,15 @@ def video_generation(
         _is_async: Final = kwargs.pop("async_call", False) is True
 
         # Check for mock response first
-        mock_response = kwargs.get("mock_response", None)
+        mock_response: Final = kwargs.get("mock_response", None)
         if mock_response is not None:
-            if isinstance(mock_response, str):
-                mock_response = _DECODED_JSON.validate_python(json.loads(mock_response))
-
+            mock_payload: Final = (
+                _DECODED_JSON.validate_python(json.loads(mock_response))
+                if isinstance(mock_response, str)
+                else mock_response
+            )
             response: Final = VideoObject.model_validate(
-                _VideoObjectFields(**keyword_arguments(mock_response, VideoObject))
+                _VideoObjectFields(**keyword_arguments(mock_payload, VideoObject))
             )
             return response
 
@@ -462,12 +464,7 @@ async def avideo_content(
         func_with_context: Final = partial(ctx.run, func)
         init_response: Final = await loop.run_in_executor(None, func_with_context)
 
-        if asyncio.iscoroutine(init_response):
-            response = await init_response
-        else:
-            response = init_response
-
-        return response
+        return await init_response if asyncio.iscoroutine(init_response) else init_response
     except Exception as e:
         raise litellm.exception_type(
             model="",
@@ -487,10 +484,10 @@ async def avideo_remix(
     custom_llm_provider: str | None = None,
     # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
     # The extra values given here take precedence over values defined on the client or passed to this method.
-    extra_headers: dict[str, object] | None = None,
-    extra_query: dict[str, object] | None = None,
-    extra_body: dict[str, object] | None = None,
-    **kwargs: object,
+    extra_headers: dict[str, object] | None = None,  # mutable-ok: forwarded provider headers
+    extra_query: dict[str, object] | None = None,  # mutable-ok: forwarded provider query
+    extra_body: dict[str, object] | None = None,  # mutable-ok: forwarded provider body
+    **kwargs: object,  # kwargs-ok: forward provider-specific video options
 ) -> VideoObject:
     """
     Asynchronously calls the `video_remix` function with the given arguments and keyword arguments.
@@ -607,13 +604,15 @@ def video_remix(
         _is_async: Final = kwargs.pop("async_call", False) is True
 
         # Check for mock response first
-        mock_response = kwargs.get("mock_response", None)
+        mock_response: Final = kwargs.get("mock_response", None)
         if mock_response is not None:
-            if isinstance(mock_response, str):
-                mock_response = _DECODED_JSON.validate_python(json.loads(mock_response))
-
+            mock_payload: Final = (
+                _DECODED_JSON.validate_python(json.loads(mock_response))
+                if isinstance(mock_response, str)
+                else mock_response
+            )
             response: Final = VideoObject.model_validate(
-                _VideoObjectFields(**keyword_arguments(mock_response, VideoObject))
+                _VideoObjectFields(**keyword_arguments(mock_payload, VideoObject))
             )
             return response
 
@@ -824,13 +823,16 @@ def video_list(
         _is_async: Final = kwargs.pop("async_call", False) is True
 
         # Check for mock response first
-        mock_response = kwargs.get("mock_response", None)
+        mock_response: Final = kwargs.get("mock_response", None)
         if mock_response is not None:
-            if isinstance(mock_response, str):
-                mock_response = _DECODED_JSON.validate_python(json.loads(mock_response))
+            mock_payload: Final = (
+                _DECODED_JSON.validate_python(json.loads(mock_response))
+                if isinstance(mock_response, str)
+                else mock_response
+            )
             return [
                 VideoObject.model_validate(_VideoObjectFields(**keyword_arguments(item, VideoObject)))
-                for item in iter_items(mock_response)
+                for item in iter_items(mock_payload)
             ]
 
         # Ensure custom_llm_provider is not None - default to openai if not provided
@@ -948,12 +950,7 @@ async def avideo_status(
         func_with_context: Final = partial(ctx.run, func)
         init_response: Final = await loop.run_in_executor(None, func_with_context)
 
-        if asyncio.iscoroutine(init_response):
-            response = await init_response
-        else:
-            response = init_response
-
-        return response
+        return await init_response if asyncio.iscoroutine(init_response) else init_response
     except Exception as e:
         raise litellm.exception_type(
             model="",
@@ -972,9 +969,9 @@ def video_status(
     video_id: str,
     timeout: int = 600,
     custom_llm_provider: str | None = None,
-    extra_headers: dict[str, object] | None = None,
-    extra_query: dict[str, object] | None = None,
-    extra_body: dict[str, object] | None = None,
+    extra_headers: dict[str, object] | None = None,  # mutable-ok: forwarded provider headers
+    extra_query: dict[str, object] | None = None,  # mutable-ok: forwarded provider query
+    extra_body: dict[str, object] | None = None,  # mutable-ok: forwarded provider body
     *,
     avideo_status: Literal[True],
     **kwargs: object,
@@ -1045,13 +1042,15 @@ def video_status(
         _is_async: Final = kwargs.pop("async_call", False) is True
 
         # Check for mock response first
-        mock_response = kwargs.get("mock_response", None)
+        mock_response: Final = kwargs.get("mock_response", None)
         if mock_response is not None:
-            if isinstance(mock_response, str):
-                mock_response = _DECODED_JSON.validate_python(json.loads(mock_response))
-
+            mock_payload: Final = (
+                _DECODED_JSON.validate_python(json.loads(mock_response))
+                if isinstance(mock_response, str)
+                else mock_response
+            )
             response: Final = VideoObject.model_validate(
-                _VideoObjectFields(**keyword_arguments(mock_response, VideoObject))
+                _VideoObjectFields(**keyword_arguments(mock_payload, VideoObject))
             )
             return response
 
