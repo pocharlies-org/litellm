@@ -550,7 +550,7 @@ def _on_the_clock(host: "_QueueHost", **arguments: object) -> litellm.Router:
 MESSAGES: Final = [{"role": "user", "content": "hi"}]
 
 
-async def test_a_probe_a_full_parallel_slot_refuses_gives_its_turn_back_without_ending_the_recovery() -> None:
+async def test_a_probe_cancelled_while_waiting_for_a_parallel_slot_gives_its_turn_back() -> None:
     timer: Final = ManualTimer()
     host: Final = _QueueHost(timer)
     router: Final = _on_the_clock(
@@ -580,14 +580,15 @@ async def test_a_probe_a_full_parallel_slot_refuses_gives_its_turn_back_without_
     congested: Final = await _waited(timer, call(_provider_error(429)), 0.25)
     timer.advance(1.0)
     first: Final = await _waited(timer, call("first success"), 0.25)
-    with limit:
-        refused: Final = await _waited(timer, call("never reached"), 0.25)
+    async with limit:
+        with pytest.raises(asyncio.TimeoutError):
+            _ = await asyncio.wait_for(call("never reached"), timeout=0.2)
     still_probing: Final = await host.backend.admit(observer, 60_000)
     await host.backend.abandon(observer.capacity, observer.waiter_id)
     second: Final = await _waited(timer, call("second success"), 0.25)
     recovered: Final = await host.backend.admit(observer, 60_000)
 
-    assert isinstance(congested, litellm.RateLimitError) and isinstance(refused, litellm.RateLimitError)
+    assert isinstance(congested, litellm.RateLimitError)
     assert "first success" in str(first) and "second success" in str(second)
     assert isinstance(still_probing, Probe)
     assert isinstance(recovered, PassThrough)
