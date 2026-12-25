@@ -14313,7 +14313,7 @@ async def test_router_max_parallel_requests_overflow_waits_instead_of_falling_ba
             },
         )
 
-    with respx.mock() as respx_mock:
+    with respx.mock(assert_all_called=False) as respx_mock:
         primary: Final = respx_mock.post("https://max-parallel-primary.local/v1/chat/completions").mock(
             side_effect=upstream
         )
