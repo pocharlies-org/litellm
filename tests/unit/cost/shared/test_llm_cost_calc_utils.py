@@ -10,15 +10,15 @@ from litellm.cost.image.dispatch import CostCalculatorUtils
 from litellm.cost.image.providers.vertex_ai import (
     cost_calculator as vertex_image_generation_cost_calculator,
 )
-from litellm.cost.shared.utils import (
+from litellm.cost.shared.image_token_cost import calculate_image_response_cost_from_usage
+from litellm.cost.shared.token_cost import (
     BilledTokenRates,
     calculate_cache_writing_cost,
-    calculate_image_response_cost_from_usage,
     generic_cost_per_token,
     get_billed_token_rates,
-    get_regional_uplift_multiplier,
     get_token_type_cost_breakdown,
 )
+from litellm.cost.shared.uplifts import get_regional_uplift_multiplier
 from litellm.llms.gemini.image_usage_transformation import transform_gemini_image_usage
 from litellm.types.llms.base import CachedTokensDetails
 from litellm.types.utils import (
@@ -716,7 +716,7 @@ def test_image_tokens_with_custom_pricing():
     )
 
     with patch(
-        "litellm.cost.shared.utils.get_model_info",
+        "litellm.cost.shared.token_cost.get_model_info",
         return_value=mock_model_info,
     ):
         prompt_cost, completion_cost = generic_cost_per_token(
@@ -762,7 +762,7 @@ def test_image_tokens_fallback_to_base_cost():
     )
 
     with patch(
-        "litellm.cost.shared.utils.get_model_info",
+        "litellm.cost.shared.token_cost.get_model_info",
         return_value=mock_model_info,
     ):
         prompt_cost, completion_cost = generic_cost_per_token(
@@ -825,7 +825,7 @@ def test_video_tokens_fallback_to_base_cost():
     )
 
     with patch(
-        "litellm.cost.shared.utils.get_model_info",
+        "litellm.cost.shared.token_cost.get_model_info",
         return_value=mock_model_info,
     ):
         prompt_cost, completion_cost = generic_cost_per_token(
@@ -856,7 +856,7 @@ def test_prompt_audio_and_video_tokens_without_modality_rates_bill_at_tiered_inp
     )
 
     with patch(
-        "litellm.cost.shared.utils.get_model_info",
+        "litellm.cost.shared.token_cost.get_model_info",
         return_value=mock_model_info,
     ):
         prompt_cost, completion_cost = generic_cost_per_token(
@@ -888,7 +888,7 @@ def test_prompt_modality_rates_still_win_over_tiered_input_rate():
     )
 
     with patch(
-        "litellm.cost.shared.utils.get_model_info",
+        "litellm.cost.shared.token_cost.get_model_info",
         return_value=mock_model_info,
     ):
         prompt_cost, _ = generic_cost_per_token(model="test-model", usage=usage, custom_llm_provider="vertex_ai")
@@ -1975,7 +1975,7 @@ def test_string_cost_values():
 
     # Mock get_model_info to return our mock model info
     with patch(
-        "litellm.cost.shared.utils.get_model_info",
+        "litellm.cost.shared.token_cost.get_model_info",
         return_value=mock_model_info,
     ):
         prompt_cost, completion_cost = generic_cost_per_token(
@@ -2090,7 +2090,7 @@ def test_string_cost_values_edge_cases():
     )
 
     with patch(
-        "litellm.cost.shared.utils.get_model_info",
+        "litellm.cost.shared.token_cost.get_model_info",
         return_value=mock_model_info,
     ):
         prompt_cost, completion_cost = generic_cost_per_token(
@@ -2127,7 +2127,7 @@ def test_string_cost_values_with_threshold():
     )
 
     with patch(
-        "litellm.cost.shared.utils.get_model_info",
+        "litellm.cost.shared.token_cost.get_model_info",
         return_value=mock_model_info,
     ):
         prompt_cost, completion_cost = generic_cost_per_token(
@@ -2821,9 +2821,7 @@ def test_vertex_global_or_absent_location_no_uplift(vertex_location, _local_mode
 
 def test_vertex_uplift_invalid_multiplier_defaults_to_one():
     """A malformed multiplier in the cost map degrades to base pricing, never raises."""
-    from litellm.cost.shared.utils import (
-        get_vertex_regional_endpoint_uplift,
-    )
+    from litellm.cost.shared.uplifts import get_vertex_regional_endpoint_uplift
 
     assert (
         get_vertex_regional_endpoint_uplift({"regional_endpoint_uplift_multiplier": "not-a-number"}, "us-east5") == 1.0
@@ -2841,7 +2839,7 @@ def test_vertex_uplift_invalid_multiplier_defaults_to_one():
 )
 def test_fedramp_uplift_defaults_to_one(model_info: ModelInfo, data_residency: str | None):
     """A malformed or missing FedRAMP multiplier, or a non-FedRAMP host, bills base pricing and never raises."""
-    from litellm.cost.shared.utils import get_fedramp_uplift_multiplier
+    from litellm.cost.shared.uplifts import get_fedramp_uplift_multiplier
 
     assert get_fedramp_uplift_multiplier(model_info, data_residency) == 1.0
 
@@ -2886,7 +2884,7 @@ def test_regional_uplift_defaults_to_one(model_info: ModelInfo, data_residency: 
 
 
 def test_service_tier_suffixes_constant_in_sync_with_enum():
-    from litellm.cost.shared.utils import _SERVICE_TIER_SUFFIXES
+    from litellm.cost.shared.rate_keys import _SERVICE_TIER_SUFFIXES
     from litellm.types.utils import ServiceTier
 
     assert set(_SERVICE_TIER_SUFFIXES) == {f"_{st.value}" for st in ServiceTier}
@@ -2895,7 +2893,7 @@ def test_service_tier_suffixes_constant_in_sync_with_enum():
 
 
 def test_get_cost_per_unit_falls_back_from_service_tier_key_to_base():
-    from litellm.cost.shared.utils import get_cost_per_unit
+    from litellm.cost.shared.rate_keys import get_cost_per_unit
 
     model_info = {"input_cost_per_token": 2e-6}
     # service-tier key is absent -> falls back to the base key
@@ -3626,11 +3624,6 @@ def test_image_response_input_image_tokens_priced_at_image_rate(details_as_dict)
     """
     from unittest.mock import patch
 
-    from litellm.cost.shared.utils import (
-        calculate_image_response_cost_from_usage,
-    )
-    from litellm.types.utils import Usage
-
     mock_model_info = {
         "input_cost_per_token": 5e-6,
         "input_cost_per_image_token": 8e-6,
@@ -3652,7 +3645,7 @@ def test_image_response_input_image_tokens_priced_at_image_rate(details_as_dict)
     )
 
     with patch(
-        "litellm.cost.shared.utils.get_model_info",
+        "litellm.cost.shared.image_token_cost.get_model_info",
         return_value=mock_model_info,
     ):
         cost = calculate_image_response_cost_from_usage(
@@ -3666,45 +3659,138 @@ def test_image_response_input_image_tokens_priced_at_image_rate(details_as_dict)
     assert round(cost, 12) == round(expected, 12)
 
 
-@pytest.mark.parametrize("cache_total", [{}, {"cached_tokens": 15}], ids=["implicit-total", "explicit-total"])
-def test_image_response_cached_tokens_use_effective_deployment_rates(cache_total: Mapping[str, int]) -> None:
-    from unittest.mock import patch
+_IMAGE_CACHE_TEXT_RATE: Final = 5e-6
+_IMAGE_CACHE_IMAGE_RATE: Final = 8e-6
+_IMAGE_CACHE_CACHED_TEXT_RATE: Final = 1.25e-6
+_IMAGE_CACHE_CACHED_IMAGE_RATE: Final = 2e-6
+_IMAGE_CACHE_OUTPUT_IMAGE_RATE: Final = 3e-5
+_IMAGE_CACHE_PRICES: Final[ModelInfo] = {
+    "input_cost_per_token": _IMAGE_CACHE_TEXT_RATE,
+    "input_cost_per_image_token": _IMAGE_CACHE_IMAGE_RATE,
+    "cache_read_input_token_cost": _IMAGE_CACHE_CACHED_TEXT_RATE,
+    "cache_read_input_image_token_cost": _IMAGE_CACHE_CACHED_IMAGE_RATE,
+    "output_cost_per_token": 1e-5,
+    "output_cost_per_image_token": _IMAGE_CACHE_OUTPUT_IMAGE_RATE,
+}
+_UNSPLIT_PARTIAL_CACHE_INPUT: Final = 5 * _IMAGE_CACHE_IMAGE_RATE + 5 * _IMAGE_CACHE_CACHED_TEXT_RATE
 
-    from litellm.cost.shared.utils import calculate_image_response_cost_from_usage
-    from litellm.types.utils import Usage
 
-    image_response = ImageResponse(data=[ImageObject(b64_json="x")])
-    image_response.usage = Usage(
-        input_tokens=30,
+@pytest.mark.parametrize("details_as_dict", [False, True])
+@pytest.mark.parametrize(
+    ("cached_tokens", "cached_details", "expected_input_cost"),
+    (
+        (0, None, 4 * _IMAGE_CACHE_TEXT_RATE + 6 * _IMAGE_CACHE_IMAGE_RATE),
+        (10, None, 4 * _IMAGE_CACHE_CACHED_TEXT_RATE + 6 * _IMAGE_CACHE_CACHED_IMAGE_RATE),
+        (
+            5,
+            {"text_tokens": 2, "image_tokens": 3},
+            2 * _IMAGE_CACHE_TEXT_RATE
+            + 3 * _IMAGE_CACHE_IMAGE_RATE
+            + 2 * _IMAGE_CACHE_CACHED_TEXT_RATE
+            + 3 * _IMAGE_CACHE_CACHED_IMAGE_RATE,
+        ),
+        (5, None, _UNSPLIT_PARTIAL_CACHE_INPUT),
+        (5, {}, _UNSPLIT_PARTIAL_CACHE_INPUT),
+        (5, {"text_tokens": 2}, _UNSPLIT_PARTIAL_CACHE_INPUT),
+        (10, {}, 4 * _IMAGE_CACHE_CACHED_TEXT_RATE + 6 * _IMAGE_CACHE_CACHED_IMAGE_RATE),
+        (10, {"text_tokens": 4}, 4 * _IMAGE_CACHE_CACHED_TEXT_RATE + 6 * _IMAGE_CACHE_CACHED_IMAGE_RATE),
+    ),
+    ids=(
+        "uncached",
+        "fully_cached",
+        "partial_modality_cache",
+        "partial_cache_without_split",
+        "partial_cache_empty_split",
+        "partial_cache_incomplete_split",
+        "fully_cached_empty_split",
+        "fully_cached_incomplete_split",
+    ),
+)
+def test_image_response_bills_cached_input_at_its_modality_rate_and_an_unsplit_cache_at_the_text_rate(
+    details_as_dict: bool,
+    cached_tokens: int,
+    cached_details: dict[str, int] | None,
+    expected_input_cost: float,
+) -> None:
+    input_details: Final[dict[str, object]] = {
+        "text_tokens": 4,
+        "image_tokens": 6,
+        "cached_tokens": cached_tokens,
+        **({"cached_tokens_details": dict(cached_details)} if cached_details is not None else {}),
+    }
+    response: Final = ImageResponse(data=[ImageObject(b64_json="x")])
+    response.usage = (
+        Usage(
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_tokens=20,
+            input_tokens=10,
+            output_tokens=10,
+            input_tokens_details=input_details,
+            output_tokens_details={"image_tokens": 10, "text_tokens": 0},
+        )
+        if details_as_dict
+        else ImageUsage(
+            input_tokens=10,
+            output_tokens=10,
+            total_tokens=20,
+            input_tokens_details=ImageUsageInputTokensDetails.model_validate(input_details),
+            output_tokens_details={"image_tokens": 10, "text_tokens": 0},
+        )
+    )
+
+    cost: Final = calculate_image_response_cost_from_usage(
+        model="gpt-image-cache-probe",
+        image_response=response,
+        custom_llm_provider="openai",
+        model_info=_IMAGE_CACHE_PRICES,
+        infer_full_cache_split=True,
+    )
+
+    assert cost == pytest.approx(expected_input_cost + 10 * _IMAGE_CACHE_OUTPUT_IMAGE_RATE)
+
+
+def _image_cache_cost(input_details: dict[str, object]) -> float:
+    response: Final = ImageResponse(data=[ImageObject(b64_json="x")])
+    response.usage = Usage(
+        prompt_tokens=0,
+        completion_tokens=0,
+        total_tokens=20,
+        input_tokens=10,
         output_tokens=10,
-        total_tokens=40,
-        input_tokens_details={
-            "text_tokens": 10,
-            "image_tokens": 20,
-            "cached_tokens_details": {"text_tokens": 5, "image_tokens": 10},
-            **cache_total,
-        },
+        input_tokens_details=input_details,
         output_tokens_details={"image_tokens": 10, "text_tokens": 0},
     )
-    deployment_info = {
-        "input_cost_per_token": 1e-6,
-        "input_cost_per_image_token": 4e-6,
-        "cache_read_input_token_cost": 0.5e-6,
-        "output_cost_per_image_token": 2e-6,
-    }
-    with patch(
-        "litellm.cost.shared.utils.get_model_info",
-        side_effect=RuntimeError("custom model is not in the catalog"),
-    ):
-        cost = calculate_image_response_cost_from_usage(
-            model="custom-image-model",
-            image_response=image_response,
-            custom_llm_provider="openai",
-            model_info=deployment_info,
-        )
+    cost: Final = calculate_image_response_cost_from_usage(
+        model="gpt-image-cache-probe",
+        image_response=response,
+        custom_llm_provider="openai",
+        model_info=_IMAGE_CACHE_PRICES,
+        infer_full_cache_split=True,
+    )
+    assert cost is not None
+    return cost
 
-    expected = 5 * 1e-6 + 10 * 4e-6 + 5 * 0.5e-6 + 10 * 0.5e-6 + 10 * 2e-6
-    assert cost == pytest.approx(expected)
+
+def test_image_response_bills_a_full_cache_at_the_text_rate_when_modality_counts_fall_short() -> None:
+    cost: Final = _image_cache_cost(
+        {"text_tokens": 3, "image_tokens": 3, "cached_tokens": 10},
+    )
+    assert cost == pytest.approx(10 * _IMAGE_CACHE_CACHED_TEXT_RATE + 10 * _IMAGE_CACHE_OUTPUT_IMAGE_RATE)
+
+
+def test_image_response_discounts_a_complete_image_only_cache_split() -> None:
+    cost: Final = _image_cache_cost(
+        {
+            "text_tokens": 4,
+            "image_tokens": 6,
+            "cached_tokens": 6,
+            "cached_tokens_details": {"image_tokens": 6},
+        },
+    )
+    assert cost == pytest.approx(
+        4 * _IMAGE_CACHE_TEXT_RATE + 6 * _IMAGE_CACHE_CACHED_IMAGE_RATE + 10 * _IMAGE_CACHE_OUTPUT_IMAGE_RATE
+    )
 
 
 GEMINI_DAY0_LAUNCH_PRICING = [
@@ -4289,7 +4375,7 @@ def _batch_rates_model_info(**rates: object) -> ModelInfo:
 
 
 def test_get_batch_cost_rates_parses_string_rates():
-    from litellm.cost.shared.utils import get_batch_cost_rates
+    from litellm.cost.shared.rate_keys import get_batch_cost_rates
 
     rates = get_batch_cost_rates(
         _batch_rates_model_info(
@@ -4308,7 +4394,7 @@ def test_get_batch_cost_rates_parses_string_rates():
 
 
 def test_get_batch_cost_rates_reads_the_batch_cached_image_rate_for_the_crossed_tier():
-    from litellm.cost.shared.utils import get_batch_cost_rates
+    from litellm.cost.shared.rate_keys import get_batch_cost_rates
 
     rates = get_batch_cost_rates(
         _batch_rates_model_info(
@@ -4325,7 +4411,7 @@ def test_get_batch_cost_rates_reads_the_batch_cached_image_rate_for_the_crossed_
 
 
 def test_get_batch_cost_rates_falls_back_to_the_flat_rates_when_tier_rates_are_unparsable():
-    from litellm.cost.shared.utils import get_batch_cost_rates
+    from litellm.cost.shared.rate_keys import get_batch_cost_rates
 
     rates = get_batch_cost_rates(
         _batch_rates_model_info(
@@ -4346,7 +4432,7 @@ def test_get_batch_cost_rates_falls_back_to_the_flat_rates_when_tier_rates_are_u
 
 
 def test_get_batch_cost_rates_has_no_cached_rate_without_a_cached_batch_key():
-    from litellm.cost.shared.utils import get_batch_cost_rates
+    from litellm.cost.shared.rate_keys import get_batch_cost_rates
 
     rates = get_batch_cost_rates(
         _batch_rates_model_info(
@@ -4364,7 +4450,7 @@ def test_get_batch_cost_rates_has_no_cached_rate_without_a_cached_batch_key():
 
 @pytest.mark.parametrize(("prompt_tokens", "expected"), [(1_000, 1.25e-7), (272_000, 1.25e-7), (300_000, 2.5e-7)])
 def test_get_batch_cost_rates_reads_the_batch_cache_write_rate_for_the_crossed_tier(prompt_tokens, expected):
-    from litellm.cost.shared.utils import get_batch_cost_rates
+    from litellm.cost.shared.rate_keys import get_batch_cost_rates
 
     rates = get_batch_cost_rates(
         _batch_rates_model_info(
@@ -4389,7 +4475,7 @@ def test_get_batch_cost_rates_reads_the_batch_cache_write_rate_for_the_crossed_t
     ],
 )
 def test_get_batch_cost_rates_crosses_a_tier_declared_without_an_input_tier_key(tier_key, attribute):
-    from litellm.cost.shared.utils import get_batch_cost_rates
+    from litellm.cost.shared.rate_keys import get_batch_cost_rates
 
     rates = get_batch_cost_rates(
         _batch_rates_model_info(
@@ -4412,7 +4498,7 @@ def test_get_batch_cost_rates_crosses_a_tier_declared_without_an_input_tier_key(
     [(200_000, 1e-6, 4e-6), (250_000, 1e-6, 5e-6), (300_000, 2e-6, 5e-6)],
 )
 def test_get_batch_cost_rates_crosses_each_components_own_tier(prompt_tokens, expected_input, expected_output):
-    from litellm.cost.shared.utils import get_batch_cost_rates
+    from litellm.cost.shared.rate_keys import get_batch_cost_rates
 
     rates = get_batch_cost_rates(
         _batch_rates_model_info(
@@ -4429,7 +4515,7 @@ def test_get_batch_cost_rates_crosses_each_components_own_tier(prompt_tokens, ex
 
 
 def test_get_batch_cost_rates_has_no_cache_write_rate_without_a_cache_write_batch_key():
-    from litellm.cost.shared.utils import get_batch_cost_rates
+    from litellm.cost.shared.rate_keys import get_batch_cost_rates
 
     rates = get_batch_cost_rates(
         _batch_rates_model_info(
@@ -4449,7 +4535,7 @@ def test_get_batch_cost_rates_has_no_cache_write_rate_without_a_cache_write_batc
 def test_get_batch_cost_rates_reads_the_12h_batch_cache_write_rate_for_the_crossed_tier(
     prompt_tokens: int, expected: float
 ) -> None:
-    from litellm.cost.shared.utils import get_batch_cost_rates
+    from litellm.cost.shared.rate_keys import get_batch_cost_rates
 
     rates: Final = get_batch_cost_rates(
         _batch_rates_model_info(
@@ -4467,7 +4553,7 @@ def test_get_batch_cost_rates_reads_the_12h_batch_cache_write_rate_for_the_cross
 
 
 def test_get_batch_cost_rates_has_no_12h_cache_write_rate_without_a_12h_batch_key() -> None:
-    from litellm.cost.shared.utils import get_batch_cost_rates
+    from litellm.cost.shared.rate_keys import get_batch_cost_rates
 
     rates: Final = get_batch_cost_rates(
         _batch_rates_model_info(
@@ -4682,7 +4768,7 @@ def test_get_batch_cost_rates_claude_haiku_5_5_prompt_length_tiers(
     expected: tuple[float, float, float, float],
 ) -> None:
     """Cache write and cache read batch rates are 50% of the standard rates; Anthropic's batch table omits them."""
-    from litellm.cost.shared.utils import get_batch_cost_rates
+    from litellm.cost.shared.rate_keys import get_batch_cost_rates
 
     rates: Final = get_batch_cost_rates(
         litellm.get_model_info(model="claude-haiku-5-5", custom_llm_provider="anthropic"),

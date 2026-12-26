@@ -15,9 +15,9 @@ from threading import Event, Timer
 from types import FrameType
 from typing import Final, Protocol, TypeAlias
 
-import httpx
 from pydantic import TypeAdapter
 
+from ..e2e_http import get_status
 from .dcr_maintenance_client import (
     DEFEND_SERVER_ID,
     DEFEND_TOOL_NAME,
@@ -28,7 +28,6 @@ from .dcr_maintenance_client import (
     ToolsetTool,
     exact_candidate_from_disposable,
 )
-
 
 CANDIDATE_REF: Final = (
     "docker.staticduo.com/litellm@sha256:b4c960ce7630a7bb7af475ce5e93c6b19a51cacd944b4cbcda6e1a9243af83b3"
@@ -262,10 +261,7 @@ def execute_command(arguments: Sequence[str], environment: Mapping[str, str], ti
 
 
 def readiness_probe(url: str) -> bool:
-    try:
-        return httpx.get(url, timeout=2).status_code == 200
-    except httpx.HTTPError:
-        return False
+    return get_status(url) == 200
 
 
 def run_lifecycle(

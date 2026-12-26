@@ -5,6 +5,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from pydantic import SecretStr
+
 from litellm.llms.base_llm.guardrail_translation.utils import (
     effective_scan_only_tool_results_for_guardrail,
     effective_skip_tool_message_for_guardrail,
@@ -56,7 +58,10 @@ class HeadroomNativePorts:
     def only_tool(self) -> bool:
         return effective_scan_only_tool_results_for_guardrail(self.guardrail)
 
-    def clear_request_context(self, request_data: dict[str, object]) -> None:
+    def clear_request_context(
+        self,
+        request_data: dict[str, object],  # mutable-ok: upstream compatibility keeps this payload mutable
+    ) -> None:
         request_data.pop(HEADROOM_REQUEST_CONTEXT_KEY, None)
 
     def should_bypass(self, request_data: Mapping[str, object]) -> bool:
@@ -87,9 +92,12 @@ class HeadroomNativePorts:
         affinity: str | None,
     ) -> None:
         request_data[HEADROOM_REQUEST_CONTEXT_KEY] = HeadroomRequestContext(
-            hashes,
-            affinity,
-            time.monotonic() + _HASH_CACHE_TTL_SECONDS,
+            issued_hashes=hashes,
+            affinity=affinity,
+            expires_at=time.monotonic() + _HASH_CACHE_TTL_SECONDS,
+            owner=self.guardrail.request_context_owner,
+            api_base=self.guardrail.headroom_api_base,
+            api_key=SecretStr(self.guardrail.headroom_api_key) if self.guardrail.headroom_api_key else None,
         )
 
     def mark_applied(

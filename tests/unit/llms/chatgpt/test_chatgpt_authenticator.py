@@ -4,16 +4,18 @@ import multiprocessing
 import os
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Final
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, mock_open, patch
 
 import pytest
 from staticduo_litellm.providers.chatgpt import authenticator as authenticator_module
 
 import litellm
+from litellm.litellm_core_utils.asyncify import T_Retval, handing_human_steps_to
 from litellm.constants import DEFAULT_REQUEST_TIMEOUT_SECONDS, HTTP_HANDLER_CONNECT_TIMEOUT_SECONDS
 from litellm.llms.chatgpt.authenticator import (
     TOKEN_REFRESH_TIMEOUT_SECONDS,
@@ -172,6 +174,31 @@ class TestChatGPTAuthenticator:
         mock_login.assert_not_called()
         mock_wait.assert_not_called()
 
+    @pytest.mark.parametrize("waiting_on", ["login", "cooldown"])
+    def test_get_access_token_hands_its_wait_for_a_human_to_the_thread_that_can_block(
+        self, authenticator: Authenticator, waiting_on: str
+    ) -> None:
+        handed: Final[list[Callable[[], object]]] = []
+
+        def run_for_a_human(step: Callable[[], T_Retval]) -> T_Retval:
+            handed.append(step)
+            return step()
+
+        auth_data = json.dumps({"device_code_requested_at": time.time()}) if waiting_on == "cooldown" else None
+        with (
+            patch(
+                "builtins.open",
+                mock_open(read_data=auth_data) if auth_data else MagicMock(side_effect=FileNotFoundError),
+            ),
+            patch.object(authenticator, "_login_device_code", return_value={"access_token": "tok"}),
+            patch.object(authenticator, "_wait_for_access_token", return_value="tok"),
+        ):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                token = pool.submit(handing_human_steps_to, run_for_a_human, authenticator.get_access_token).result()
+
+        assert token == "tok"
+        assert len(handed) == 1
+
     def test_get_access_token_device_code_login_without_event_loop(self, authenticator):
         with (
             patch.object(authenticator, "_read_auth_file", return_value=None),
@@ -289,9 +316,10 @@ class TestChatGPTMultiAccountAuthenticator:
     def test_read_account_id_derives_without_rewriting_file(self, authenticator):
         id_token = _make_jwt({"https://api.openai.com/auth": {"chatgpt_account_id": "acct-read-only"}})
         auth_data = {"id_token": id_token}
-        with patch.object(authenticator, "_read_auth_file", return_value=auth_data), patch.object(
-            authenticator, "_write_auth_file"
-        ) as mock_write:
+        with (
+            patch.object(authenticator, "_read_auth_file", return_value=auth_data),
+            patch.object(authenticator, "_write_auth_file") as mock_write,
+        ):
             assert authenticator.read_account_id() == "acct-read-only"
             mock_write.assert_not_called()
 

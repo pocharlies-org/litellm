@@ -3,18 +3,19 @@ from typing import Final, Literal
 
 import litellm
 from litellm import verbose_logger
-from litellm.cost.shared.utils import (
-    calculate_cache_writing_cost,
+from litellm.cost.shared.rate_keys import (
     get_batch_cost_rates,
-    get_billable_input_tokens,
     get_cost_per_unit,
-    get_fedramp_uplift_multiplier,
     get_modality_token_cost_key,
-    get_regional_uplift_multiplier,
     get_service_tier_cost_key,
-    get_vertex_regional_endpoint_uplift,
-    parse_prompt_tokens_details,
     uses_inclusive_token_thresholds,
+)
+from litellm.cost.shared.token_cost import calculate_cache_writing_cost
+from litellm.cost.shared.token_details import get_billable_input_tokens, parse_prompt_tokens_details
+from litellm.cost.shared.uplifts import (
+    get_fedramp_uplift_multiplier,
+    get_regional_uplift_multiplier,
+    get_vertex_regional_endpoint_uplift,
 )
 from litellm.litellm_core_utils.deployment_pricing import effective_deployment_pricing
 from litellm.types.utils import ModelInfo, Usage
@@ -88,7 +89,8 @@ def batch_cost_calculator(
             deployment-specific pricing is used.
     """
 
-    _, custom_llm_provider, _, _ = litellm.get_llm_provider(model=model, custom_llm_provider=custom_llm_provider)
+    _, resolved_provider, _, _ = litellm.get_llm_provider(model=model, custom_llm_provider=custom_llm_provider)
+    custom_llm_provider = resolved_provider  # rebind-ok: provider normalization is required by pricing helpers
 
     verbose_logger.debug(
         "Calculating batch cost per token. model=%s, custom_llm_provider=%s",
@@ -98,8 +100,9 @@ def batch_cost_calculator(
 
     if model_info is None:
         try:
-            model_info = litellm.get_model_info(model=model, custom_llm_provider=custom_llm_provider)
-        except Exception:
+            resolved_model_info: Final = litellm.get_model_info(model=model, custom_llm_provider=custom_llm_provider)
+            model_info = resolved_model_info  # rebind-ok: optional lookup fills the missing deployment metadata
+        except Exception:  # noqa: BLE001 - optional model metadata lookup must not fail billing
             model_info = None
     elif not any(
         model_info.get(k) is not None
@@ -114,8 +117,10 @@ def batch_cost_calculator(
         try:
             global_info: Final = litellm.get_model_info(model=model, custom_llm_provider=custom_llm_provider)
             if global_info:
-                model_info = effective_deployment_pricing(global_info, deployment_info)
-        except Exception:
+                model_info = effective_deployment_pricing(  # rebind-ok: merge pricing sources
+                    global_info, deployment_info
+                )
+        except Exception:  # noqa: BLE001, S110 - optional pricing enrichment is best effort
             pass
 
     if not model_info:
@@ -124,10 +129,9 @@ def batch_cost_calculator(
     batch_rates: Final = get_batch_cost_rates(model_info, usage, custom_llm_provider)
     input_cost_per_token: Final = model_info.get("input_cost_per_token")
     output_cost_per_token: Final = model_info.get("output_cost_per_token")
-    total_prompt_cost = 0.0
-    total_completion_cost = 0.0
+    total_prompt_cost = 0.0  # rebind-ok: selected pricing branch replaces the initial zero
     if batch_rates.input is not None:
-        total_prompt_cost = _batch_prompt_cost(
+        total_prompt_cost = _batch_prompt_cost(  # rebind-ok: selected batch pricing branch
             usage,
             model_info,
             batch_rates.input,
@@ -138,7 +142,7 @@ def batch_cost_calculator(
             threshold_is_inclusive=uses_inclusive_token_thresholds(custom_llm_provider),
         )
     elif input_cost_per_token is not None:
-        total_prompt_cost = _half_price_prompt_cost(
+        total_prompt_cost = _half_price_prompt_cost(  # rebind-ok: selected fallback pricing branch
             usage, model_info, input_cost_per_token, batch_rates.cache_read_image
         )
     text_rate: Final = _batch_or_half(batch_rates.output, output_cost_per_token)
@@ -149,14 +153,14 @@ def batch_cost_calculator(
     )
     image_tokens: Final = _completion_image_tokens(usage)
     text_tokens: Final = usage.completion_tokens - image_tokens
-    total_completion_cost = text_tokens * text_rate + image_tokens * image_rate
+    total_completion_cost = text_tokens * text_rate + image_tokens * image_rate  # rebind-ok: uplift can adjust cost
 
     uplift: Final = get_regional_uplift_multiplier(model_info, data_residency) * get_fedramp_uplift_multiplier(
         model_info, data_residency
     )
     if uplift != 1.0:
-        total_prompt_cost *= uplift
-        total_completion_cost *= uplift
+        total_prompt_cost *= uplift  # rebind-ok: apply regional uplift
+        total_completion_cost *= uplift  # rebind-ok: apply regional uplift
 
     vertex_uplift: Final = get_vertex_regional_endpoint_uplift(model_info, vertex_location)
     return total_prompt_cost * vertex_uplift, total_completion_cost * vertex_uplift

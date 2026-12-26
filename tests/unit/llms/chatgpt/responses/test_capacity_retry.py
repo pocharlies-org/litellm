@@ -265,7 +265,10 @@ _USAGE: Final[Mapping[str, JsonValue]] = {"input_tokens": 0, "output_tokens": 0,
             },
         ),
         lambda: _sse(
-            {"type": "response.created", "response": {**_response("resp_busy", "in_progress"), "instructions": "x" * 65536}},
+            {
+                "type": "response.created",
+                "response": {**_response("resp_busy", "in_progress"), "instructions": "x" * 65536},
+            },
             {"type": "response.failed", "response": _response("resp_busy", "failed", error=dict(_CAPACITY_ERROR))},
         ),
     ],

@@ -67,6 +67,7 @@ from litellm.proxy.hooks.parallel_request_limiter_v3 import (
 from litellm.proxy.hooks.realtime_call_lease import RealtimeCallLease, realtime_call_attachment
 from litellm.proxy.realtime_endpoints.call_sessions import process_codex_request
 from litellm.proxy.realtime_endpoints.call_supervision import CALL_SUPERVISORS, CallSupervisor
+from litellm.proxy.route_metadata import RouteCategory, route_category
 from litellm.proxy.spend_tracking.budget_reservation import (
     release_or_invalidate_budget_reservation,  # pyright: ignore[reportUnknownVariableType]  # budget helper accepts legacy reservation dicts
 )
@@ -1455,7 +1456,7 @@ _LIVE_SESSION_REQUEST_BODY: Final = inline_request_body(
 
 @_routes.post(
     "/sessions",
-    openapi_extra={"requestBody": _LIVE_SESSION_REQUEST_BODY},
+    openapi_extra={**route_category(RouteCategory.INFERENCE), "requestBody": _LIVE_SESSION_REQUEST_BODY},
     response_model=LiveSessionCreateResponse,
     status_code=201,
     responses={200: {"model": LiveSessionCreateResponse}},
@@ -1466,16 +1467,16 @@ async def create_live_session(request: Request) -> Response:
     return await _create(request)
 
 
-@_routes.post("/sessions/{session_id}/fork")
+@_routes.post("/sessions/{session_id}/fork", openapi_extra=route_category(RouteCategory.INFERENCE))
 async def fork_live_session(request: Request, session_id: str) -> Response:
     return await _create(request, session_id)
 
 
-@_routes.get("/sessions/{session_id}/content")
-@_routes.post("/sessions/{session_id}/accept")
-@_routes.post("/sessions/{session_id}/reject")
-@_routes.post("/sessions/{session_id}/refer")
-@_routes.post("/sessions/{session_id}/hangup")
+@_routes.get("/sessions/{session_id}/content", openapi_extra=route_category(RouteCategory.INFERENCE))
+@_routes.post("/sessions/{session_id}/accept", openapi_extra=route_category(RouteCategory.INFERENCE))
+@_routes.post("/sessions/{session_id}/reject", openapi_extra=route_category(RouteCategory.INFERENCE))
+@_routes.post("/sessions/{session_id}/refer", openapi_extra=route_category(RouteCategory.INFERENCE))
+@_routes.post("/sessions/{session_id}/hangup", openapi_extra=route_category(RouteCategory.INFERENCE))
 async def control_live_session(request: Request, session_id: str) -> Response:
     body: Final = await _body(request)
     auth: Final = await _auth(_request(request, _EMPTY))

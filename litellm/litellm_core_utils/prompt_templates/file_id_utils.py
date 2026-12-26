@@ -2,13 +2,14 @@ import io
 import mimetypes
 import re
 from collections.abc import Mapping, Sequence
+from itertools import chain
 from os import PathLike
 from pathlib import Path
 from typing import Final, Protocol, cast  # noqa: TID251  # Existing casts retained unchanged in this pure move
 
 from litellm import verbose_logger
 from litellm.litellm_core_utils.batch_utils import InMemoryFile
-from litellm.litellm_core_utils.core_helpers import json_contains, require_attributes
+from litellm.litellm_core_utils.core_helpers import as_object_list, as_str_mapping, json_contains, require_attributes
 from litellm.litellm_core_utils.file_id_codec import (
     convert_b64_uid_to_unified_uid,
     get_original_file_id,
@@ -32,6 +33,39 @@ class _LooksUpWithDefault(Protocol):
 
 class _LooksUp(Protocol):
     def get(self, key: object, /) -> object: ...
+
+
+_TOOL_UPDATE_ENTRY_KEYS: Final = ("add", "replace")
+
+
+def _is_dict(item: object) -> bool:
+    return isinstance(item, dict)
+
+
+def _is_configuration_update(item: object) -> bool:
+    fields: Final = as_str_mapping(item)
+    return fields is not None and fields.get("type") == "configuration_update"
+
+
+def _tool_update_of(item: object) -> Mapping[str, object]:
+    fields: Final = as_str_mapping(item) or {}
+    return (as_str_mapping(fields.get("tools")) or {}) if fields.get("type") == "configuration_update" else {}
+
+
+def _tool_update_entries(item: object) -> tuple[object, ...]:
+    tool_update: Final = _tool_update_of(item)
+    return tuple(chain.from_iterable(as_object_list(tool_update.get(key)) or () for key in _TOOL_UPDATE_ENTRY_KEYS))
+
+
+def _definition_of(entry: object) -> Mapping[str, object] | None:
+    return as_str_mapping((as_str_mapping(entry) or {}).get("definition"))
+
+
+def configuration_update_tool_definitions(input: object) -> tuple[Mapping[str, object], ...]:
+    """Tool definitions that Responses configuration_update input items add or replace."""
+    updates: Final = filter(_is_configuration_update, filter(_is_dict, as_object_list(input) or ()))
+    entries: Final = chain.from_iterable(map(_tool_update_entries, updates))
+    return tuple(definition for definition in map(_definition_of, entries) if definition is not None)
 
 
 def _mapped_provider_file_id(model_file_id_mapping: object, file_id: str, model_id: object) -> object:
@@ -133,7 +167,7 @@ def update_responses_input_with_model_file_ids(
 ) -> object:
     """
     Updates responses API input with provider-specific file IDs.
-    File IDs are always inside the content array, not as direct input_file items.
+    A content part of any type (input_file, input_image, input_video_reference) can carry a file_id.
 
     For managed files (unified file IDs), uses model_file_id_mapping if provided,
     otherwise decodes the base64-encoded unified file ID and extracts the llm_output_file_id directly.
@@ -161,7 +195,7 @@ def update_responses_input_with_model_file_ids(
         if isinstance(content, list):
             updated_content = []
             for content_item in content:
-                if isinstance(content_item, dict) and content_item.get("type") == "input_file":
+                if isinstance(content_item, dict) and "file_id" in content_item:
                     file_id = content_item.get("file_id")
                     if isinstance(file_id, str) and file_id:
                         provider_file_id = file_id  # Default to original

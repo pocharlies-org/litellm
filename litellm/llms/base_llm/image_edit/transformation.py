@@ -172,7 +172,10 @@ class BaseImageEditConfig(ABC):
         return not self.use_multipart_form_data()
 
     def get_error_class(
-        self, error_message: str, status_code: int, headers: Union[dict[str, object], httpx.Headers]
+        self,
+        error_message: str,
+        status_code: int,
+        headers: dict[str, object] | httpx.Headers,  # mutable-ok: preserve the provider error override contract
     ) -> BaseLLMException:
         from ..chat.transformation import BaseLLMException
 

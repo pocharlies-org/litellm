@@ -35,6 +35,7 @@ GITHUB_FILES: Final = frozenset(
         "tests/integration/database/image/test_offline_image_migration.py",
         "tests/integration/database/image/test_ui_image_serves_offline.py",
         "tests/integration/database/image/test_image_lazymcp_discovery.py",
+        "tests/integration/packaging/test_installed_wheel_serves_admin_ui.py",
     }
 )
 

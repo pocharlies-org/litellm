@@ -1,9 +1,8 @@
 import builtins
 import json
 from collections.abc import Mapping, Sequence
-from typing import Final, Literal, Optional, Union
+from typing import Final, Literal
 
-from openai.types.responses.response_function_tool_call import ResponseFunctionToolCall
 from openai.types.responses.response_function_web_search import (
     Action,
     ActionOpenPage,
@@ -112,6 +111,50 @@ def build_web_search_call(
         status=status or ("failed" if _is_tool_result_error(content, tool_name) else "completed"),
         action=_web_fetch_action(tool_input) if tool_name == "web_fetch" else _web_search_action(tool_input, content),
     )
+
+
+_REQUEST_INPUT_ITEMS: Final = TypeAdapter(list[object])
+
+
+def _requested_web_search_action(request_input: object, call_id: str) -> Action | None:
+    try:
+        items: Final = _REQUEST_INPUT_ITEMS.validate_python(request_input)
+    except ValidationError:
+        return None
+    for item in items:
+        match item:
+            case {"type": "web_search_call", "id": str() as item_id} if item_id == call_id:
+                try:
+                    return ResponseFunctionWebSearch.model_validate(item).action
+                except ValidationError:
+                    continue
+            case _:
+                continue
+    return None
+
+
+def with_requested_web_search_action(
+    call: ResponseFunctionWebSearch, request_input: object, earlier_searches: Sequence[Mapping[str, object]] = ()
+) -> ResponseFunctionWebSearch:
+    """
+    Anthropic can return a hosted search's result one response after its
+    ``server_tool_use``, so the call built from that result alone has no query or
+    url. The earlier ``web_search_call`` still has them, replayed in the request
+    or kept in the turns a ``previous_response_id`` loaded.
+    """
+    match (
+        call.action,
+        (
+            _requested_web_search_action(request_input, call.id)
+            or _requested_web_search_action(earlier_searches, call.id)
+        ),
+    ):
+        case ActionSearch(query="") as action, ActionSearch(query=query, queries=queries) if query:
+            return call.model_copy(update={"action": action.model_copy(update={"query": query, "queries": queries})})
+        case ActionOpenPage(url=None) as action, ActionOpenPage(url=str() as url):
+            return call.model_copy(update={"action": action.model_copy(update={"url": url})})
+        case _:
+            return call
 
 
 def web_search_call_tool_id(call_id: str) -> str | None:
